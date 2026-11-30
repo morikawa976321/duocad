@@ -89,8 +89,14 @@ _FACE_SERIALS = itertools.count(1)
 
 
 class HiddenBody(ValueError):
-    """不可視Bodyの辺・頂点を頼まれた(`DocumentView._visible_brep`)。WS の `get_edges` / `get_vertices` は
+    """不可視Bodyの辺・頂点・連なりを頼まれた(`DocumentView._visible_brep`)。WS の取り寄せ(`get_edges` など)は
     これを失敗にせず `hidden` の返事にする(画面の可視性はサーバより遅れて届く。`duocad/net/ws.py`)。"""
+
+
+class MissingBody(KeyError):
+    """文書に無いBodyの辺・頂点・連なりを頼まれた(`DocumentView._visible_brep`)。`KeyError` のままなので
+    `Document.get_body` を捕まえていた呼び出し元はそのまま。WS の取り寄せは `HiddenBody` と同じ理由で `gone` の返事にする
+    (画面の写しは削除・吸収の配信より遅れる)。"""
 
 
 class _FaceTessellations:
@@ -1197,7 +1203,10 @@ class DocumentView:
         **不可視Bodyの辺・頂点は配らない**(隠した部品の辺だけが宙に浮き、しかも指せてしまう)。
         `geometry()` はこれを使わない(不可視を先に断り、メッシュは断らずに配る)。
         """
-        body = self.document.get_body(body_id)
+        try:
+            body = self.document.get_body(body_id)
+        except KeyError as error:
+            raise MissingBody(*error.args) from None
         if body.mesh is not None:
             meshbody.reject(body, f"{what}を数える")
         if body.shape is None:
