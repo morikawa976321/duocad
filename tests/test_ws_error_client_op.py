@@ -17,6 +17,6 @@ def test_error_carries_the_client_op(session: Session) -> None:
 
 def test_error_without_client_op_carries_none(session: Session) -> None:
     """番号を付けない要求(プレビュー・辺の取り寄せなど)の失敗は None で、どの待ちとも一致しない。"""
-    answer = send_one(session, {"cmd": "get_edges", "body_id": "no_such_body"})
+    answer = send_one(session, {"cmd": "get_edges"})
 
     assert answer["type"] == "error" and answer["client_op"] is None

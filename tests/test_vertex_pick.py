@@ -74,24 +74,47 @@ def test_the_vertices_of_a_hidden_body_are_refused(session: Session) -> None:
         session.vertices(body.id)
 
 
-@pytest.mark.parametrize("command", ["get_edges", "get_vertices"])
+#: 画面が裏で頼む取り寄せ。隠れた・消えたボディで札を出さない(`ws._pick_data`)。
+_PICK_DATA_REQUESTS = {
+    "get_edges": {},
+    "get_vertices": {},
+    "get_edge_chains": {"chain_of": [1]},
+    "get_face_chains": {"chain_of": [1]},
+}
+
+
+@pytest.mark.parametrize("command", sorted(_PICK_DATA_REQUESTS))
 def test_asking_for_a_hidden_body_over_the_socket_is_not_an_error(session: Session, command: str) -> None:
     """落ちたら、隠した直後(画面の写しがまだ「見えている」)の取り寄せが赤い札になる。"""
     body, _ = _box(session)
     session.set_visible(body.id, False)
 
     async def script(send):
-        return await send({"cmd": command, "body_id": body.id})
+        return await send({"cmd": command, "body_id": body.id, **_PICK_DATA_REQUESTS[command]})
 
     (answer, _clients) = _browser(session, script)
     assert answer == {"type": command.removeprefix("get_"), "body_id": body.id, "hidden": True}
 
 
-def test_asking_for_the_vertices_of_an_unknown_body_is_an_error(session: Session) -> None:
+@pytest.mark.parametrize("command", sorted(_PICK_DATA_REQUESTS))
+def test_asking_for_a_body_that_is_gone_over_the_socket_is_not_an_error(session: Session, command: str) -> None:
+    """落ちたら、ボディが消えた直後(作成の undo・ブーリアンでの吸収。画面の写しにはまだ在る)の取り寄せが赤い札になる。"""
+    body, _ = _box(session)
+    session.undo()
+
+    async def script(send):
+        return await send({"cmd": command, "body_id": body.id, **_PICK_DATA_REQUESTS[command]})
+
+    (answer, _clients) = _browser(session, script)
+    assert answer == {"type": command.removeprefix("get_"), "body_id": body.id, "gone": True}
+
+
+def test_a_pick_data_request_without_a_body_id_is_still_an_error(session: Session) -> None:
+    """落ちたら、消えたボディを黙らせる範囲が広すぎて、画面の送り間違い(引数の欠け)まで札にならない。"""
     _box(session)
 
     async def script(send):
-        return await send({"cmd": "get_vertices", "body_id": "body-does-not-exist"})
+        return await send({"cmd": "get_vertices"})
 
     (answer, _clients) = _browser(session, script)
     assert answer["type"] == "error"

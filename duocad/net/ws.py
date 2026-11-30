@@ -80,7 +80,7 @@ import json
 import re
 import threading
 import time
-from typing import Any, Optional  # Any: listeners / 接続
+from typing import Any, Callable, Optional  # Any: listeners / 接続
 
 from websockets.exceptions import ConnectionClosed
 
@@ -101,7 +101,7 @@ from ..agent.providers import (
 )
 from ..session import Session
 from ..topopt import fem, gpu_cg
-from ..view import HiddenBody
+from ..view import HiddenBody, MissingBody
 from . import wire
 from .refinement import BackgroundRefinement
 from .interference_runs import InterferenceRuns
@@ -181,6 +181,20 @@ def _visible_flag(value: Any) -> bool:
     if not isinstance(value, bool):
         raise ValueError(f"visible は true か false で送る(受け取った値: {value!r})")
     return value
+
+
+def _pick_data(body_id: str, fetch: Callable[[], dict]) -> dict:
+    """画面が裏で頼む辺・頂点・連なり(`get_edges` など)の返事。隠れた・消えたボディは失敗にせず印つきで返す:
+    画面は自分の写しで見えている・在ると判断して頼むが、写しは可視性・削除の配信が届くまで古い(「すべて隠す」、
+    AI の `set_visible`、ブーリアンでの吸収、作成の undo が続くと、その間にカーソルの近くのボディの分が届く)。
+    印の読み手は `web/src/session.ts` の `onPickDataStale`。
+    """
+    try:
+        return fetch()
+    except HiddenBody:
+        return {"body_id": body_id, "hidden": True}
+    except MissingBody:
+        return {"body_id": body_id, "gone": True}
 
 
 async def _send(connection: Any, payload: dict) -> None:
@@ -574,28 +588,22 @@ class Server:
                     self.session.apply, command, catalog.BY_NAME[command].ws_arguments(message)
                 )
                 await self._push_applied(connection, applied, message)
-            # -------------------------------------------------- D: 辺の折れ線(配信しない: 文書は変わらないので要求した接続にだけ返す。`Session.edges` のdocstringが「常時配らない」理由を持つ)
-            # 隠れたボディは `{body_id, hidden: true}` で返し、失敗の札にしない: 画面は自分の写しで見えていると判断して頼むが、
-            # 写しは可視性の配信が届くまで古い(「すべて隠す」やAIの `set_visible` が続くと、その間にカーソルの近くのボディの分が届く)。
+            # -------------------------------------------------- D: 辺の折れ線・連なりと頂点の座標(配信しない: 文書は変わらないので要求した接続にだけ返す。`Session.edges` のdocstringが「常時配らない」理由を持つ)
+            # 隠れた・消えたボディは `{body_id, hidden: true}` / `{body_id, gone: true}` で返し、失敗の札にしない(`_pick_data`)。
             elif command == "get_edges":
-                try:
-                    result = self.session.edges(message["body_id"])
-                except HiddenBody:
-                    result = {"body_id": message["body_id"], "hidden": True}
-                await _send(connection, {"type": "edges", **result})
+                body_id = message["body_id"]
+                await _send(connection, {"type": "edges", **_pick_data(body_id, lambda: self.session.edges(body_id))})
             elif command == "get_edge_chains":
-                result = self.session.edge_chains(message["body_id"], list(message["chain_of"]))
+                body_id, chain_of = message["body_id"], list(message["chain_of"])
+                result = _pick_data(body_id, lambda: self.session.edge_chains(body_id, chain_of))
                 await _send(connection, {"type": "edge_chains", **result})
             elif command == "get_face_chains":
-                result = self.session.face_chains(message["body_id"], list(message["chain_of"]))
+                body_id, chain_of = message["body_id"], list(message["chain_of"])
+                result = _pick_data(body_id, lambda: self.session.face_chains(body_id, chain_of))
                 await _send(connection, {"type": "face_chains", **result})
-            # -------------------------------------------------- D: 頂点の座標(`get_edges` と同じく要求した接続にだけ返す)
             elif command == "get_vertices":
-                try:
-                    result = self.session.vertices(message["body_id"])
-                except HiddenBody:
-                    result = {"body_id": message["body_id"], "hidden": True}
-                await _send(connection, {"type": "vertices", **result})
+                body_id = message["body_id"]
+                await _send(connection, {"type": "vertices", **_pick_data(body_id, lambda: self.session.vertices(body_id))})
             # スケッチの吸着先(`get_edges` と同じく要求した接続にだけ返す)。失敗は `error` に入れて返す(`inspect_selection` と同じ)
             elif command == "get_sketch_guides":
                 guides: dict = {"request_id": message.get("request_id"), "sketch_id": message.get("sketch_id"), "error": None}

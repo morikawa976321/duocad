@@ -975,10 +975,10 @@ export interface SessionHooks {
   /** 頼んだ頂点が返ってきた(状態は変わっていない)。 */
   onVertices(payload: VerticesPayload): void
   /**
-   * 辺・頂点を頼んだボディが、サーバでは既に隠れていた(画面の写しは可視性の配信より遅れる)。失敗ではないので札を出さない
-   * (`catalog.py` の `get_edges` の note)。
+   * 辺・頂点・連なりを頼んだボディが、サーバでは既に隠れていた・無くなっていた(画面の写しは可視性・削除の配信より遅れる)。
+   * 失敗ではないので札を出さない(`catalog.py` の `get_edges` の note)。
    */
-  onPickDataHidden(kind: 'edges' | 'vertices'): void
+  onPickDataStale(kind: 'edges' | 'vertices' | 'edge_chains' | 'face_chains'): void
   /** 測った(状態は変わっていない)。要求した接続にだけ届く。 */
   onMeasure(payload: MeasurePayload): void
   /** 選択情報の表示の返事(状態は変わっていない)。要求した接続にだけ届く。 */
@@ -1310,6 +1310,7 @@ export function createSession(hooks: SessionHooks): Session {
       chains?: number[][]
       vertices?: VertexGeometry[]
       hidden?: boolean
+      gone?: boolean
       action?: string
       path?: string
       source?: string
@@ -1407,8 +1408,12 @@ export function createSession(hooks: SessionHooks): Session {
         sketch_ghost: message.sketch_ghost ?? null,
         suggestion: message.suggestion ?? null,
       })
-    } else if ((message.type === 'edges' || message.type === 'vertices') && message.hidden === true) {
-      hooks.onPickDataHidden(message.type)
+    } else if (
+      (message.type === 'edges' || message.type === 'vertices' ||
+        message.type === 'edge_chains' || message.type === 'face_chains') &&
+      (message.hidden === true || message.gone === true)
+    ) {
+      hooks.onPickDataStale(message.type)
     } else if (message.type === 'edges') {
       hooks.onEdges({
         body_id: message.body_id ?? '',
