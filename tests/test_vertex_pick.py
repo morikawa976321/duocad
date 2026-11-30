@@ -109,8 +109,22 @@ def test_asking_for_a_body_that_is_gone_over_the_socket_is_not_an_error(session:
     assert answer == {"type": command.removeprefix("get_"), "body_id": body.id, "gone": True}
 
 
+@pytest.mark.parametrize("command", sorted(_PICK_DATA_REQUESTS))
+@pytest.mark.parametrize("body_id", [None, 42, [], {}, ""], ids=["null", "number", "array", "object", "empty"])
+def test_a_malformed_body_id_is_still_an_error(session: Session, command: str, body_id) -> None:
+    """落ちたら、消えたボディを黙らせる範囲が広すぎて、画面の送り間違い(ID の型の誤り)まで札にならない。"""
+    _box(session)
+
+    async def script(send):
+        return await send({"cmd": command, "body_id": body_id, **_PICK_DATA_REQUESTS[command]})
+
+    (answer, _clients) = _browser(session, script)
+    assert answer["type"] == "error"
+    assert answer["where"] == command
+
+
 def test_a_pick_data_request_without_a_body_id_is_still_an_error(session: Session) -> None:
-    """落ちたら、消えたボディを黙らせる範囲が広すぎて、画面の送り間違い(引数の欠け)まで札にならない。"""
+    """落ちたら、引数の欠けた送り間違いが札にならない。"""
     _box(session)
 
     async def script(send):

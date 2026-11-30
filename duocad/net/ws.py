@@ -188,7 +188,11 @@ def _pick_data(body_id: str, fetch: Callable[[], dict]) -> dict:
     画面は自分の写しで見えている・在ると判断して頼むが、写しは可視性・削除の配信が届くまで古い(「すべて隠す」、
     AI の `set_visible`、ブーリアンでの吸収、作成の undo が続くと、その間にカーソルの近くのボディの分が届く)。
     印の読み手は `web/src/session.ts` の `onPickDataStale`。
+    `body_id` が文字列でない要求は `gone` にせず断る: `Document.get_body` は null・数・配列にも KeyError を投げるので、
+    検査しないと送り間違いまで「消えた」に化ける。
     """
+    if not isinstance(body_id, str) or not body_id:
+        raise ValueError(f"body_id はボディの ID の文字列で送る(受け取った値: {body_id!r})")
     try:
         return fetch()
     except HiddenBody:
