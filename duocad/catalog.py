@@ -2250,7 +2250,7 @@ COMMANDS: tuple[Command, ...] = (
             "**配信しない**(`get_edges` と同じ)。頂点は辺と違い、**選択に入っているものだけ**"
             "が画面に出る —— 頂点を引数に取るverbが無いので候補を全部見せる意味が無く、"
             "要るのは「AIが選んだ頂点が今どれか」を人が見て外せることだけである。"
-            "隠れたボディは `{type:'vertices', body_id, hidden:true}` で返す(`get_edges` と同じ)"
+            "隠れた・消えたボディは `{type:'vertices', body_id, hidden:true}` / `{..., gone:true}` で返す(`get_edges` と同じ)"
         ),
     ),
     Command(
@@ -2447,8 +2447,10 @@ COMMANDS: tuple[Command, ...] = (
         note=(
             "**配信しない**(`preview` と同じ)。辺は、辺を要求しているコマンドを"
             "起動している間だけ画面に出る(常時出すと面のクリックが辺に取られる)。"
-            "隠れたボディは `{type:'edges', body_id, hidden:true}` で返し、`{type:'error'}` にしない"
-            "(画面の可視性は配信より遅れるので、隠した直後の取り寄せは誤りではない。`get_vertices` も同じ)"
+            "隠れたボディは `{type:'edges', body_id, hidden:true}`、文書に無いボディ(ブーリアンで吸収・削除・作成の undo の直後)は"
+            " `{type:'edges', body_id, gone:true}` で返し、`{type:'error'}` にしない"
+            "(画面の写しは可視性・削除の配信より遅れるので、その直後の取り寄せは誤りではない。"
+            "`get_vertices` / `get_edge_chains` / `get_face_chains` も同じ)。`body_id` が無い要求は誤り"
         ),
     ),
     Command(
@@ -2467,7 +2469,8 @@ COMMANDS: tuple[Command, ...] = (
         changes_document=False,
         note=(
             "**配信しない**(`get_edges` と同じ)。フィレット・面取りで1本として振る舞う辺の組を、"
-            "画面がホバー・クリックした辺の分だけ返す(全辺ぶんは大きな部品で 0.5 秒かかる)"
+            "画面がホバー・クリックした辺の分だけ返す(全辺ぶんは大きな部品で 0.5 秒かかる)。"
+            "隠れた・消えたボディは `hidden:true` / `gone:true` で返す(`get_edges` と同じ)"
         ),
     ),
     Command(
@@ -2485,7 +2488,7 @@ COMMANDS: tuple[Command, ...] = (
         changes_document=False,
         note=(
             "**配信しない**(`get_edge_chains` と同じ)。「面の削除」で丸めの面1枚のクリックをつながった丸め全体へ広げるため、"
-            "画面がクリックした面の分だけ返す"
+            "画面がクリックした面の分だけ返す。隠れた・消えたボディは `hidden:true` / `gone:true` で返す(`get_edges` と同じ)"
         ),
     ),
     # アプリ内AI(protocol)。**verbではなく、実体は `net/ws.py` の `Server`**(`session=None`)。
