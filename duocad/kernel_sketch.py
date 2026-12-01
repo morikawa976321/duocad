@@ -32,7 +32,7 @@ from OCP.Geom import Geom_BezierCurve, Geom_TrimmedCurve
 from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_CurveType, GeomAbs_Shape, GeomAbs_SurfaceType
 from OCP.GeomConvert import GeomConvert_ApproxCurve, GeomConvert_BSplineCurveToBezierCurve
 from OCP.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum, TopAbs_State
-from OCP.TopoDS import TopoDS, TopoDS_Shape  # noqa: F401  TopoDS_Shape は型注釈だけ
+from OCP.TopoDS import TopoDS, TopoDS_Iterator, TopoDS_Shape  # noqa: F401  TopoDS_Shape は型注釈だけ
 from OCP.TopTools import TopTools_ListOfShape
 from OCP.TColgp import TColgp_Array1OfPnt
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Elips, gp_Pln, gp_Pnt, gp_Vec
@@ -437,9 +437,111 @@ def face_boundary_entities(plane: dict, face: Any, ellipses: Sequence[dict] = ()
         if matched is not None:
             entities.append({"kind": "ellipse", "params": dict(matched)})
             continue
-        for edge in edges:
-            entities.extend(edge_entities(ax3, edge))
+        entities.extend(_loop_entities(ax3, TopoDS.Wire_s(wire_map.FindKey(w)), edges))
     return entities
+
+
+#: 1周の境界で、隣り合う辺の図形の端点のずれを埋める上限[mm]。これより離れたずれは形の誤りなので、動かさずに残す。
+_LOOP_GAP_LIMIT = APPROXIMATION_TOLERANCE
+
+
+def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]:
+    """ワイヤ1周の辺を順にスケッチ図形にし、隣り合う辺の図形の端点を同じ点にそろえる。
+
+    外部の罠: `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を、頂点の許容差を膨らませてつないだワイヤを返すことがある
+    (2026-12-01 実測: 楕円の輪3つを R=11, d=7.5 で包み、最後の広げが近似し直しの経路を通った結果。頂点の許容差が最大
+    2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。図形の端点は曲線の端から取るので、ずれがそのまま図形に写り、
+    スケッチの領域判定では閉じない。線分・ベジエの端点を相手へ寄せ、両側が円弧ならその間を線分でつなぐ。
+    辺はワイヤに入っている順と向きでたどる: そのずれた所では頂点が共有されておらず、`BRepTools_WireExplorer` は
+    そこでたどるのを止める(同じ実測で 24 辺のうち 10 辺)。入っている順で端がつながらないワイヤは、辺の図形を並べるだけにする。
+    """
+    def uv(curve: Any, parameter: float) -> Tuple[float, float]:
+        point = curve.Value(parameter)
+        return _brep_planar._to_uv(ax3, point.X(), point.Y(), point.Z())
+
+    pieces: List[Tuple[List[dict], Tuple[float, float], Tuple[float, float]]] = []
+    iterator = TopoDS_Iterator(wire)
+    while iterator.More():
+        edge = TopoDS.Edge_s(iterator.Value())
+        made = edge_entities(ax3, edge)
+        if made:
+            curve = BRepAdaptor_Curve(edge)
+            ends = (uv(curve, curve.FirstParameter()), uv(curve, curve.LastParameter()))
+            if edge.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+                ends = (ends[1], ends[0])
+            pieces.append((made, ends[0], ends[1]))
+        iterator.Next()
+    chained = all(
+        math.dist(end, pieces[(index + 1) % len(pieces)][1]) <= _LOOP_GAP_LIMIT for index, (_, _, end) in enumerate(pieces)
+    )
+    if not chained:
+        return [entity for edge in edges for entity in edge_entities(ax3, edge)]
+
+    entities: List[dict] = []
+    for index, (made, _, end) in enumerate(pieces):
+        entities.extend(made)
+        following, start, _ = pieces[(index + 1) % len(pieces)]
+        bridge = _join_ends(_nearest_end(made, end), _nearest_end(following, start))
+        if bridge is not None:
+            entities.append(bridge)
+    return [entity for entity in entities if not _collapsed_line(entity)]
+
+
+_END_KEYS = (("x0", "y0"), ("x1", "y1"))
+#: ベジエの端点を動かすとき一緒に動かす制御点(端の接線の向きを保つ)。
+_BEZIER_HANDLE_KEYS = {("x0", "y0"): ("cx1", "cy1"), ("x1", "y1"): ("cx2", "cy2")}
+
+
+def _entity_ends(entity: dict) -> List[Tuple[dict, Any, Tuple[float, float]]]:
+    """図形の端 `(図形, 動かせる端点のキー or None, 点)`。円弧の端は動かせない(None)。閉じた図形は端を持たない。"""
+    kind, params = entity["kind"], entity["params"]
+    if kind in ("line", "bezier"):
+        return [(entity, keys, (params[keys[0]], params[keys[1]])) for keys in _END_KEYS]
+    if kind == "arc":
+        cx, cy, radius = params["cx"], params["cy"], params["radius"]
+        return [
+            (entity, None, (cx + radius * math.cos(math.radians(params[key])), cy + radius * math.sin(math.radians(params[key]))))
+            for key in ("start_deg", "end_deg")
+        ]
+    return []
+
+
+def _nearest_end(entities: Sequence[dict], point: Tuple[float, float]) -> Any:
+    ends = [end for entity in entities for end in _entity_ends(entity)]
+    return min(ends, key=lambda end: math.dist(end[2], point)) if ends else None
+
+
+def _join_ends(first: Any, second: Any) -> Any:
+    """2つの端を同じ点にする。動かせる側を相手へ寄せ、両方とも円弧の端なら、つなぐ線分を返す(それ以外は None)。"""
+    if first is None or second is None:
+        return None
+    gap = math.dist(first[2], second[2])
+    if gap == 0.0 or gap > _LOOP_GAP_LIMIT:
+        return None
+    if first[1] is not None:
+        _move_end(first[0], first[1], second[2])
+    elif second[1] is not None:
+        _move_end(second[0], second[1], first[2])
+    else:
+        (x0, y0), (x1, y1) = first[2], second[2]
+        return {"kind": "line", "params": {"x0": x0, "y0": y0, "x1": x1, "y1": y1}}
+    return None
+
+
+def _move_end(entity: dict, keys: Tuple[str, str], point: Tuple[float, float]) -> None:
+    params = entity["params"]
+    dx, dy = point[0] - params[keys[0]], point[1] - params[keys[1]]
+    params[keys[0]], params[keys[1]] = point
+    handle = _BEZIER_HANDLE_KEYS.get(keys) if entity["kind"] == "bezier" else None
+    if handle is not None:
+        params[handle[0]] += dx
+        params[handle[1]] += dy
+
+
+def _collapsed_line(entity: dict) -> bool:
+    """端点をそろえた結果、長さが無くなった線分(隣どうしは同じ点でつながっているので、消しても閉じたまま)。"""
+    params = entity["params"]
+    return entity["kind"] == "line" and math.hypot(params["x1"] - params["x0"], params["y1"] - params["y0"]) <= 1.0e-12
 
 
 def edge_entities(ax3: "gp_Ax3", edge: Any) -> List[dict]:

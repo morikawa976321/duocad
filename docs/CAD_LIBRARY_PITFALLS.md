@@ -48,6 +48,7 @@
 | `ShapeFix_Solid` は面を置き換えることがあり、それより前の操作の由来(`Modified`)が結果の面に届かない | `duocad/kernel_tight.py` `_closed_solid` |
 | 円・直線を B-スプラインに直した辺(ブーリアン・オフセットの途中で出る)をさらにオフセットすると、元の型に戻らず `GeomAbs_OffsetCurve` のまま返る(曲線そのものは円・直線で、標本点の残差は 1e-10 以下)。標本点を当てはめて直す | `duocad/kernel_sketch.py` `_entities_of_offset_curve` |
 | 楕円を広げて縮めた面(辺が楕円のずらし曲線のずらし曲線)を `BRepOffsetAPI_MakeOffset` でさらに広げると、例外も `IsDone()=False` も出さずに壊れたワイヤを返す(20×10 の楕円を R=1, d=1.5 で包むと面積 43.3 と −16.8 の2枚。正しくは 236.81 の1枚)。同じ面でも距離によっては `IsDone()=False` で失敗する(角度 30 度で R=1, d=2)。`BRepBuilderAPI_NurbsConvert` で有理 B-スプラインにしてから渡すと access violation。広げるのに失敗するか、結果が「1枚で面積が減らない」でなければ、その辺を有理でない多項式の B-スプラインに近似し直してやり直す | `duocad/kernel_sketch.py` `_dilate_faces`・`_offset_ready` |
+| `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を頂点の許容差を膨らませてつないだワイヤを返すことがある(楕円の輪3つを R=11, d=7.5 で包み、近似し直しの経路を通った結果で、頂点の許容差が最大 2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。そこでは頂点が共有されておらず、`BRepTools_WireExplorer` はたどるのを途中で止める(24 辺のうち 10 辺)。辺の曲線の端から図形を作るとずれが写り、スケッチの領域が閉じない。ワイヤに入っている順と向き(`TopoDS_Iterator`)でたどり、隣の図形の端点をそろえる | `duocad/kernel_sketch.py` `_loop_entities` |
 | `GeomConvert_ApproxCurve` に連続性 C2・次数上限 3 を頼むと、断らずに5次の B-スプラインを返す(C2 には5次が要る)。3次で頼めるのは C1 まで | `duocad/kernel_sketch.py` `_approximated_beziers` |
 | 辺の長さは `GCPnts_AbscissaPoint.Length_s` の既定の許容差が粗く、楕円・B-spline で誤差が出る(楕円 40×2 で +1.74%。build123d の `Edge.length` も同趣旨)。許容差を渡す | `duocad/brep_geometry.py` `edge_length` |
 | 螺旋の歯を芯の円柱へ `Fuse` すると、`BRepCheck` が真のまま芯が消える寸法がある(M5×0.8 で体積 −84%) | [THREAD.md](THREAD.md)「形の作り方」 |
