@@ -8,7 +8,9 @@
  *      (丸めが効かなくても見た目は変わらず、座標だけが 73.4 のような値になる)
  *   2. 既存の点(格子から外れた円の中心)の上へ数画素ずらして置いた点は、その点と**完全に一致する**
  *      (一致しなくても見た目は吸い付いて見える)
- *   3. 平面を真横から見ていても、既存の点は始点・終点になり、何も無い所と線の途中は断られる
+ *   3. 打ちかけの点は、空の数値欄にフォーカスがあっても Backspace と Ctrl+Z で1点ずつ戻り、文書は変わらない
+ *      (戻す手が画面の振り分けを通らないと、直前の文書の操作が黙って取り消される)
+ *   4. 平面を真横から見ていても、既存の点は始点・終点になり、何も無い所と線の途中は断られる
  *      (何も無い所を通すと、視線でしか決まらない遠くの座標に点が入る)
  *
  * 落ちる先の規則そのもの(円の半径ちょうど・傾いた辺の上)は `tests/eval_sketch_snap.mjs` が持つ。
@@ -133,7 +135,42 @@ runSmoke('smoke-sketch', { timeout: 60000, mcp: true }, async ({ mcp, browser, u
   ok('[2] 既存の点の上へ2画素ずらして置いた始点が、その点と完全に一致した')
   await page.keyboard.press('Escape')
 
-  // ================================================================ 3. 平面を真横から見ていても、既存の点は点として置ける
+  // ================================================================ 3. 打ちかけの点は Backspace と Ctrl+Z で1点ずつ戻る
+  // 戻す手が画面の振り分け(`App.svelte` の `onWindowKeydown` → `undoLastPoint`)を通らないと、Ctrl+Z は直前の文書の操作を
+  // 黙って取り消す(打ちかけの点は残る)。数値欄にフォーカスがあっても、欄が空なら
+  // キーは欄でなく画面のものになる(コマンドは開いたまま。Ctrl+Z は文書を戻さない)。
+  {
+    const sharedArgCount = () => page.evaluate(() => Object.keys(window.__duocad.state.command?.args ?? {}).length)
+    const log = () => page.evaluate(() => window.__duocad.state.log.length)
+    const before = { entities: (await entities()).length, log: await log() }
+    await page.click('#sketch-rectangle')
+    for (const key of ['Backspace', 'Control+KeyZ']) {
+      await withoutBrowserPanel(page, async () => {
+        const corner = await sketchPointAt(page, 45, 40, { settle: true })
+        if (!corner) fail('長方形の角が画面上で指せない')
+        await page.mouse.click(corner.x, corner.y)
+      })
+      await waitFor(() => Object.keys(window.__duocad.state.command?.args ?? {}).length > 0, '角を打っても共有の引数に載らない')
+      if (key === 'Backspace') await page.keyboard.press('Backspace')
+      else {
+        await page.keyboard.down('Control')
+        await page.keyboard.press('KeyZ')
+        await page.keyboard.up('Control')
+      }
+      await waitFor(
+        () => Object.keys(window.__duocad.state.command?.args ?? {}).length === 0 && window.__duocad.state.command?.verb === 'add_rectangle',
+        `${key} で打った点が戻らない(長方形のコマンドが開いたままのはず)`,
+      )
+    }
+    await sleep(1500) // 文書の取り消しが誤って送られていれば、往復のあとで log が減る
+    if ((await log()) !== before.log || (await entities()).length !== before.entities || (await sharedArgCount()) !== 0) {
+      fail('点を戻すキーが文書を変えた')
+    }
+    await page.keyboard.press('Escape')
+    ok('[3] 打ちかけの点は、空の数値欄にフォーカスがあっても Backspace と Ctrl+Z で1点戻り、文書は変わらない')
+  }
+
+  // ================================================================ 4. 平面を真横から見ていても、既存の点は点として置ける
   // 視線が平面に 2 度未満の浅い角度だと点を置くクリックは断られる(`planeSight.ts`)が、座標が視線に依らず決まる当たり
   // (図形の端点・円の中心)まで断ると、線を既存の端点から引けず、代わりにその図形が選択される。
   {
@@ -182,7 +219,7 @@ runSmoke('smoke-sketch', { timeout: 60000, mcp: true }, async ({ mcp, browser, u
     // 終点はサーバが 3D を経由して書き戻すので、浮動小数の端数(実測: 4e-15)は許す。
     const near = (a, b) => Math.abs(a - b) < 1e-9
     if (made.x0 !== 10.5 || made.y0 !== 7.3 || !near(made.x1, corner.x0) || !near(made.y1, corner.y0)) fail(`端点に一致した線分になっていない: ${JSON.stringify(made)}`)
-    ok('[3] 平面を真横から見ていても、既存の点は始点・終点になり、何も無い所と線の途中は断られる')
+    ok('[4] 平面を真横から見ていても、既存の点は始点・終点になり、何も無い所と線の途中は断られる')
   }
 
   await assertNoAppErrors(page, consoleErrors)
