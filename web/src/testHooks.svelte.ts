@@ -3,11 +3,9 @@
  * **キー名は1つも変えない**(`web/scripts/*.mjs` が読む)。読む本の無いキーは置かない(足すときは読む本と一緒に)。下の `$effect` が `ctx` の getter を読み、値が変わるたびに組み直す。
  * **`installTestHooks` は App の `<script>` 最上位(コンポーネント初期化中)で呼ぶ。** `onMount` の中だと `$effect` の持ち主が変わる。
  */
-import type { PickTarget, Point2 } from './commands/command'
-import type { BasePlaneName, ConnectionStatus, EdgesPayload, ServerState, SketchState } from './session'
-import type { Interference } from './interference.svelte'
+import type { Point2 } from './commands/command'
+import type { ConnectionStatus, EdgesPayload, ServerState, SketchState } from './session'
 import type { Viewport } from './viewport'
-import type { PickKind } from './viewportTypes'
 
 export interface TestHookContext {
   viewport: () => Viewport | null
@@ -19,18 +17,10 @@ export interface TestHookContext {
   errorLog: () => string[]
   stateEpoch: () => number
   modeKind: () => string
-  /** コマンド起動中の素のクリックがトグルになるか(`App.svelte` の `commandClickToggles`)。 */
-  clickToggles: () => boolean
   sketches: () => SketchState[]
   sketchId: () => string | null
   hoverPoint: () => Point2 | null
-  wantsBasePlanes: () => boolean
-  /** スケッチモードの外で今指せる種類(`App.svelte` の `pickKinds`)。 */
-  pickKinds: () => readonly PickKind[]
   edges: () => Record<string, EdgesPayload>
-  wantedPick: () => PickTarget | null
-  selectedEntities: () => string[]
-  interference: () => Interference
 }
 
 export function installTestHooks(ctx: TestHookContext): void {
@@ -47,7 +37,6 @@ export function installTestHooks(ctx: TestHookContext): void {
       selection: model?.selection ?? null,
       // 作業空間(起動中のコマンド・モード)もコアが正(issue #153)。画面はこれに従う。
       command: model?.command ?? null,
-      serverMode: model?.mode ?? null,
       previewing: ctx.previewing(),
       messages: ctx.messages(),
       // エラーはトーストで消えるので控えを渡す。画面に出ている札の文言は `#toasts` の DOM が正。
@@ -61,13 +50,9 @@ export function installTestHooks(ctx: TestHookContext): void {
       viewResolution: () => viewport()?.viewResolution() ?? null,
       // 状態配信を受けた回数。測り直しの往復が終わったかを外から見る唯一の手段。
       stateEpoch: ctx.stateEpoch(),
-      // face単位の高精度化(視錐台+バックフェイスカリング)を切る/入れる。`smoke-face-culling.mjs` が導入前後を同じ走行で比べる。
-      setFaceCulling: (enabled: boolean) => viewport()?.setFaceCulling(enabled),
-      sketchPolylineCounts: () => viewport()?.sketchPolylineCounts() ?? null,
       // 今のモード(`'idle' | 'sketch-pending' | 'sketch' | 'optimize'`)。`optimizeMode` と `activeSketch`
       // だけでは貼る先待ちが通常モードと同じ見え方になる。
       mode: ctx.modeKind(),
-      clickToggles: ctx.clickToggles(),
       sketches: ctx.sketches(),
       activeSketch: ctx.sketchId(),
       sketch: ctx.sketches().find((item) => item.sketch_id === ctx.sketchId()) ?? null,
@@ -78,16 +63,8 @@ export function installTestHooks(ctx: TestHookContext): void {
         const target = targetSketchId ?? ctx.sketchId()
         return target === null ? null : (viewport()?.projectSketchPoint(target, u, v) ?? null)
       },
-      // 指せる状態(スケッチのコマンド起動中)でしか座標を返さない。
-      wantsBasePlanes: ctx.wantsBasePlanes(),
-      projectBasePlane: (name: BasePlaneName) => viewport()?.projectBasePlane(name) ?? null,
-      // スケッチモードの外で今指せる種類(`viewportTypes.PickKind`)。
-      pickKinds: [...ctx.pickKinds()],
       // 取り寄せた辺(ボディの ID → 折れ線。カーソルの近くのボディから届く)。
       edges,
-      // 直接ピックの待ち受け(回転軸・回転中心)。
-      wantedPick: ctx.wantedPick(),
-      selectedEntities: ctx.selectedEntities(),
       // 実際にその画素でその辺が取れるときだけ座標を返す(辺がまだ届いていなければ null)。
       projectEdge: (bodyId: string, edgeIndex: number) =>
         viewport()?.projectEdge(bodyId, edgeIndex) ?? null,
@@ -98,19 +75,6 @@ export function installTestHooks(ctx: TestHookContext): void {
       renderCount: () => viewport()?.renderCount() ?? null,
       // ホバー強調で今明るくしているもの。
       hoveredRef: () => viewport()?.hoveredRef() ?? null,
-      // 干渉チェック(issue #186)。`smoke-interference.mjs` が結果と層の赤い立体の数を読む。結果は `$state.raw` なので素で渡る。
-      // 読むたびに今の値(層への反映は別の `$effect` なので、値で渡すと反映前の数が見える)。
-      interference: {
-        get running() {
-          return ctx.interference().running
-        },
-        get result() {
-          return ctx.interference().result
-        },
-        get solids() {
-          return viewport()?.interferenceSolidCount() ?? 0
-        },
-      },
     }
   })
 }

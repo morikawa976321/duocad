@@ -252,7 +252,7 @@ Vite の開発サーバは設定 JSON も HTTP プロキシも持たず、別オ
 
 ### 実ブラウザのsmoke（本物のクリックとキー入力）
 
-**各スクリプトが自分で `duocad.mcp_server` を立てて、終わったら止める**（`smoke-section-stencil.mjs` だけはバックエンドを使わず Vite で配る）ので、コマンドを1本ずつ叩くだけでよい。
+**各スクリプトが自分で `duocad.mcp_server` を立てて、終わったら止める**ので、コマンドを1本ずつ叩くだけでよい。
 **毎回まっさらな文書で始まる**。ブラウザは**Chromeを先に見る**（無ければEdge。`DUOCAD_BROWSER` で明示すれば最優先）。
 何を smoke に書くか・書かないかは [docs/SMOKE_TESTING.md](SMOKE_TESTING.md)。
 
@@ -271,7 +271,6 @@ Get-ChildItem scripts/smoke*.mjs | ForEach-Object {
 }
 ```
 
-STEPを読む smoke（`smoke-face-culling.mjs`）は `web/scripts/models.mjs` の `PC_CASE_STEP` が指すパスを使う。
 骨格は `web/scripts/harness.mjs` の `runSmoke`（使い捨ての `--models-dir`、OSが選ぶ空きポートなので並列可。
 `runSmoke` を使う本は `--port` / `--http-port` / `--timeout` を読む）。
 

@@ -143,18 +143,6 @@ export const BASE_PLANES: ReadonlyArray<{
   { name: 'YZ', normal: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },
 ]
 
-/**
- * `projectBasePlane` が順に試す平面上の点[mm]。
- * u も v も 0 にしない: どちらかが0の点は2枚に同時に乗り(XY平面上の (60, 0) は XZ 平面の上でもある)、
- * レイ距離が同じ2枚のどちらが取れるかが並び順で決まってしまう。
- * 座標は固定でよい: 最大85で、`gridExtent` は `BASE_EXTENT`(=100)を下限に広がる方向にしか動かない。
- */
-export const BASE_PLANE_PROBES: ReadonlyArray<readonly [number, number]> = [
-  [30, 30], [-30, 30], [30, -30], [-30, -30],
-  [60, 60], [-60, 60], [60, -60], [-60, -60],
-  [15, 45], [-45, 15], [45, -15], [-15, -45],
-  [85, 85], [-85, -85], [10, 10], [-10, -10],
-]
 /** 軸の色(X赤 / Y緑 / Z青)。 */
 export const AXIS_X_COLOR = 0xc45c5c
 export const AXIS_Y_COLOR = 0x5cad6e

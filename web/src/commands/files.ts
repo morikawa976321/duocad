@@ -4,7 +4,7 @@
  */
 import { buildPathArgs, pathLike, type CommandDef } from './command'
 
-/** STEPを読み込む。引数はパスだけ。`id` / `inputId` / `buttonId` は実機検査(`smoke.mjs` ほか)が名前で掴んでいる。 */
+/** STEPを読み込む。引数はパスだけ。`id` / `inputId` / `buttonId` は検査スクリプト(`screenshot.mjs`)が名前で掴んでいる。 */
 export const IMPORT_STEP: CommandDef<'import_step'> = {
   id: 'import_step',
   label: 'STEP読み込み',

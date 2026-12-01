@@ -282,11 +282,3 @@ export async function waitFrames(page, n) {
     n,
   )
 }
-
-/** `.viewport` の中央(ページ座標)。ホイールはカーソル位置で発火する。 */
-export async function viewportCenter(page) {
-  return page.evaluate(() => {
-    const box = document.querySelector('.viewport').getBoundingClientRect()
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-  })
-}

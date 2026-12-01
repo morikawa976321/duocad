@@ -546,7 +546,7 @@ OCP・manifold3d 一般の罠（BOP の破壊モード・`PDS()` で落ちる・
 
 現行の干渉チェックは `tests/test_interference.py`、`tests/test_interference_kernel.py`、
 `tests/test_interference_mesh.py`、`tests/test_interference_worker.py`、`tests/test_interference_session.py` と、
-画面の `web/scripts/smoke-interference.mjs` で検査する。
+画面側の判定（古い結果を捨てる・見出し・要約）の `tests/eval_interference.mjs` で検査する。
 
 方式・許容値・実物・規模の比較を行った試作と計測コード（`tools/interference_probe/`）は Git `3c3fb655` に残っている（再現コマンドは同じコミットの本書末尾「再現コマンド」）。
 本書の実測値はその時点の記録。PC ケースの STEP は本人の 3d-models フォルダの `mATX_PC_case_20251122`（読むだけ）。

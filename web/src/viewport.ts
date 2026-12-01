@@ -61,7 +61,7 @@ import {
   type SketchDraw, type SketchEntityHit, type SketchGuideHit, type SketchGuides, type VertexRef, type ViewSnapshot, type Viewport,
 } from './viewportTypes'
 import {
-  BACKGROUND_COLOR, BASE_COLOR, BASE_PLANES, BASE_PLANE_PROBES, BOX_SELECT_MIN_PX, CLICK_MOVE_LIMIT_PX,
+  BACKGROUND_COLOR, BASE_COLOR, BASE_PLANES, BOX_SELECT_MIN_PX, CLICK_MOVE_LIMIT_PX,
   BOX_SEEN_STEP_PX, EDGE_COLOR, EDGE_PICK_PIXELS, FOV_DEFAULT, FOV_MAX, FOV_MIN, FOV_ORTHO, HIGHLIGHT_COLOR, HOME_VIEW_OFFSET,
   HOVER_LIGHTEN, LAYER, OPTIMIZE_EXCLUDE_COLOR, OPTIMIZE_FIXTURE_COLOR, OPTIMIZE_PRESERVE_COLOR, PICK_OVERLAP_PIXELS,
   EMPTY_SKETCH_HALF_WIDTH, SKETCH_FIT_MARGIN,
@@ -980,19 +980,6 @@ export function createViewport(container: HTMLElement): Viewport {
       if (best === null || distance < best.distance) best = { name: spec.name, distance }
     }
     return best?.name ?? null
-  }
-
-  function projectBasePlane(name: BasePlaneName): { x: number; y: number } | null {
-    const spec = BASE_PLANES.find((candidate) => candidate.name === name)
-    if (!spec || !grid.armed()) return null
-    for (const [u, v] of BASE_PLANE_PROBES) {
-      const screen = toScreen(planePoint(null, spec.u, spec.v, u, v))
-      if (screen === null) continue
-      // クリックしたら本当にその平面が取れる画素かを `resolveHit` で確かめる(優先順位を書き写さない)
-      if (resolveHit(screen.x, screen.y).plane !== name) continue
-      return screen
-    }
-    return null
   }
 
   function project(bodyId: string, faceIndex: number): { x: number; y: number } | null {
@@ -2667,12 +2654,6 @@ export function createViewport(container: HTMLElement): Viewport {
       return { ...resolution.applied() }
     },
     reapplyResolution: resolution.reapply,
-    setFaceCulling: resolution.setFaceCulling,
-    sketchPolylineCounts() {
-      const counts: Record<string, number[]> = {}
-      for (const [sketchId, entry] of sketchLayer.entries()) counts[sketchId] = [...entry.polylineCounts]
-      return counts
-    },
     onResolutionChange: resolution.onChange,
     highlight,
     highlightBodies,
@@ -2720,7 +2701,6 @@ export function createViewport(container: HTMLElement): Viewport {
     projectEdge,
     showMeasurement: measureAnnotation.show,
     showInterference: interferenceLayer.show,
-    interferenceSolidCount: interferenceLayer.overlapSolidCount,
     sketchRebuilds: sketchLayer.rebuilds,
     drawCalls: () => lastDrawCalls,
     renderCount: () => renderCount,
@@ -2764,7 +2744,6 @@ export function createViewport(container: HTMLElement): Viewport {
     fitsView,
     collectInBoxAs,
     projectSketchPoint,
-    projectBasePlane,
     captureThumbnail() {
       // `object.visible` は見ない: 文書で非表示の立体は `bodies` にキーごと無く、`visible=false` はプレビュー中の
       // 一時的な非表示(`setBodyVisible`)。見るとプレビュー中に撮った絵から立体が欠ける。

@@ -132,16 +132,6 @@ export async function addExtrudedRect(
   return extrudeFirstRegion(mcp, sketch.sketch_id, { distance, mode, clear })
 }
 
-/** 円を押し出す(`addExtrudedRect` の円版)。 */
-export async function addExtrudedCircle(
-  mcp,
-  { center, radius, distance, mode = 'new', clear = true, basePlane = 'XY' },
-) {
-  const sketch = await mcp.callTool('sketch_create', { base_plane: basePlane })
-  await mcp.callTool('add_circle', { sketch_id: sketch.sketch_id, center, diameter: 2 * radius })
-  return extrudeFirstRegion(mcp, sketch.sketch_id, { distance, mode, clear })
-}
-
 async function extrudeFirstRegion(mcp, sketchId, { distance, mode, clear }) {
   await mcp.callTool('set_selection', { refs: [{ sketch: sketchId, index: 1 }] })
   const extruded = await mcp.callTool('extrude', { distance, mode })

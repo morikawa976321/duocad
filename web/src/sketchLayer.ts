@@ -23,7 +23,7 @@ interface OwnedSketchScene {
   regionMeshes: THREE.Mesh[]
   /** 図形の (u,v) の折れ線と点の図形の位置(視点合わせの中心を出すのに使う)。 */
   points: Array<[number, number]>
-  /** 図形1本ごとの折れ線の点数(実機検査の `sketchPolylineCounts` が読む)。 */
+  /** 図形1本ごとの折れ線の点数(`tests/eval_sketch_layer.mjs` が読む)。 */
   polylineCounts: number[]
   /** 編集中のスケッチとして作ったか(`SketchDraw.editing`)。 */
   editing: boolean
