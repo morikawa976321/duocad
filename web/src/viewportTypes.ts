@@ -588,8 +588,6 @@ export interface Viewport {
   // ------------------------------------------------------------------ 干渉チェック(issue #186)
   /** 重なりの立体(半透明の赤)・接触面・最短距離の線と札を出す(`null` で消す)。指せない装飾。深度検査をしない(重なりは2つのボディの内側にある)。 */
   showInterference(visual: InterferenceVisual | null): void
-  /** 層に載っている赤い立体の数(実機検査用)。 */
-  interferenceSolidCount(): number
   /** スケッチを作り直した回数の累計(実機検査・物差し用。選択だけが変わった配信では増えない)。 */
   sketchRebuilds(): number
   /** 直近の本描画の描画呼び出しの数(`renderer.info.render.calls`。ビューキューブを除く)。物差し用。 */
@@ -639,7 +637,7 @@ export interface Viewport {
   showBodyGhosts(entries: BodyGhost[]): void
   /**
    * 面の表面上の点の画面座標(コンテナ内のCSSピクセル)。無理なら null。
-   * 自動テスト(`scripts/smoke.mjs`)が本物のクリックで面を選ぶための穴。
+   * 検査スクリプト(`scripts/bench-basic-ops.mjs`)が本物のクリックで面を選ぶための穴。
    * 重心は円環や円筒では面の外にあるので三角形の上の点を返し、
    * その画素からのレイが実際にこの面へ当たることを確かめてから返す。
    * 他のBodyに隠れている面は、そのBodyを隠さない限り null になる。
@@ -703,20 +701,12 @@ export interface Viewport {
   /** 次に落ち着いたとき、見え方が同じでも `onResolutionChange` をもう一度呼ぶ(文書の切り替え)。 */
   reapplyResolution(): void
   /**
-   * face単位の高精度化(視錐台+バックフェイスカリング)を切る/入れる(既定は入り)。
-   * 実機検査のための穴(`web/scripts/smoke-face-culling.mjs`)。切ると `focus` を送らなくなり、
-   * サーバは文書全体で1つの精度の振る舞いに戻る。
-   */
-  setFaceCulling(enabled: boolean): void
-  /**
    * 解像度が意味のある幅で変わったときに呼ばれる(ズーム・画角変更・寸法変更)。
    * ホイール中ずっと呼ぶと27部品ぶんの再テセレーションがサーバで連続して走るので、
    * カメラが止まってから(減衰が収まるまで待つ)、偏差が一定比以上動いたときだけ1回通す。
    * スケッチの折れ線(ブラウザ内で完結)は、同じ瞬間にここが描き直す。
    */
   onResolutionChange(listener: (resolution: ViewportResolution) => void): void
-  /** スケッチの図形1本ごとの折れ線の点数(`sketch_id` -> 図形順の点数)。実機検査フック専用。 */
-  sketchPolylineCounts(): Record<string, number[]>
   /**
    * 今のカメラの姿勢(ワールド座標)。実機検査専用。
    * 確かめたいのは、`up` がワールド+Zであること、および水平ドラッグでオービットさせても
@@ -738,12 +728,6 @@ export interface Viewport {
   }
   /** スケッチ平面上の (u,v) の画面座標。実機検査用。 */
   projectSketchPoint(sketchId: string, u: number, v: number): { x: number; y: number } | null
-  /**
-   * 基準平面の上の点の画面座標(無理なら null)。実機検査用。
-   * 返す前に、その画素からのレイが実際にその平面へ当たり、かつ手前に面が無いことを確かめる。
-   * `showBasePlanes(true)` の間しか返らない。
-   */
-  projectBasePlane(name: BasePlaneName): { x: number; y: number } | null
   /**
    * 見えている立体だけを撮ったファイル一覧のサムネイル(PNGのbase64。`thumbnail.ts`)。
    * 見えている立体が無ければ空文字。

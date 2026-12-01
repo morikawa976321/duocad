@@ -161,7 +161,7 @@
   ないもの（測定・ファイル操作・スケッチの「選ぶ」）だけは画面で起動する。確定の失敗で打った値を戻す仕組みは要らなくなった
   （サーバの構えが残る）。共有されるのは**サーバの引数名を持つ値**（半径・距離・選択肢・ピック・`corner` のような点。
   `COMMAND_PARAMS` で絞る）で、画面だけの補助欄（線分の長さ・角度、円弧の通過点のクリック）は共有されず、再読み込みで
-  戻るのも共有された分だけ。実機の固定は `web/scripts/smoke-workspace.mjs`。
+  戻るのも共有された分だけ。固定は `tests/eval_shared_args_controller.mjs` と `tests/test_workspace.py`。
   入力表示と共有引数の調整は `web/src/sharedArgsController.ts` が所有し、送信済みの差分・未送信の値・受信時のフォーカス・
   外部から届いた値を分けて扱う。純粋な遷移は `transitionSharedArgs`、送信・入力表示・通知・タイマーの実行は
   `createSharedArgsController`。`CommandHost` は欄の値とイベントを渡し、App の引数変更通知も同じ部品で差分を作る。
@@ -366,7 +366,6 @@
   **検査の途中で接続が切れたら、前の結果も消して理由を出す**（前の結果は今回の検査の結果ではない）。
 - 実装は `web/src/interference.svelte.ts`（持ち主）・`interferenceGroups.ts`（見出し・要約・寿命の判定の純関数。`tests/eval_interference.mjs`）・
   `interferenceLayer.ts`（ビューポートの層。`planeGrid.ts` と同じく引数を受けてハンドルを返す）・`InterferencePanel.svelte`。
-  実機の確認は `web/scripts/smoke-interference.mjs`。
 
 ## 待ちの表示（issue #112）
 

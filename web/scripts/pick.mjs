@@ -10,11 +10,11 @@
  * 対象は法線や寸法で名指しする(SMOKE_TESTING.md)。
  */
 import { fail } from './args.mjs'
-import { waitFrames, withoutBrowserPanel } from './browser.mjs'
+import { waitFrames } from './browser.mjs'
 
 /**
  * `window.__duocad[kind](...args)` の画面座標(ページ絶対)。射影できなければ null。
- * `kind` は `projectSketchPoint` / `projectFace` / `projectEdge` / `projectBasePlane`。
+ * `kind` は `projectSketchPoint` / `projectFace` / `projectEdge`。
  */
 export async function screenOf(page, kind, ...args) {
   return page.evaluate(
@@ -47,25 +47,6 @@ export async function sketchPointAt(page, u, v, { sketchId = null, settle = fals
 }
 
 /**
- * スケッチ平面の (u,v) を押す。常にブラウザパネルを畳んでから押す(`browser.mjs` の `withoutBrowserPanel`)。
- * 射影の前に2フレーム待つのが既定(`settle`): 待たないと、直前のクリックでツールバーの行が増える前の
- * 配置で画素を決めてしまう(実測: 円の中心の直後に半径の点を押すと、4mm のはずが 6mm になった。2回に1回)。
- */
-export async function clickSketchPoint(
-  page,
-  u,
-  v,
-  { sketchId = null, modifier = null, settle = true } = {},
-) {
-  return withoutBrowserPanel(page, async () => {
-    const at = await sketchPointAt(page, u, v, { sketchId, settle })
-    if (!at) fail(`スケッチ平面の点 (${u}, ${v}) が画面の中に無い`)
-    await clickAt(page, at, { modifier })
-    return at
-  })
-}
-
-/**
  * 平らな面を法線の向きで名指す(戻り値は面の添字。形が届くまで待ち、無ければ失敗)。
  * `at` を渡すと、重心の `at.axis` 成分(0/1/2)が `at.value` の面に絞る。複数あれば面積最大。
  */
@@ -92,115 +73,4 @@ export async function planarFace(page, bodyId, normal, { at = null, timeout = 30
   } catch {
     fail(`ボディ ${bodyId} に法線 ${JSON.stringify(normal)} の平らな面が無い`)
   }
-}
-
-export async function faceAt(page, bodyId, index) {
-  return screenOf(page, 'projectFace', bodyId, index)
-}
-
-/** 面を押す。面は覆われた画素を候補から落として逃げられるので、パネルを畳むかは選べる(`hidePanel`)。 */
-export async function clickFace(page, bodyId, index, { modifier = null, hidePanel = false } = {}) {
-  const run = async () => {
-    const at = await faceAt(page, bodyId, index)
-    if (!at) fail(`ボディ ${bodyId} の面 ${index} が画面の中に無い`)
-    await clickAt(page, at, { modifier })
-    return at
-  }
-  return hidePanel ? withoutBrowserPanel(page, run) : run()
-}
-
-/**
- * スケッチの図形をその最初の点(円・円弧は中心、線分・ベジエは始点、長方形は左下)のクリックで選ぶ。
- * 当たり判定は点が最優先なので確実に掴める。
- */
-export async function clickEntityHandle(page, entityId) {
-  return withoutBrowserPanel(page, async () => {
-    const at = await page.evaluate((id) => {
-      const hook = window.__duocad
-      const active = hook.sketch
-      const entity = active?.entities.find((item) => item.entity_id === id)
-      if (!entity) return null
-      const p = entity.params
-      const uv = 'cx' in p ? [p.cx, p.cy] : 'x0' in p ? [p.x0, p.y0] : [p.x, p.y]
-      const rect = document.querySelector('.viewport').getBoundingClientRect()
-      const position = hook.projectSketchPoint(uv[0], uv[1])
-      return position ? { x: position.x + rect.left, y: position.y + rect.top } : null
-    }, entityId)
-    if (!at) fail(`図形 ${entityId} の点が画面の中に無い`)
-    await clickAt(page, at)
-    return at
-  })
-}
-
-/**
- * スケッチを作る2手: ツールバーの「スケッチ」を起動 → 基準平面をクリック(即適用なので Enter は無い)。
- * 戻り値は作られた sketch_id。平面を指せる画素が出るまで待ち、`settle` は起動の反映を待って
- * 2フレーム置いてから射影する。
- * 貼れた先が本当にその基準平面かを毎回検算する(`verifyFrame`): `projectBasePlane` の画素は部品の
- * 輪郭のすぐ外側になることがあり、1画素ずれると側面に貼られ、後続のアサーションが全部通ってしまう
- * (SMOKE_TESTING.md「座標」)。
- */
-export async function createSketchOnBasePlane(
-  page,
-  name = 'XY',
-  { timeout = 60000, verifyFrame = true, settle = false, hidePanel = false } = {},
-) {
-  const run = async () => {
-    const before = await page.evaluate(() => window.__duocad.sketches.length)
-    await page.click('#sketch-create')
-    let at = null
-    try {
-      if (settle) {
-        await page.waitForFunction(() => window.__duocad.wantsBasePlanes === true, {
-          timeout,
-          polling: 50,
-        })
-        await waitFrames(page, 2)
-      }
-      const handle = await page.waitForFunction(
-        (plane) => {
-          const rect = document.querySelector('.viewport').getBoundingClientRect()
-          const position = window.__duocad.projectBasePlane(plane)
-          return position ? { x: position.x + rect.left, y: position.y + rect.top } : null
-        },
-        { timeout, polling: 50 },
-        name,
-      )
-      at = await handle.jsonValue()
-    } catch {
-      fail(`基準平面 ${name} を指せる画素が無い(「スケッチ」が起動しているか)`)
-    }
-    await clickAt(page, at)
-    try {
-      await page.waitForFunction(
-        (want) => window.__duocad.sketches.length === want,
-        { timeout, polling: 50 },
-        before + 1,
-      )
-    } catch {
-      fail(`基準平面 ${name} にスケッチを貼れない`)
-    }
-    const created = await page.evaluate(() => window.__duocad.activeSketch)
-    if (verifyFrame) {
-      const frame = JSON.parse(
-        await page.evaluate(
-          (id) =>
-            JSON.stringify(
-              window.__duocad.sketches.find((item) => item.sketch_id === id)?.frame ?? null,
-            ),
-          created,
-        ),
-      )
-      const axis = { XY: 2, XZ: 1, YZ: 0 }[name]
-      if (
-        !frame ||
-        frame.origin.some((value) => Math.abs(value) > 1e-6) ||
-        Math.abs(Math.abs(frame.normal[axis]) - 1) > 1e-6
-      ) {
-        fail(`基準平面 ${name} ではない所に貼れた: ${JSON.stringify(frame)}`)
-      }
-    }
-    return created
-  }
-  return hidePanel ? withoutBrowserPanel(page, run) : run()
 }

@@ -33,7 +33,7 @@
   配信から消えた数値・文字・点・ピックは空へ戻すが、平面は `base_plane` が無ければ局所値を保つ。
 - 確定は保留送信を取り消し、起動の入れ替わりは同期状態をリセットし、破棄はタイマーを終了する。プレビューの `$effect` は
   共有引数の送信予約より先に置く。同じ250ms待ちでも `preview` → `set_command_args` の順序を変えない。
-  固定は `tests/eval_shared_args_controller.mjs` と `web/scripts/smoke-workspace.mjs`。
+  固定は `tests/eval_shared_args_controller.mjs`。
 
 ## スケッチ入力(クリック・打鍵の両立)(`commands/sketch.ts` / `sketchGeometry.ts`)
 

@@ -49,8 +49,6 @@ export interface ResolutionTracker {
   /** 採用済みの印を捨て、次に落ち着いたとき同じ見え方でも必ずもう一度知らせる(サーバが文書の切り替えで目標を捨てたため)。 */
   reapply(): void
   applied(): ViewportResolution
-  /** face単位の高精度化を使うか。**切れるのは実機検査のためだけ**(既定は入り)。 */
-  setFaceCulling(enabled: boolean): void
   onChange(listener: (resolution: ViewportResolution) => void): void
 }
 
@@ -76,7 +74,6 @@ export function createResolutionTracker(deps: ResolutionTrackerDeps): Resolution
   let steadySince = 0
   let lastFocusComputeEpoch = -1
   let lastFocusComputeGeneration = -1
-  let faceCullingEnabled = true
   let lastAppliedFocus: Focus | null = null
   let lastAppliedFloored = false
 
@@ -130,8 +127,7 @@ export function createResolutionTracker(deps: ResolutionTrackerDeps): Resolution
   }
 
   function computeFocus(): Focus | null {
-    // 切ってあるときは何も指定しない(全Body全面が細かい側)。
-    if (!faceCullingEnabled || faceSamples.size === 0) return null
+    if (faceSamples.size === 0) return null
     const current = camera()
     const frustum = new THREE.Frustum()
     current.updateMatrixWorld()
@@ -219,13 +215,6 @@ export function createResolutionTracker(deps: ResolutionTrackerDeps): Resolution
       lastFocusComputeGeneration = -1
     },
     applied: () => appliedResolution,
-    setFaceCulling(enabled) {
-      if (faceCullingEnabled === enabled) return
-      faceCullingEnabled = enabled
-      // 次のフレームで必ず採り直す(印を捨てないと、姿勢も世代も同じで早期returnする)。
-      lastFocusComputeEpoch = -1
-      lastFocusComputeGeneration = -1
-    },
     onChange(listener) {
       resolutionListener = listener
     },

@@ -566,3 +566,34 @@ def test_a_trimmed_bezier_edge_keeps_the_curve_of_the_edge() -> None:
     edge = BRepBuilderAPI_MakeEdge(bezier, 0.2, 0.8).Edge()
     kernel_sketch.edge_entities(_brep_planar._ax3_from_plane(PLANE), edge)
     assert (bezier.Pole(1).X(), bezier.Pole(4).X()) == (0.0, 10.0)
+
+
+def test_three_ellipse_rings_enveloped_with_a_retried_offset_close_into_one_region(session: Session) -> None:
+    """楕円の輪3つ(歯ブラシ立ての実データ)を R=11, d=7.5 で包むと、最後の2Dオフセットが近似し直しの経路を通り、OCCT が
+    端点のずれた辺を頂点の許容差を膨らませて(最大 2.5e-4 mm)つなぐ。落ちたら、そのずれを図形の端点へそのまま写していて、
+    足した線が閉じた領域にならない。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for cx, cy, inner, outer in [
+        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
+        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
+        (-10.300000000000011, 11.5, (17.0, 11.0), (22.0, 16.0)),  # 実データの値のまま(-10.3 では最初の近似し直しが通らない)
+    ]:
+        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
+        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
+    applied = _envelope(session, sketch_id, 11.0, 7.5)
+    assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
+
+
+def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(session: Session) -> None:
+    """上と同じ輪3つで中心の x を -10.3 ちょうどにすると、楕円の継ぎ目に残る長さ 1e-4 mm ほどのオフセット曲線の辺が最初の
+    近似し直しから漏れ、最後の2Dオフセットが `IsDone()=False` になる。落ちたら、その辺まで近似し直す3つ目の候補が試されていない。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for cx, cy, inner, outer in [
+        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
+        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
+        (-10.3, 11.5, (17.0, 11.0), (22.0, 16.0)),
+    ]:
+        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
+        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
+    applied = _envelope(session, sketch_id, 11.0, 7.5)
+    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(2228.02, abs=0.1)

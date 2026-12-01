@@ -2857,16 +2857,10 @@
     errorLog,
     stateEpoch: () => stateEpoch,
     modeKind: () => mode.kind,
-    clickToggles: () => commandClickToggles(),
     sketches: () => sketches,
     sketchId: () => sketchId,
     hoverPoint: () => hoverPoint,
-    wantsBasePlanes: () => wantsBasePlanes,
-    pickKinds: () => pickKinds,
     edges: () => edges,
-    wantedPick: () => wantedPick,
-    selectedEntities: () => selectedEntities,
-    interference: () => interference,
   })
 </script>
 

@@ -3,8 +3,8 @@
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1                # 全段
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -List          # 段の一覧
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -Only check    # 段を選ぶ
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -Only check,smoke-mirror
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -Only 'smoke*' -Skip smoke-face-culling
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -Only check,smoke-sketch
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -Only 'smoke*' -Skip smoke-sketch
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 -Only pytest -PytestArgs tests/test_resolution.py
 #
 # 段(この順):

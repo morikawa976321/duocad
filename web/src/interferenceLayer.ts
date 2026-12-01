@@ -22,8 +22,6 @@ export interface InterferenceLayer {
   /** `scene` へ足すのは呼び出し側。 */
   object: THREE.Group
   show(visual: InterferenceVisual | null): void
-  /** 実機検査が数える: 層に載っている赤い立体の数。 */
-  overlapSolidCount(): number
   dispose(): void
 }
 
@@ -73,13 +71,11 @@ export function createInterferenceLayer(): InterferenceLayer {
     depthWrite: false,
   })
   let disposables: Array<{ dispose(): void }> = []
-  let solidCount = 0
 
   function clear(): void {
     for (const child of [...root.children]) root.remove(child)
     for (const item of disposables) item.dispose()
     disposables = []
-    solidCount = 0
   }
 
   function addMesh(mesh: RenderMesh, material: THREE.Material): THREE.Mesh | null {
@@ -115,7 +111,7 @@ export function createInterferenceLayer(): InterferenceLayer {
     clear()
     if (visual === null) return
     for (const solid of visual.solids) {
-      if (addMesh(solid, solidMaterial) !== null) solidCount += 1
+      addMesh(solid, solidMaterial)
     }
     for (const face of visual.faces) addMesh(face, faceMaterial)
     for (const edge of visual.edges) {
@@ -142,7 +138,6 @@ export function createInterferenceLayer(): InterferenceLayer {
   return {
     object: root,
     show,
-    overlapSolidCount: () => solidCount,
     dispose() {
       clear()
       for (const material of [solidMaterial, faceMaterial, contactLineMaterial, pointMaterial, distanceLineMaterial, distanceEndMaterial]) {

@@ -50,7 +50,7 @@ viewport が渡すのは描画先グループ、採用済みの折れ線解像�
 描画を材質の ID でも並べるため、幽霊や旧形式の反復の描画順を変えないための順序。
 カメラ停止後の解像度採用は `resolutionTracker.onApplied` → `redrawSketches` → レイヤーの `redraw` と通し、
 viewport 側が `invalidate()` とホバー・内容の対角・near/far・グリッドの更新を行う。
-`sketchRebuilds` はレイヤーの累積構築回数、`sketchPolylineCounts` は現在の図形順の点数を読み、意味は変えない。
+`sketchRebuilds` はレイヤーの累積構築回数を読み、意味は変えない。
 ピック用領域メッシュ、線・点、文書の図形、交点、外接球は借用参照。優先順位の統合、クリック・矩形選択の
 ゲートとポインタ処理は `viewport.ts` にまとめ、レイヤーは当たり判定を決めない。
 

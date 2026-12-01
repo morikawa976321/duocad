@@ -2,6 +2,63 @@
 
 autopilot で親セッションが進めた作業の現在地。判断の記録は [decisions.md](decisions.md)(見出しの頭に `[ねじ]` が付いた節がねじ山形の作業)。
 
+## 検証の関門を機械に移す(2026-11-30、計画。未着手)
+
+ゴール(本人の依頼): 守る約束になっている検証を、飛ばせない形にする。duocad は検査そのもの(全件テスト・文書とコードの照合・
+境界の検査・形の指紋の道具)は既に厚いので、主題は検査を足すことより**検査を強制する場所**。
+
+現状(2026-11-30 に確かめた):
+- CI と git のフックは無い。`tools/gate.ps1`(pytest・`npm run check`・build・smoke)は手で回し、結果の表を PR 本文に貼る
+  ([DEVELOPMENT.md](DEVELOPMENT.md)「develop から main の前に回す検査」)。
+- main のブランチ保護は PR 必須(承認 0・管理者にも適用)だが、**必須のステータスチェックは無く、squash マージも許可されている**
+  (squash すると安定版が更新できなくなる。[STABLE.md](STABLE.md)「導入(1回だけ)」)。
+- 安定版の更新(`tools/stable/update.ps1`)は build だけでテストを走らせない。「main は PR 経由の動作確認済み」(STABLE.md「更新」)が
+  理由だが、その前提は今は運用でしか守られていない。
+- 形の指紋(`tools/replay_fingerprint.py`・`tools/synthetic_corpus.py`)は上の高速化の節で基準として使ったが、手で回す道具。
+  実測: 合成 30 本の `generate` 158 秒、同じ 30 本の `steps` 32 秒(文書は計 0.9 MB)。全件テストは 4 ワーカーで 2分37秒・ピーク 3.35 GB
+  ([DEV_NOTES.md](DEV_NOTES.md)「環境」)。
+- [DEV_NOTES.md](DEV_NOTES.md) の「GitHub リモートは private で公開しない」は古い(リポジトリは公開。CLAUDE.md)。CI のログも公開になる。
+
+計画(上から順に。足した検査は一度わざと壊して赤を見る。[QA_LESSONS.md](QA_LESSONS.md)):
+
+1. **合流点で強制する**
+   - GitHub Actions(Windows のランナー)で、main 向けの PR に pytest 全件・`npm run check`・build を流す。最初は手動起動で1回測る:
+     依存の wheel が入るか(Python 3.14・cadquery-ocp-novtk・gudhi・manifold3d)、4 ワーカーで足りるか、所要時間。smoke も実ブラウザで
+     通るか同時に測り、通らなければ `gate.ps1` に残す。
+   - 通ったら main のブランチ保護にそのジョブを必須チェックとして足し、squash マージを止める(どちらも GitHub の設定変更)。
+     PR 本文への表の貼り付けはやめる。DEV_NOTES.md の private の行を直す。
+   - Actions で回らないと分かったときの代わり: `gate.ps1` が全段通ったときだけ、検査した版(`git archive` で書き出した HEAD)へ
+     commit status を出し、それを必須チェックにする。
+   - ローカルの git フックは足さない。合流点は main 向けの PR だけで、全件テストを push ごとに払う割に合わない。
+2. **形の指紋の差を関門に入れる**
+   - 合成の文書群(種を固定して 30〜60 本)を検査の題材としてコミットし、PR で base(main)と head の両方で `steps` を取り `compare`
+     する。食い違えば落とす。形を変える意図の PR はラベルで通し、差分は出力に残す。
+   - 固定した文書群は、コードが進むほど古い形式の文書になるので、保存形式の互換(`oplog_upgrade`・再生)の回帰検査も兼ねる。
+   - 保存済みの実文書(この機械にだけある)の照合は公開の CI に出さず、`gate.ps1` の段にする。
+3. **事故の型から小さい検査を足す**(pytest の中)
+   - 手書きの SVG を XML として読み、コメントの中の `--` を拒む(アイコンが黙って壊れた。[WEB_PITFALLS.md](WEB_PITFALLS.md))。
+   - 関門の pytest の skip の理由を許可リストと照らし、想定外の skip で落とす(セキュリティの検査が権限で常時 skip だった。
+     QA_LESSONS.md)。CI の環境で増える skip もここで見える。
+   - `web/src` で `showModal(` を呼ばない(3D のピックが全部効かなくなった。WEB_PITFALLS.md)。
+
+機械に移さないもの(この repo で決めてある方針):
+- コメントの4種・1ファイル 1,500 行(率・行数の門は作らない。CLAUDE.md・DEV_NOTES.md)
+- `agent_instructions()` の散文(文字列検査は打ち切った。[AI_INTEGRATION.md](AI_INTEGRATION.md))
+- 文書とコードの照合で3条件を満たさないもの(DEV_NOTES.md)
+- 画面の見た目・配置の罠(使えば気づく壊れ方は smoke で守らない。[SMOKE_TESTING.md](SMOKE_TESTING.md))
+- Svelte の `$effect` の中の `?.`(誤検出なしに静的に見分けられない)
+- 安定版・ポート・venv の扱い(コードではなくエージェントの操作の規則。守らせるならエージェント側のフック)
+- `SelectableKind` の写し(既に `tests/test_selection.py` が照合している)
+
+### 次にやること
+
+- 段1の測定: ワークフローを作業ブランチに置き、手動起動で1回回す。
+- 本人: GitHub の設定変更2つ(必須チェックの追加・squash の停止)と、段2で形の変化を通す手段(ラベルでよいか)。
+
+### 再開の手順
+
+- 合成の文書群の作り方と比べ方は上の高速化の節「再開の手順」と同じ(`generate --seed 1` → `steps` を前後で取って `compare`)。
+
 ## 残りの高速化の調査と低リスクの修正(2026-11-04。取り込み分は main に入った(#295・#296))
 
 ゴール(本人の依頼): PERFORMANCE.md 6章「残り」と、ズームの後に整理した余地の全部を詳しく調べ直す。低リスクで直せるものは全部直し、
