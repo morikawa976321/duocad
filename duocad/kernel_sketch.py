@@ -12,7 +12,7 @@ from __future__ import annotations
 import bisect
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Sequence, Tuple
 
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
@@ -270,21 +270,38 @@ def _dilate_faces(ax3: "gp_Ax3", faces: Sequence[Any], distance: float) -> List[
     """
     result: List[Any] = []
     for face in faces:
-        try:
-            grown = _dilate_face(ax3, face, distance)
-        except ValueError:
-            grown = None
-        if grown is None or not _plausible_dilation(face, grown):
-            retry = _offset_ready(ax3, face)
-            if retry is face:
-                if grown is None:
-                    raise ValueError(f"2Dオフセット(距離 {distance} mm)に失敗した")
-            else:
-                grown = _dilate_face(ax3, retry, distance)
-            if not _plausible_dilation(face, grown):
-                raise ValueError(f"2Dオフセット(距離 {distance} mm)が壊れた形を返した")
+        grown = None
+        for candidate in _offset_candidates(ax3, face):
+            try:
+                grown = _dilate_face(ax3, candidate, distance)
+            except ValueError:
+                grown = None
+            if grown is not None and _plausible_dilation(face, grown):
+                break
+        else:
+            if grown is None:
+                raise ValueError(f"2Dオフセット(距離 {distance} mm)に失敗した")
+            raise ValueError(f"2Dオフセット(距離 {distance} mm)が壊れた形を返した")
         result.extend(grown)
     return _brep_planar._union_faces(result)
+
+
+def _offset_candidates(ax3: "gp_Ax3", face: Any) -> Iterator[Any]:
+    """広げる面の候補を、元の形に近い順に出す: 元の面、直線・円に乗らないオフセット曲線の辺を近似し直した面、残りのオフセット曲線の辺も近似し直した面。
+    前の候補と同じになるものは出さない。
+
+    外部の罠: 楕円の継ぎ目の付近に、ブーリアンが長さ 1e-4 mm ほどのオフセット曲線の辺を残す。短すぎて標本点が直線に乗り、
+    最初の近似し直しから漏れる。近似した辺の間にこれが残ると、距離によらず `IsDone()=False` になる(2026-12-01 実測: 楕円の輪3つを
+    R=11, d=7.5 で包むと、(12, 17.8) に長さ 4.1e-4 mm と 9.9e-5 mm の2辺が残り、d=5〜11 のどれでも失敗した。入力の座標を
+    1e-14 mm 変えると通る)。その2辺も近似すると 2228.02 の1枚に広がる。
+    """
+    yield face
+    retry = _offset_ready(ax3, face)
+    if retry is not face:
+        yield retry
+    everything = _offset_ready(ax3, retry, lines_and_circles=True)
+    if everything is not retry:
+        yield everything
 
 
 def _dilate_face(ax3: "gp_Ax3", face: Any, distance: float) -> List[Any]:
@@ -311,8 +328,9 @@ def _plausible_dilation(face: Any, grown: Sequence[Any]) -> bool:
 _REOFFSET_TOLERANCE = 1.0e-6
 
 
-def _offset_ready(ax3: "gp_Ax3", face: Any) -> Any:
-    """広げると失敗した・壊れた形が返った面の、直線・円に乗らないオフセット曲線の辺を多項式の B-スプラインで近似し直した面。無ければ元の面。
+def _offset_ready(ax3: "gp_Ax3", face: Any, lines_and_circles: bool = False) -> Any:
+    """広げると失敗した・壊れた形が返った面の、直線・円に乗らないオフセット曲線の辺(`lines_and_circles` なら乗るものも)を
+    多項式の B-スプラインで近似し直した面。近似する辺が無ければ元の面。
 
     外部の罠: 楕円を広げて縮めた面(辺が楕円のオフセットのオフセット)を `BRepOffsetAPI_MakeOffset` でさらに広げると、例外も
     `IsDone()=False` も出さずに壊れたワイヤを返す(2026-10-22 実測: 20×10 の楕円を R=1, d=1.5 で包むと、面積 43.3 と −16.8 の
@@ -320,7 +338,7 @@ def _offset_ready(ax3: "gp_Ax3", face: Any) -> Any:
     近似し直すと 266.53 の1枚)。`BRepBuilderAPI_NurbsConvert` で有理 B-スプラインにすると access violation で
     プロセスごと落ちる。有理でない多項式の B-スプライン(C2 を頼むので5次)に近似し直すと正しく広がる。
     壊れたときだけ使う: 辺ごとに近似すると継ぎ目の接線がわずかに折れ、広げた結果の継ぎ目に短い円弧が挟まる。
-    直線・円に乗るオフセット曲線(円と長方形の領域で出る)は触らない(最後に円弧へ直せなくなる)。
+    直線・円に乗るオフセット曲線(円と長方形の領域で出る)は、それでも広げられないときまで触らない(最後に円弧へ直せなくなる)。
     """
     wire_map = _brep_topology.indexed_map(face, TopAbs_ShapeEnum.TopAbs_WIRE)
     rebuilt_wires: List[Any] = []
@@ -330,7 +348,7 @@ def _offset_ready(ax3: "gp_Ax3", face: Any) -> Any:
         explorer = BRepTools_WireExplorer(TopoDS.Wire_s(wire_map.FindKey(w)))
         while explorer.More():
             edge = explorer.Current()
-            replacement = _reoffset_edge(ax3, edge)
+            replacement = _reoffset_edge(ax3, edge, lines_and_circles)
             changed = changed or replacement is not None
             builder.Add(replacement if replacement is not None else edge)
             explorer.Next()
@@ -343,8 +361,9 @@ def _offset_ready(ax3: "gp_Ax3", face: Any) -> Any:
     return rebuilt[0] if len(rebuilt) == 1 else face
 
 
-def _reoffset_edge(ax3: "gp_Ax3", edge: Any) -> Any:
-    """直線・円に乗らないオフセット曲線の辺を、多項式の B-スプラインの辺にしたもの。それ以外・近似できないなら None。"""
+def _reoffset_edge(ax3: "gp_Ax3", edge: Any, lines_and_circles: bool = False) -> Any:
+    """直線・円に乗らない(`lines_and_circles` なら乗るものも)オフセット曲線の辺を、多項式の B-スプラインの辺にしたもの。
+    それ以外・近似できないなら None。"""
     curve = BRepAdaptor_Curve(edge)
     if curve.GetType() != GeomAbs_CurveType.GeomAbs_OffsetCurve:
         return None
@@ -354,7 +373,7 @@ def _reoffset_edge(ax3: "gp_Ax3", edge: Any) -> Any:
         point = curve.Value(parameter)
         return _brep_planar._to_uv(ax3, point.X(), point.Y(), point.Z())
 
-    if _entities_of_offset_curve(uv, first, last) is not None:
+    if not lines_and_circles and _entities_of_offset_curve(uv, first, last) is not None:
         return None
     approx = GeomConvert_ApproxCurve(
         Geom_TrimmedCurve(BRep_Tool.Curve_s(edge, first, last), first, last),

@@ -582,3 +582,18 @@ def test_three_ellipse_rings_enveloped_with_a_retried_offset_close_into_one_regi
         session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
     applied = _envelope(session, sketch_id, 11.0, 7.5)
     assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
+
+
+def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(session: Session) -> None:
+    """上と同じ輪3つで中心の x を -10.3 ちょうどにすると、楕円の継ぎ目に残る長さ 1e-4 mm ほどのオフセット曲線の辺が最初の
+    近似し直しから漏れ、最後の2Dオフセットが `IsDone()=False` になる。落ちたら、その辺まで近似し直す3つ目の候補が試されていない。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for cx, cy, inner, outer in [
+        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
+        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
+        (-10.3, 11.5, (17.0, 11.0), (22.0, 16.0)),
+    ]:
+        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
+        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
+    applied = _envelope(session, sketch_id, 11.0, 7.5)
+    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(2228.02, abs=0.1)
