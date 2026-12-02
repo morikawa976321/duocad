@@ -19,7 +19,8 @@ from OCP.GeomAbs import GeomAbs_SurfaceType
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED
 from OCP.TopoDS import TopoDS, TopoDS_Shape
-from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
+from OCP.TopLoc import TopLoc_Location
+from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Quaternion, gp_Trsf, gp_Vec, gp_Vec2d
 
 from . import (
     brep_geometry as _brep_geometry,
@@ -139,51 +140,68 @@ class Pocket(NamedTuple):
 
 
 def pockets(shape: TopoDS_Shape, edge_faces) -> List[Pocket]:
-    """平面の面で、外周の辺がすべて立ち上がる壁につながるもの(カップ・止まり穴の底)ごとの内側。
+    """平面の底(同じ平面でつながる面の集まり)で、外周の辺がすべて立ち上がる壁につながるもの(カップ・止まり穴の底)ごとの内側。
 
-    外周に凸の辺がある面(板の上面・箱の面・端が抜けた溝の底)は空きの底ではない。縁の高さは、底の外周に接する壁の外接箱の、
-    底の法線の向きの最大(傾いた底では外接箱の分だけ高めに出る)。
+    外周に凸の辺がある底(板の上面・箱の面・端が抜けた溝の底)は空きの底ではない。底が同じ平面の面に割れていれば継ぎ目は
+    外周に数えず、割れた面ごとに内側を作る(床を2面に割ったカップで、空きを見落として内側に肉を残した。sol レビューの反例)。
+    縁の高さは、外周に接する壁の、底の法線の向きの最も高い所。
     """
     found: List[Pocket] = []
+    seen: list = []
     faces = _brep_topology.indexed_map(shape, TopAbs_FACE)
     for number in range(1, faces.Extent() + 1):
         face = faces.FindKey(number)
         plane = outward_plane(face)
-        if plane is None:
+        if plane is None or any(face.IsSame(known) for known in seen):
             continue
-        walls = _rising_walls(BRepTools.OuterWire_s(TopoDS.Face_s(face)), face, edge_faces)
+        region = coplanar_region(face, edge_faces)
+        seen.extend(region)
+        walls = _rising_walls(region, edge_faces)
         if not walls:
             continue
         normal, offset = plane
-        rim = Bnd_Box()
-        for wall in walls:
-            BRepBndLib.AddOptimal_s(wall, rim, False, False)
-        x0, y0, z0, x1, y1, z1 = rim.Get()
-        top = max(normal.Dot(gp_Vec(x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)) - offset
+        top = _highest(walls, normal) - offset
         if top <= COPLANAR_TOLERANCE:
             continue
-        hull = BRepPrimAPI_MakePrism(_outer_only(face), normal.Multiplied(top)).Shape()
-        if _brep_geometry._overflow_volume(hull) < 0:
-            hull.Reverse()
-        box = Bnd_Box()
-        BRepBndLib.Add_s(hull, box)
-        found.append(Pocket(hull, box))
+        for member in region:
+            hull = BRepPrimAPI_MakePrism(_outer_only(member), normal.Multiplied(top)).Shape()
+            if _brep_geometry._overflow_volume(hull) < 0:
+                hull.Reverse()
+            box = Bnd_Box()
+            BRepBndLib.Add_s(hull, box)
+            found.append(Pocket(hull, box))
     return found
 
 
-def _rising_walls(outer, face: TopoDS_Shape, edge_faces) -> list:
-    """外周の辺の向こうの面が全部立ち上がる壁なら、その面。1つでも立ち上がらなければ空。"""
+def _rising_walls(region: list, edge_faces) -> list:
+    """底の面の集まりの外周(各面の外側の輪のうち、集まりの中の面どうしの継ぎ目でない辺)の向こうの面が全部立ち上がる壁なら、
+    その面。1つでも立ち上がらなければ空。"""
     walls = []
-    edges = _brep_topology.indexed_map(outer, TopAbs_EDGE)
-    for number in range(1, edges.Extent() + 1):
-        edge = TopoDS.Edge_s(edges.FindKey(number))
-        if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
-            continue
-        neighbours = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
-        if not neighbours or not rising(edge, face, neighbours[0]):
-            return []
-        walls.append(neighbours[0])
+    for face in region:
+        edges = _brep_topology.indexed_map(BRepTools.OuterWire_s(TopoDS.Face_s(face)), TopAbs_EDGE)
+        for number in range(1, edges.Extent() + 1):
+            edge = TopoDS.Edge_s(edges.FindKey(number))
+            if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+                continue
+            others = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
+            if any(other.IsSame(member) for other in others for member in region):
+                continue
+            if not others or not rising(edge, face, others[0]):
+                return []
+            walls.append(others[0])
     return walls
+
+
+def _highest(walls: list, normal: gp_Vec) -> float:
+    """壁のうち `normal` の向きに最も高い所の、`normal` への射影。"""
+    # 外接箱の隅は壁の上にないので、箱から測ると傾いた底では縁より高く出て、縁より上の肉まで引いた(同じ形を 45° 回しただけで
+    # 体積が 1.9 mm³ 変わった。sol レビューの反例)。法線を Z に向けた座標で箱を取る。
+    rotation = gp_Trsf()
+    rotation.SetRotation(gp_Quaternion(normal, gp_Vec(0.0, 0.0, 1.0)))
+    rim = Bnd_Box()
+    for wall in walls:
+        BRepBndLib.AddOptimal_s(wall.Moved(TopLoc_Location(rotation)), rim, False, False)
+    return rim.CornerMax().Z()
 
 
 def _outer_only(face: TopoDS_Shape) -> TopoDS_Shape:
@@ -207,6 +225,10 @@ def original_face(cut_by: TopoDS_Shape, kept: TopoDS_Shape, along, siblings: lis
     複数なら平面だけに絞る(前の丸めがトーラス・円柱なら、それも延長できる面として候補に残りうる)。凸の辺は角で
     もう1つの平面にも接線でつながる(箱の上の辺を丸めた続きの辺)ので、元の面が1つに決まらず None になる。
     """
+    # 丸めの面は平面にならない。平面どうしの浅い折れ目(板の上面が 3° 折れる所に立つ柱の根元)を前の丸めと取り違えると、
+    # 支える面を入れ替えて丸め全体が失敗した(sol レビューの反例)。
+    if outward_plane(cut_by) is not None:
+        return None
     candidates = []
     for edge, first, second in siblings:
         for same, other in ((first, second), (second, first)):
