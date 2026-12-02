@@ -122,8 +122,8 @@ def test_a_failing_fillet_raises_and_leaves_nothing_behind(radius: float):
 
 
 def test_radius_10_5_is_reported_as_done_but_is_actually_broken():
-    """r=10.5は`IsDone()`は真だが`BRepCheck.IsValid=False`(実測) —— 立方体の半辺(10mm)を
-    わずかに超えてフィレット同士が干渉し始める境界値。duocadはこの形状を文書に入れない。
+    """r=10.5は`IsDone()`は真だが、凸の辺を丸めたのに体積が増え(8000 -> 10355)、`BRepCheck.IsValid=False`でもある(実測)
+    —— 立方体の半辺(10mm)をわずかに超えてフィレット同士が干渉し始める境界値。duocadはこの形状を文書に入れない。
     """
     doc = Document()
     body_id = new_box(doc)
@@ -134,8 +134,8 @@ def test_radius_10_5_is_reported_as_done_but_is_actually_broken():
     with pytest.raises(ValueError) as error:
         fillet(doc, all_edges, RADIUS_ODD_BUT_OK, body_id=body_id)
 
-    assert "BRepCheck" in str(error.value), (
-        "r=10.5 は IsDone では止まらない。止めているのが BRepCheck であること自体が契約"
+    assert "moved the volume the wrong way" in str(error.value), (
+        "r=10.5 は IsDone では止まらない。止めているのが体積の向きの検査(BRepCheck より先)であること自体が契約"
     )
     assert doc.get_body(body_id).shape is shape_before
     assert len(doc.log.entries) == log_before

@@ -495,7 +495,8 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
     2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。図形の端点は曲線の端から取るので、ずれがそのまま図形に写り、
     スケッチの領域判定では閉じない。線分・ベジエの端点を相手へ寄せ、両側が円弧ならその間を線分でつなぐ。
     辺はワイヤに入っている順と向きでたどる: そのずれた所では頂点が共有されておらず、`BRepTools_WireExplorer` は
-    そこでたどるのを止める(同じ実測で 24 辺のうち 10 辺)。入っている順で端がつながらないワイヤは、辺の図形を並べるだけにする。
+    そこでたどるのを止める(同じ実測で 24 辺のうち 10 辺)。入っている順で端がつながらないワイヤは端の近さで並べ直し
+    (`_chain_order`)、それでもつながらなければ辺の図形を並べるだけにする。最後に極小の図形を除く(`_without_slivers`)。
     """
     def uv(curve: Any, parameter: float) -> Tuple[float, float]:
         point = curve.Value(parameter)
@@ -511,13 +512,13 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
             ends = (uv(curve, curve.FirstParameter()), uv(curve, curve.LastParameter()))
             if edge.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
                 ends = (ends[1], ends[0])
+                made = made[::-1]
             pieces.append((made, ends[0], ends[1]))
         iterator.Next()
-    chained = all(
-        math.dist(end, pieces[(index + 1) % len(pieces)][1]) <= _LOOP_GAP_LIMIT for index, (_, _, end) in enumerate(pieces)
-    )
-    if not chained:
-        return [entity for edge in edges for entity in edge_entities(ax3, edge)]
+    if not _chained(pieces):
+        pieces = _chain_order(pieces)
+        if not _chained(pieces):
+            return [entity for edge in edges for entity in edge_entities(ax3, edge)]
 
     entities: List[dict] = []
     for index, (made, _, end) in enumerate(pieces):
@@ -526,7 +527,137 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
         bridge = _join_ends(_nearest_end(made, end), _nearest_end(following, start))
         if bridge is not None:
             entities.append(bridge)
-    return [entity for entity in entities if not _collapsed_line(entity)]
+    return _without_slivers([entity for entity in entities if not _collapsed_line(entity)])
+
+
+def _chained(pieces: Sequence[Tuple[List[dict], Tuple[float, float], Tuple[float, float]]]) -> bool:
+    return all(
+        math.dist(end, pieces[(index + 1) % len(pieces)][1]) <= _LOOP_GAP_LIMIT for index, (_, _, end) in enumerate(pieces)
+    )
+
+
+def _chain_order(pieces: Sequence[Tuple[List[dict], Tuple[float, float], Tuple[float, float]]]) -> list:
+    """辺の図形を、終点に最も近い始点の辺を次に置く順に並べ直す。
+
+    外部の罠: ブーリアンの結果のワイヤ(包む verb で d=0 のとき)は、辺が端のつながらない順に入っていることがある
+    (2026-12-02 実測: 楕円の輪3つを R=12, d=0 で包むと 16 辺の1周がそうなり、継ぎ目の 1e-4 mm 台の線分が並べ直されずに残った)。
+    """
+    remaining = list(pieces[1:])
+    ordered = list(pieces[:1])
+    while remaining:
+        nearest = min(range(len(remaining)), key=lambda index: math.dist(ordered[-1][2], remaining[index][1]))
+        ordered.append(remaining.pop(nearest))
+    return ordered
+
+
+def _without_slivers(entities: List[dict]) -> List[dict]:
+    """端のそろった1周から、長さが `APPROXIMATION_TOLERANCE` 未満の図形を落とし、前後の図形の端を1点にそろえる。
+
+    外部の罠: `BRepOffsetAPI_MakeOffset`(GeomAbs_Arc)は、ほぼ滑らかな継ぎ目(近似し直した辺の継ぎ目)にも距離を半径とする
+    ほぼ 0° の円弧を挟み、楕円の継ぎ目には 1e-4 mm ほどの辺を並べる(2026-12-02 実測: 楕円の輪3つを R=11, d=7.5 で包むと、
+    (12, 25.3) に 9.2e-6 mm の円弧2つ・2.6e-5 mm のつなぎの線分・1e-4 mm 台の線分6本が並ぶ)。押し出すと極小の辺になり、
+    面取り・フィレットが失敗する。
+    続けて並ぶ極小の図形はまとめて1点に縮める(1つずつ落とすと端のずれが積み重なる)。まとめた端どうしが許容差以上離れていれば
+    その間を線分1本にする。長い図形が2つ未満の1周は、縮めると閉じなくなるのでそのまま返す。端を寄せて短くなった図形が
+    また縮められるように、数が減らなくなるまで繰り返す。
+    """
+    while True:
+        cleaned = _without_slivers_once(entities)
+        if len(cleaned) == len(entities):
+            return cleaned
+        entities = cleaned
+
+
+def _without_slivers_once(entities: List[dict]) -> List[dict]:
+    short = [_entity_length(entity) < APPROXIMATION_TOLERANCE for entity in entities]
+    if not any(short) or short.count(False) < 2:
+        return entities
+    first_long = short.index(False)
+    entities = entities[first_long:] + entities[:first_long]
+    short = short[first_long:] + short[:first_long]
+    kept: List[dict] = []
+    index = 0
+    while index < len(entities):
+        if not short[index]:
+            kept.append(entities[index])
+            index += 1
+            continue
+        run_end = index
+        while run_end < len(entities) and short[run_end]:
+            run_end += 1
+        run = entities[index:run_end]
+        previous, following = kept[-1], entities[run_end % len(entities)]
+        before = _nearest_end([previous], _entity_ends(run[0])[0][2])
+        after = _nearest_end([following], _entity_ends(run[-1])[0][2])
+        joint = _merge_ends(before, after)
+        if joint is not None:
+            kept.append(joint)
+        index = run_end
+    return kept
+
+
+def _entity_length(entity: dict) -> float:
+    """図形の長さ(ベジエは制御点の折れ線の長さ。曲線の長さの上限)。閉じた図形は無限大(落とさない)。"""
+    params = entity["params"]
+    if entity["kind"] == "line":
+        return math.hypot(params["x1"] - params["x0"], params["y1"] - params["y0"])
+    if entity["kind"] == "arc":
+        return params["radius"] * math.radians((params["end_deg"] - params["start_deg"]) % 360.0)
+    if entity["kind"] == "bezier":
+        points = [(params[kx], params[ky]) for kx, ky in BEZIER_POINT_KEYS]
+        return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+    return math.inf
+
+
+def _merge_ends(first: Any, second: Any) -> Any:
+    """極小の図形の並びを挟む2つの端を1点にする。動かせる端が両方なら中点へ、片方なら相手へ寄せる。両方とも円弧の端なら、
+    2つの円の交点が両方の端の近くにあればそこで円弧を終え、無ければつなぐ線分を返す(それ以外は None)。"""
+    gap = math.dist(first[2], second[2])
+    if gap >= APPROXIMATION_TOLERANCE:
+        (x0, y0), (x1, y1) = first[2], second[2]
+        return {"kind": "line", "params": {"x0": x0, "y0": y0, "x1": x1, "y1": y1}}
+    if first[1] is not None and second[1] is not None:
+        middle = ((first[2][0] + second[2][0]) / 2.0, (first[2][1] + second[2][1]) / 2.0)
+        _move_end(first[0], first[1], middle)
+        _move_end(second[0], second[1], middle)
+        return None
+    if gap == 0.0:
+        return None
+    if first[1] is not None or second[1] is not None:
+        return _join_ends(first, second)
+    if _end_arcs_at_intersection(first, second):
+        return None
+    return _join_ends(first, second)
+
+
+def _end_arcs_at_intersection(first: Any, second: Any) -> bool:
+    """2つの円弧の端を、両方の円の交点のうち両方の端から `_LOOP_GAP_LIMIT` 以内にあるものへ動かす。無ければ何もしない。"""
+    (c1x, c1y, r1), (c2x, c2y, r2) = (
+        (end[0]["params"]["cx"], end[0]["params"]["cy"], end[0]["params"]["radius"]) for end in (first, second)
+    )
+    distance = math.hypot(c2x - c1x, c2y - c1y)
+    if distance == 0.0:
+        return False
+    along = (r1 * r1 - r2 * r2 + distance * distance) / (2.0 * distance)
+    across_squared = r1 * r1 - along * along
+    if across_squared < 0.0:
+        return False
+    across = math.sqrt(across_squared)
+    ux, uy = (c2x - c1x) / distance, (c2y - c1y) / distance
+    base = (c1x + along * ux, c1y + along * uy)
+    candidates = [(base[0] - sign * across * uy, base[1] + sign * across * ux) for sign in (1.0, -1.0)]
+    point = min(candidates, key=lambda p: math.dist(p, first[2]) + math.dist(p, second[2]))
+    if max(math.dist(point, first[2]), math.dist(point, second[2])) > _LOOP_GAP_LIMIT:
+        return False
+    for end in (first, second):
+        params = end[0]["params"]
+        key = min(("start_deg", "end_deg"), key=lambda k: abs((params[k] - _angle_of(params, end[2]) + 180.0) % 360.0 - 180.0))
+        params[key] = _angle_of(params, point)
+    return True
+
+
+def _angle_of(params: dict, point: Tuple[float, float]) -> float:
+    return math.degrees(math.atan2(point[1] - params["cy"], point[0] - params["cx"]))
 
 
 _END_KEYS = (("x0", "y0"), ("x1", "y1"))

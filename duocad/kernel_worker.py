@@ -32,10 +32,10 @@ from OCP.TopoDS import TopoDS_Shape
 
 from . import brep_geometry, worker_process
 
-#: 新しい入力(画面・MCP の確定・プレビュー・寸法変更)の期限[秒](要求待ち・子の起動・受け渡しを含む)。本人の決定(2026-10-23、docs/FACE_EDIT.md カード e)。
-#: 実測: 合成形状の正当な計算の最長は 18 秒(穴100個を一度に消す)、角ばった実物の1件は最長約 2.3 秒。
-#: フィレット・面取りも同じ値(本人の決定 2026-10-24。docs/FILLET_OVERFLOW.md「いつ使うか」)。
-INTERACTIVE_TIMEOUT_S = 20.0
+#: 新しい入力(画面・MCP の確定・プレビュー・寸法変更)の期限[秒](要求待ち・子の起動・受け渡しを含む)。面の編集・フィレット・面取りで共有。
+#: 本人の決定(2026-12-02。docs/FACE_EDIT.md カード e、docs/FILLET_OVERFLOW.md「いつ使うか」)。
+#: 実測: 実物の歯ブラシ立てで、カップの根元の R7 を2本丸めた後の3本目が 29.3 秒、3本同時が 95.8 秒。
+INTERACTIVE_TIMEOUT_S = 40.0
 
 
 class Refused(ValueError):

@@ -55,6 +55,8 @@ from OCP.TopAbs import (
     TopAbs_SOLID,
     TopAbs_VERTEX,
 )
+from OCP.ChFi3d import ChFi3d
+from OCP.ChFiDS import ChFiDS_TypeOfConcavity
 from OCP.TopExp import TopExp
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Shape
@@ -66,7 +68,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
-from . import kernel_chains, kernel_interference, kernel_meshing, kernel_overflow, kernel_tight, meshbody
+from . import kernel_chains, kernel_interference, kernel_meshing, kernel_overflow, kernel_overflow_faces, kernel_tight, meshbody
 
 from . import (
     brep_checks as _brep_checks,
@@ -827,6 +829,7 @@ def _boolean_bodies(target_shape: Any, tool_shapes: Sequence[Any], mode: str) ->
     result = builder.Shape()
     # 無変化は検査しない(`volume_before` を渡さない): 同じ体積で形だけ変わる intersect がある。
     volume_after = _brep_checks._checked_volume(result, mode)
+    _brep_checks._require_volume_bounds(mode, volume_before, _brep_geometry.volume(combined), volume_after, mode)
     final, history, unified = result, None, False
     if mode == "union":
         final, history, unified = _brep_operations.unify_same_domain(result, volume_after)
@@ -1283,6 +1286,12 @@ def _built_blend(
     final = maker.Shape()
     context = f"edges {edge_indices}"
     volume_after = _brep_checks._checked_volume(final, verb, context=context)
+    grows = _blend_grows(shape, edge_indices)
+    if grows is not None and (volume_after - volume_before) * (1.0 if grows else -1.0) < -_brep_checks.VOLUME_BOUNDS_RTOL * volume_before:
+        raise _brep_checks.KernelFailure(
+            f"{verb} moved the volume the wrong way ({volume_before:.6g} -> {volume_after:.6g}, "
+            f"{'concave' if grows else 'convex'} {context})"
+        )
     _brep_checks._require_valid(final, verb, context)
 
     return {
@@ -1291,6 +1300,23 @@ def _built_blend(
         "volume_before": float(volume_before),
         "volume_after": float(volume_after),
     }
+
+
+def _blend_grows(shape: "TopoDS_Shape", edge_indices: List[int]) -> Optional[bool]:
+    """丸める・面取りする辺が全部凹なら True(体積が増える)、全部凸なら False(減る)、混ざる・決まらないなら None。"""
+    edge_map = _brep_topology._edge_map(shape)
+    edge_faces = _brep_topology._face_edit_edge_faces(shape)
+    kinds = set()
+    for index in edge_indices:
+        edge = _brep_topology._edge_at(edge_map, index)
+        faces = edge_faces.FindFromKey(edge)
+        if faces.Extent() != 2 or faces.First().IsSame(faces.Last()):
+            return None
+        kind = ChFi3d.DefineConnectType_s(edge, TopoDS.Face_s(faces.First()), TopoDS.Face_s(faces.Last()), 1.0e-6, False)
+        if kind not in (ChFiDS_TypeOfConcavity.ChFiDS_Concave, ChFiDS_TypeOfConcavity.ChFiDS_Convex):
+            return None
+        kinds.add(kind == ChFiDS_TypeOfConcavity.ChFiDS_Concave)
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 def _blend_reaches_other_faces(maker: Any, shape: "TopoDS_Shape") -> bool:
@@ -1417,7 +1443,7 @@ def _coplanar_supports(maker: Any, shape: "TopoDS_Shape", contours: Iterable[int
             for other in _brep_topology.listed(edge_faces.FindFromKey(edge)):
                 if reached.Contains(other) or other.IsSame(face):
                     continue
-                if kernel_overflow.coplanar(face, other):
+                if kernel_overflow_faces.coplanar(face, other):
                     reached.Add(other)
                     queue.append(other)
     return reached

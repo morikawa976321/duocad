@@ -386,6 +386,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 | `duocad/kernel_brep.py` | BRep保存・`inspect_solid`・箱/格子との共通体積 | **○** | ✗ |
 | `duocad/kernel_chains.py` | 辺の連なり（フィレット・面取りで1本として振る舞う辺の組）と、フィレットの事前検査 | **○** | ✗ |
 | `duocad/kernel_overflow.py` | はみ出し・貫通を吸収するフィレット（丸めの肉を別に作って足し引きする。[docs/FILLET_OVERFLOW.md](FILLET_OVERFLOW.md)）。kernel から呼ばれるだけの一方向 | **○** | ✗ |
+| `duocad/kernel_overflow_faces.py` | 吸収が見る本体の面どうしの関係（同じ平面の続き・立ち上がる面・カップの内側・前の丸めが切った元の面）。本体を読むだけで、`kernel_overflow` と `kernel` から呼ばれる | **○** | ✗ |
 | `duocad/kernel_tight.py` / `duocad/kernel_tight_surface.py` | 曲率半径を超える丸め。燕尾の交点、実面の接点、管面と G1 の帽子を作る | **○** | ✗ |
 | `duocad/mesh_geometry.py` | 三角形境界の接続検査、CADソリッド化、位相の列挙 | **○** | ✗ |
 | `duocad/kernel_sketch.py` | スケッチ平面の枠・図形種別ごとの辺・閉領域の検出。kernel を読むだけの一方向 | **○** | ✗ |

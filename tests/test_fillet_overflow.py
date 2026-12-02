@@ -770,3 +770,299 @@ def test_a_trimming_cut_that_does_not_partition_the_material_is_refused(monkeypa
     monkeypatch.setattr(kernel_overflow, "_boolean", broken)
     with pytest.raises(kernel_overflow.Unsupported, match="did not partition"):
         kernel_overflow.absorb(plate, _brep_topology._edge_map(plate), {index: 5.0})
+
+
+# 楕円のカップ3本の歯ブラシ立て(本人の実物の寸法。板は丸い外形の代わりに十分大きい長方形)。外壁どうしの隙間は
+# A-B 2.52・A-C 2.44・B-C 2.10、壁の厚さ 2.4〜2.5、カップの底は板の上面と同じ高さ。
+_PLATE_TOP = 2.4
+_CUPS = {  # 中心, 外の全幅×全高, 内の全幅×全高
+    "A": ((12.0, 10.4), (17.8, 14.8), (13.0, 10.0)),
+    "B": ((0.0, -7.4), (26.8, 20.8), (22.0, 16.0)),
+    "C": ((-10.3, 11.5), (22.0, 16.0), (17.0, 11.0)),
+}
+
+
+def _elliptic_prism(center, size, z0: float, z1: float):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Elips, gp_Vec
+
+    (cx, cy), (width, height) = center, size
+    axis = gp_Ax2(gp_Pnt(cx, cy, z0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0) if width >= height else gp_Dir(0, 1, 0))
+    edge = BRepBuilderAPI_MakeEdge(gp_Elips(axis, max(width, height) / 2, min(width, height) / 2)).Edge()
+    face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire()).Face()
+    return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, z1 - z0)).Shape()
+
+
+def _cup_stand():
+    body = _union(_box(-30, -25, 0, 30, 28, _PLATE_TOP), *[_elliptic_prism(c, outer, 0.0, 40.0) for c, outer, _ in _CUPS.values()])
+    inners = [_elliptic_prism(c, inner, _PLATE_TOP, 41.0) for c, _, inner in _CUPS.values()]
+    return kernel.boolean_bodies(body, inners, "cut")["shape"]
+
+
+def _cup_root(shape, key: str) -> int:
+    """カップの外壁と平面の間の辺の1本(前の丸めで根元が割れていても、残りは連なりで丸まる)。"""
+    from OCP.GeomAbs import GeomAbs_SurfaceOfExtrusion
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    (cx, cy), (width, height), _ = _CUPS[key]
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+
+    def kind(face):
+        return BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType()
+
+    def outer_wall(face):
+        if kind(face) != GeomAbs_SurfaceOfExtrusion:
+            return False
+        ellipse = BRepAdaptor_Surface(TopoDS.Face_s(face)).BasisCurve().Ellipse()
+        centre = ellipse.Location()
+        return abs(centre.X() - cx) < 1e-6 and abs(centre.Y() - cy) < 1e-6 and abs(2 * ellipse.MajorRadius() - max(width, height)) < 1e-6
+
+    edge_map = _brep_topology._edge_map(shape)
+    for index in range(1, edge_map.Extent() + 1):
+        faces = _brep_topology.listed(edge_faces.FindFromKey(edge_map.FindKey(index)))
+        if any(outer_wall(face) for face in faces) and any(kind(face) == GeomAbs_Plane for face in faces):
+            return index
+    raise AssertionError(f"no root edge of cup {key}")
+
+
+def _filled_cavities(shape) -> dict:
+    """各カップの内側(底の上 1e-4 から縁まで、内壁から 0.01 内側)にある本体の体積。空なら 0。"""
+    return {
+        key: _brep_geometry.volume(_boolean(
+            BRepAlgoAPI_Common, shape, _elliptic_prism(c, (inner[0] - 0.02, inner[1] - 0.02), _PLATE_TOP + 1e-4, 40.0)
+        ))
+        for key, (c, _, inner) in _CUPS.items()
+    }
+
+
+def _local_volumes(shape) -> list:
+    """板のまわりを 4×4 の箱に割った、箱ごとの本体の体積(形の比較。箱の面は本体の面と重ならない位置に置く)。"""
+    xs, ys = (-31.0, -15.3, 0.3, 15.7, 31.0), (-26.0, -11.9, 1.3, 15.1, 29.0)
+    return [
+        _brep_geometry.volume(_boolean(BRepAlgoAPI_Common, shape, _box(x0, y0, -1.0, x1, y1, 12.0)))
+        for x0, x1 in zip(xs, xs[1:]) for y0, y1 in zip(ys, ys[1:])
+    ]
+
+
+def _fused(shapes):
+    result = shapes[0]
+    for other in shapes[1:]:
+        result = _boolean(BRepAlgoAPI_Fuse, result, other)
+    return result
+
+
+@pytest.mark.parametrize("radius", [1.9, 7.0])
+def test_rounding_cup_roots_together_matches_rounding_each_alone_and_keeps_the_cups_empty(radius):
+    """落ちたら: 一度に丸めた形が1本ずつ丸めた形の和集合と違う(重なる丸め同士で肉が欠ける・離れる。1.9 は B-C で重なる)か、
+    肉が隣のカップの壁を突き抜けて内側の底に盛り上がった(半径 7)。"""
+    shape = _cup_stand()
+    roots = {key: _cup_root(shape, key) for key in _CUPS}
+
+    together = kernel.fillet_edges(shape, {index: radius for index in roots.values()})["shape"]
+
+    alone = [kernel.fillet_edges(shape, {index: radius})["shape"] for index in roots.values()]
+    assert BRepCheck_Analyzer(together).IsValid()
+    assert len(_brep_topology.split_solids(together)) == 1
+    for rounded in (together, *alone):
+        assert _filled_cavities(rounded) == pytest.approx({key: 0.0 for key in _CUPS}, abs=1e-6)
+    added = _brep_geometry.volume(together) - _brep_geometry.volume(shape)
+    assert _local_volumes(together) == pytest.approx(_local_volumes(_fused(alone)), abs=1e-5 * added)
+
+
+def test_rounding_the_next_cup_over_the_first_rounding_matches_both_rounded_alone():
+    """落ちたら: 1本目の丸めがかぶさった2本目の根元を、丸めの面に接する辺で断るか、その面を支えにした別の肉にした
+    (元の形で1本ずつ丸めた形の和集合にならない)。"""
+    shape = _cup_stand()
+    first = kernel.fillet_edges(shape, {_cup_root(shape, "A"): 4.0})["shape"]
+
+    second = kernel.fillet_edges(first, {_cup_root(first, "B"): 4.0})["shape"]
+
+    alone = [kernel.fillet_edges(shape, {_cup_root(shape, key): 4.0})["shape"] for key in ("A", "B")]
+    assert BRepCheck_Analyzer(second).IsValid()
+    assert _filled_cavities(second) == pytest.approx({key: 0.0 for key in _CUPS}, abs=1e-6)
+    added = _brep_geometry.volume(second) - _brep_geometry.volume(shape)
+    assert _local_volumes(second) == pytest.approx(_local_volumes(_fused(alone)), abs=1e-5 * added)
+
+
+def test_the_floor_edge_inside_a_cup_is_not_cut_away_by_the_cup_itself():
+    """落ちたら: カップの内側の底の辺の肉を、そのカップ自身の内側として引いて消した。"""
+    from duocad import kernel_overflow
+
+    plate, cup = _box(-20, -20, 0, 20, 20, 3), _cylinder(0.0, 0.0, 10.0, 25.0)
+    shape = kernel.boolean_bodies(_union(plate, cup), [_cylinder(0.0, 3.0, 8.0, 30.0)], "cut")["shape"]
+    floor = _circle_edge(shape, 8.0, 3.0)
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {floor: 2.0}).shape
+
+    assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(_native(shape, floor, 2.0)), rel=1e-6)
+
+
+def test_a_carving_cut_that_keeps_the_rounded_wedge_is_redone_with_a_fuzzy_value(monkeypatch):
+    """落ちたら: くさびから丸めたくさびを引く cut が壊れた回(丸めたくさびが丸ごと肉に残る)を見分けず、ファジー値で引き直さない。"""
+    from duocad import kernel_overflow
+
+    plate = _box(-20, -20, 0, 20, 20, 3)
+    index = _line_edge_at(plate, 20.0, 3.0)
+    honest = kernel_overflow.absorb(plate, _brep_topology._edge_map(plate), {index: 5.0}).shape
+    real = kernel_overflow._boolean
+    calls = []
+
+    class _Both:
+        def __init__(self, *shapes):
+            self._shape = _brep_topology.compound(list(shapes))
+
+        def Shape(self):
+            return self._shape
+
+    def broken(kind, first, second, fuzzy=0.0):
+        made = real(kind, first, second, fuzzy)
+        calls.append((kind, fuzzy))
+        if len(calls) == 1 and kind == "cut" and fuzzy == 0.0:
+            return _Both(made.Shape(), second)
+        return made
+
+    monkeypatch.setattr(kernel_overflow, "_boolean", broken)
+    absorbed = kernel_overflow.absorb(plate, _brep_topology._edge_map(plate), {index: 5.0}).shape
+
+    assert calls[1] == ("cut", kernel_overflow._TRIM_FUZZY)
+    assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(honest), rel=1e-6)
+
+
+def _root_edges(shape, is_wall, below: float) -> list:
+    """`is_wall` の面と平面の間の辺のうち、中点の高さが `below` 未満のもの。"""
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    edge_map = _brep_topology._edge_map(shape)
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+    found = []
+    for index in range(1, edge_map.Extent() + 1):
+        edge = edge_map.FindKey(index)
+        surfaces = [BRepAdaptor_Surface(TopoDS.Face_s(face)) for face in _brep_topology.listed(edge_faces.FindFromKey(edge))]
+        curve = BRepAdaptor_Curve(TopoDS.Edge_s(edge))
+        middle = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()))
+        if any(map(is_wall, surfaces)) and any(s.GetType() == GeomAbs_Plane for s in surfaces) and middle.Z() < below:
+            found.append(index)
+    return found
+
+
+def test_a_column_on_a_shallow_crease_of_the_plate_is_not_taken_for_a_previous_rounding():
+    """落ちたら: 板の上面が 3° 折れる所に立つ柱の根元で、平面どうしの浅い折れ目を前の丸めと取り違え、丸めが失敗する。"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Vec
+
+    rise = 20.0 * math.tan(math.radians(3.0))
+    outline = BRepBuilderAPI_MakePolygon()
+    for x, z in ((-20, 0), (-20, 3), (0, 3), (20, 3 + rise), (20, 0)):
+        outline.Add(gp_Pnt(x, -20, z))
+    outline.Close()
+    plate = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(outline.Wire()).Face(), gp_Vec(0, 40, 0)).Shape()
+    body = _union(plate, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5, 35).Shape())
+    roots = _root_edges(body, _cylinder_of_radius(5.0), 10.0)
+
+    rounded = kernel.fillet_edges(body, {index: 25.0 for index in roots})["shape"]
+
+    assert _brep_geometry.volume(rounded) > _brep_geometry.volume(body)
+
+
+def test_the_rim_of_a_tilted_cup_is_measured_on_its_wall_not_on_its_bounding_box():
+    """落ちたら: 傾いた底の空きの縁の高さを壁の外接箱の隅で測り、縁より上の肉まで引く(同じ形を回すと体積が変わる)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.gp import gp_Ax1, gp_Trsf
+
+    cup = _boolean(BRepAlgoAPI_Cut, _cylinder(0.0, 0.0, 5.0, 5.0), _cylinder(0.0, 3.0, 4.0, 3.0))
+    body = _union(_box(-30, -20, 0, 30, 20, 3), _cylinder(-12.0, 0.0, 4.0, 25.0), cup)
+    volumes = []
+    for degrees in (0.0, 45.0):
+        turn = gp_Trsf()
+        turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), math.radians(degrees))
+        turned = BRepBuilderAPI_Transform(body, turn, True).Shape()
+        upright, edges = turn.Inverted(), query.describe_edges(turned)
+        column = lambda s: s.GetType() == GeomAbs_Cylinder and abs(s.Cylinder().Radius() - 4.0) < 1e-9  # noqa: E731
+        roots = [index for index in _root_edges(turned, column, math.inf)
+                 if gp_Pnt(*edges[index - 1]["start"]).Transformed(upright).Z() < 3.5
+                 and gp_Pnt(*edges[index - 1]["start"]).Transformed(upright).X() < -6.0]
+        assert len(roots) == 1
+        volumes.append(_brep_geometry.volume(kernel.fillet_edges(turned, {roots[0]: 12.0})["shape"]))
+
+    assert volumes[1] == pytest.approx(volumes[0], abs=1e-4)
+
+
+def test_a_cup_floor_split_into_two_faces_is_still_kept_empty():
+    """落ちたら: 同じ平面の2面に割れたカップの床を空きの底と見なさず、隣のカップの丸めの肉が内側に残る。"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.BRepFeat import BRepFeat_SplitShape
+
+    stand = _cup_stand()
+    floor = next(
+        _brep_topology.face_of(stand, face["index"]) for face in query.describe_faces(stand)
+        if face["normal"][2] > 0.9 and abs(face["center"][2] - _PLATE_TOP) < 1e-6
+        and abs(face["center"][0]) < 0.5 and abs(face["center"][1] + 7.4) < 0.5
+    )
+    splitter = BRepFeat_SplitShape(stand)
+    splitter.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, -15.4, _PLATE_TOP), gp_Pnt(0, 0.6, _PLATE_TOP)).Edge(), TopoDS.Face_s(floor))
+    splitter.Build()
+    split = splitter.Shape()
+
+    rounded = kernel.fillet_edges(split, {_cup_root(split, "A"): 7.0})["shape"]
+
+    assert _filled_cavities(rounded)["B"] == pytest.approx(0.0, abs=1e-6)
+
+
+def _split_face(shape, face, edges):
+    from OCP.BRepFeat import BRepFeat_SplitShape
+
+    splitter = BRepFeat_SplitShape(shape)
+    for edge in edges:
+        splitter.Add(edge, TopoDS.Face_s(face))
+    splitter.Build()
+    return splitter.Shape()
+
+
+def _floor_near(shape, x: float, y: float, z: float):
+    return _brep_topology.face_of(shape, min(
+        (face for face in query.describe_faces(shape) if face["normal"][2] > 0.9 and abs(face["center"][2] - z) < 1e-6),
+        key=lambda face: math.hypot(face["center"][0] - x, face["center"][1] - y),
+    )["index"])
+
+
+def test_rounding_the_floor_edge_of_a_cup_whose_floor_is_split_keeps_the_whole_rounding():
+    """落ちたら: 割れた床の面ごとに内側を作り、底の辺を含まない切れ端の内側で丸めの肉を削る(割らない床と体積が変わる)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.gp import gp_Circ
+
+    cup = _boolean(BRepAlgoAPI_Cut, _cylinder(0.0, 0.0, 5.0, 5.0), _cylinder(0.0, 3.0, 4.0, 3.0))
+    seam = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(0, 0, 3), gp_Dir(0, 0, 1)), 2.0)).Edge()
+    volumes = []
+    for shape in (cup, _split_face(cup, _floor_near(cup, 0.0, 0.0, 3.0), [seam])):
+        floor_edge = next(edge["index"] for edge in query.describe_edges(shape)
+                          if abs(edge["start"][2] - 3.0) < 1e-6 and abs(math.hypot(*edge["start"][:2]) - 4.0) < 1e-6)
+        volumes.append(_brep_geometry.volume(kernel.fillet_edges(shape, {floor_edge: 3.0})["shape"]))
+
+    assert volumes[1] == pytest.approx(volumes[0], abs=1e-6)
+
+
+def test_a_cup_floor_with_a_hole_split_into_two_faces_is_still_kept_empty():
+    """落ちたら: 穴の縁が割れた床の面の外側の輪に入り、下がる穴の壁で空きを見落として、隣のカップの丸めの肉が内側に残る。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+
+    holed = _boolean(BRepAlgoAPI_Cut, _cup_stand(), BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, -7.4, -1), gp_Dir(0, 0, 1)), 1.0, 10.0).Shape())
+    z = _PLATE_TOP
+    split = _split_face(holed, _floor_near(holed, 0.0, -7.4, z), [
+        BRepBuilderAPI_MakeEdge(gp_Pnt(0, -15.4, z), gp_Pnt(0, -8.4, z)).Edge(),
+        BRepBuilderAPI_MakeEdge(gp_Pnt(0, -6.4, z), gp_Pnt(0, 0.6, z)).Edge(),
+    ])
+
+    rounded = kernel.fillet_edges(split, {_cup_root(split, "A"): 7.0})["shape"]
+
+    assert _filled_cavities(rounded)["B"] == pytest.approx(0.0, abs=1e-6)

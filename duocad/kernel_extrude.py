@@ -747,6 +747,7 @@ def revolve_regions(
         solid = maker.Shape()
         if solid is None or _brep_topology.is_null(solid) or _brep_geometry.volume(solid) <= 0:
             raise ValueError(f"revolving region #{position} produced no volume")
+        _require_pappus(profile, solid, origin, direction, 2.0 * math.pi if full else abs(sweep), position)
         solids.append(solid)
 
     return _combine_region_solids(
@@ -756,6 +757,22 @@ def revolve_regions(
         {"verb": "revolve", "mode": mode, "angle": angle, "symmetric": bool(symmetric)},
         merged_bodies,
     )
+
+
+def _require_pappus(profile: Any, solid: Any, origin: "gp_Pnt", direction: "gp_Dir", sweep: float, position: int) -> None:
+    """回転体の体積が パップスの定理(回した角度 × 面積 × 重心から軸までの距離)と合うか。外れたら `KernelFailure`。
+
+    軸の片側だけの面なので(`_require_one_side_of_axis`)、定理はそのまま成り立つ。両辺とも Eps 付きの積分で求める: 既定の積分は
+    有理 B スプラインの楕円の面積も、それを回した回転体の体積も 0.4% 外す(半径 5・2 の楕円を 360° 回して 1982.04、正しくは 1973.92。実測)。
+    """
+    area, centroid = _brep_geometry._face_props_eps(profile)
+    offset = gp_Vec(origin, gp_Pnt(*centroid))
+    expected = sweep * area * offset.Crossed(gp_Vec(direction)).Magnitude()
+    actual = _brep_geometry._volume_eps(solid)
+    if abs(actual - expected) > _brep_checks.VOLUME_BOUNDS_RTOL * expected:
+        raise _brep_checks.KernelFailure(
+            f"revolving region #{position} returned volume {actual:.6g}, but the theorem of Pappus gives {expected:.6g}"
+        )
 
 
 def _require_one_side_of_axis(
@@ -848,6 +865,8 @@ def _combine_region_solids(
 
     # 一緒に融合するボディがあれば、相手の体積が変わらなくても文書は変わる(融合したボディが消える)
     volume_after = _brep_checks._checked_volume(result, mode, volume_before=None if merged_bodies else volume_before)
+    if volume_before is not None:
+        _brep_checks._require_volume_bounds(mode, volume_before, _brep_geometry.volume(combined), volume_after, mode)
     final, history, unified = result, None, False
     # 柱1本の new は束ねていないので統合しない。統合すると輪郭の分割で割れた側面までまとまり、
     # 後の操作が記録した面・辺の番号がずれる(実測: SVG を取り込んだ輪郭の柱1本で 38面 -> 26面)。
@@ -964,6 +983,8 @@ def extrude_faces(
         if mode == "cut" and distance > 0:
             raise _brep_checks.Unchanged(f"{error}: {OUTWARD_CUT_HINT}") from None
         raise
+    if volume_before is not None:
+        _brep_checks._require_volume_bounds(mode, volume_before, _brep_geometry.volume(combined), volume_result, mode, context)
 
     if mode == "new" and len(prisms) == 1:
         final, history, unified = result, None, False

@@ -117,6 +117,9 @@ def build_boolean(kind: str, first: TopoDS_Shape, second: TopoDS_Shape, fuzzy: f
     builder.SetTools(tools)
     if fuzzy:
         builder.SetFuzzyValue(fuzzy)
+    # 実測(2026-12-02、14 コア): フィレットの吸収の最後の和(本体 137 面)が 7.6 → 1.1 秒、実物の歯ブラシ立ての R7 3本同時が 92.5 → 24 秒。
+    # 体積と面・辺の並び(添字)は直列と一致した。
+    builder.SetRunParallel(True)
     # 外部の罠: 入力の面に三角形分割が載っていると、和が相手の立体を落として道具だけを返すことがある(合成の文書で、
     # 22 面・1,726.3 mm³ になる join が 6 面・8.41 mm³ に。三角形分割を外すと正しい。実測 2026-11-04)。画面へ配る分割は
     # 形に残さない(`kernel.tessellate`)。ここは三角形分割ごと読んだ形の分。載っていなければ形に書き込まない。

@@ -44,3 +44,27 @@ def test_degenerate_edges_remain_indexed_and_are_marked_in_delivery_and_measurem
             assert item["radius"] == pytest.approx(10.0)
             session.clear_selection()
     assert degenerate
+
+
+def test_a_closed_edge_with_only_internal_vertices_still_has_endpoints():
+    """落ちたら: 頂点が INTERNAL だけの閉じた辺(はみ出しの吸収で、隣のカップに届く丸めの上端の輪)で、辺の一覧が
+    `TopoDS_Vertex hasn't gp_Pnt` で落ちる。"""
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.TopAbs import TopAbs_INTERNAL, TopAbs_VERTEX
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+
+    from duocad import brep_geometry
+
+    circle = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(0, 0, 2), gp_Dir(0, 0, 1)), 5.0)).Edge()
+    internal = TopoDS.Edge_s(circle.EmptyCopied())
+    explorer = TopExp_Explorer(circle, TopAbs_VERTEX)
+    while explorer.More():
+        BRep_Builder().Add(internal, explorer.Current().Oriented(TopAbs_INTERNAL))
+        explorer.Next()
+
+    start, end = brep_geometry.edge_endpoints(internal)
+
+    assert start == pytest.approx((5.0, 0.0, 2.0)) and end == pytest.approx((5.0, 0.0, 2.0))
