@@ -68,7 +68,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
-from . import kernel_chains, kernel_interference, kernel_meshing, kernel_overflow, kernel_tight, meshbody
+from . import kernel_chains, kernel_interference, kernel_meshing, kernel_overflow, kernel_overflow_faces, kernel_tight, meshbody
 
 from . import (
     brep_checks as _brep_checks,
@@ -1443,7 +1443,7 @@ def _coplanar_supports(maker: Any, shape: "TopoDS_Shape", contours: Iterable[int
             for other in _brep_topology.listed(edge_faces.FindFromKey(edge)):
                 if reached.Contains(other) or other.IsSame(face):
                     continue
-                if kernel_overflow.coplanar(face, other):
+                if kernel_overflow_faces.coplanar(face, other):
                     reached.Add(other)
                     queue.append(other)
     return reached

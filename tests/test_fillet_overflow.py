@@ -770,3 +770,163 @@ def test_a_trimming_cut_that_does_not_partition_the_material_is_refused(monkeypa
     monkeypatch.setattr(kernel_overflow, "_boolean", broken)
     with pytest.raises(kernel_overflow.Unsupported, match="did not partition"):
         kernel_overflow.absorb(plate, _brep_topology._edge_map(plate), {index: 5.0})
+
+
+# 楕円のカップ3本の歯ブラシ立て(本人の実物の寸法。板は丸い外形の代わりに十分大きい長方形)。外壁どうしの隙間は
+# A-B 2.52・A-C 2.44・B-C 2.10、壁の厚さ 2.4〜2.5、カップの底は板の上面と同じ高さ。
+_PLATE_TOP = 2.4
+_CUPS = {  # 中心, 外の全幅×全高, 内の全幅×全高
+    "A": ((12.0, 10.4), (17.8, 14.8), (13.0, 10.0)),
+    "B": ((0.0, -7.4), (26.8, 20.8), (22.0, 16.0)),
+    "C": ((-10.3, 11.5), (22.0, 16.0), (17.0, 11.0)),
+}
+
+
+def _elliptic_prism(center, size, z0: float, z1: float):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Elips, gp_Vec
+
+    (cx, cy), (width, height) = center, size
+    axis = gp_Ax2(gp_Pnt(cx, cy, z0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0) if width >= height else gp_Dir(0, 1, 0))
+    edge = BRepBuilderAPI_MakeEdge(gp_Elips(axis, max(width, height) / 2, min(width, height) / 2)).Edge()
+    face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire()).Face()
+    return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, z1 - z0)).Shape()
+
+
+def _cup_stand():
+    body = _union(_box(-30, -25, 0, 30, 28, _PLATE_TOP), *[_elliptic_prism(c, outer, 0.0, 40.0) for c, outer, _ in _CUPS.values()])
+    inners = [_elliptic_prism(c, inner, _PLATE_TOP, 41.0) for c, _, inner in _CUPS.values()]
+    return kernel.boolean_bodies(body, inners, "cut")["shape"]
+
+
+def _cup_root(shape, key: str) -> int:
+    """カップの外壁と平面の間の辺の1本(前の丸めで根元が割れていても、残りは連なりで丸まる)。"""
+    from OCP.GeomAbs import GeomAbs_SurfaceOfExtrusion
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    (cx, cy), (width, height), _ = _CUPS[key]
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+
+    def kind(face):
+        return BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType()
+
+    def outer_wall(face):
+        if kind(face) != GeomAbs_SurfaceOfExtrusion:
+            return False
+        ellipse = BRepAdaptor_Surface(TopoDS.Face_s(face)).BasisCurve().Ellipse()
+        centre = ellipse.Location()
+        return abs(centre.X() - cx) < 1e-6 and abs(centre.Y() - cy) < 1e-6 and abs(2 * ellipse.MajorRadius() - max(width, height)) < 1e-6
+
+    edge_map = _brep_topology._edge_map(shape)
+    for index in range(1, edge_map.Extent() + 1):
+        faces = _brep_topology.listed(edge_faces.FindFromKey(edge_map.FindKey(index)))
+        if any(outer_wall(face) for face in faces) and any(kind(face) == GeomAbs_Plane for face in faces):
+            return index
+    raise AssertionError(f"no root edge of cup {key}")
+
+
+def _filled_cavities(shape) -> dict:
+    """各カップの内側(底の上 1e-4 から縁まで、内壁から 0.01 内側)にある本体の体積。空なら 0。"""
+    return {
+        key: _brep_geometry.volume(_boolean(
+            BRepAlgoAPI_Common, shape, _elliptic_prism(c, (inner[0] - 0.02, inner[1] - 0.02), _PLATE_TOP + 1e-4, 40.0)
+        ))
+        for key, (c, _, inner) in _CUPS.items()
+    }
+
+
+def _local_volumes(shape) -> list:
+    """板のまわりを 4×4 の箱に割った、箱ごとの本体の体積(形の比較。箱の面は本体の面と重ならない位置に置く)。"""
+    xs, ys = (-31.0, -15.3, 0.3, 15.7, 31.0), (-26.0, -11.9, 1.3, 15.1, 29.0)
+    return [
+        _brep_geometry.volume(_boolean(BRepAlgoAPI_Common, shape, _box(x0, y0, -1.0, x1, y1, 12.0)))
+        for x0, x1 in zip(xs, xs[1:]) for y0, y1 in zip(ys, ys[1:])
+    ]
+
+
+def _fused(shapes):
+    result = shapes[0]
+    for other in shapes[1:]:
+        result = _boolean(BRepAlgoAPI_Fuse, result, other)
+    return result
+
+
+@pytest.mark.parametrize("radius", [1.9, 7.0])
+def test_rounding_cup_roots_together_matches_rounding_each_alone_and_keeps_the_cups_empty(radius):
+    """落ちたら: 一度に丸めた形が1本ずつ丸めた形の和集合と違う(重なる丸め同士で肉が欠ける・離れる。1.9 は B-C で重なる)か、
+    肉が隣のカップの壁を突き抜けて内側の底に盛り上がった(半径 7)。"""
+    shape = _cup_stand()
+    roots = {key: _cup_root(shape, key) for key in _CUPS}
+
+    together = kernel.fillet_edges(shape, {index: radius for index in roots.values()})["shape"]
+
+    alone = [kernel.fillet_edges(shape, {index: radius})["shape"] for index in roots.values()]
+    assert BRepCheck_Analyzer(together).IsValid()
+    assert len(_brep_topology.split_solids(together)) == 1
+    for rounded in (together, *alone):
+        assert _filled_cavities(rounded) == pytest.approx({key: 0.0 for key in _CUPS}, abs=1e-6)
+    added = _brep_geometry.volume(together) - _brep_geometry.volume(shape)
+    assert _local_volumes(together) == pytest.approx(_local_volumes(_fused(alone)), abs=1e-5 * added)
+
+
+def test_rounding_the_next_cup_over_the_first_rounding_matches_both_rounded_alone():
+    """落ちたら: 1本目の丸めがかぶさった2本目の根元を、丸めの面に接する辺で断るか、その面を支えにした別の肉にした
+    (元の形で1本ずつ丸めた形の和集合にならない)。"""
+    shape = _cup_stand()
+    first = kernel.fillet_edges(shape, {_cup_root(shape, "A"): 4.0})["shape"]
+
+    second = kernel.fillet_edges(first, {_cup_root(first, "B"): 4.0})["shape"]
+
+    alone = [kernel.fillet_edges(shape, {_cup_root(shape, key): 4.0})["shape"] for key in ("A", "B")]
+    assert BRepCheck_Analyzer(second).IsValid()
+    assert _filled_cavities(second) == pytest.approx({key: 0.0 for key in _CUPS}, abs=1e-6)
+    added = _brep_geometry.volume(second) - _brep_geometry.volume(shape)
+    assert _local_volumes(second) == pytest.approx(_local_volumes(_fused(alone)), abs=1e-5 * added)
+
+
+def test_the_floor_edge_inside_a_cup_is_not_cut_away_by_the_cup_itself():
+    """落ちたら: カップの内側の底の辺の肉を、そのカップ自身の内側として引いて消した。"""
+    from duocad import kernel_overflow
+
+    plate, cup = _box(-20, -20, 0, 20, 20, 3), _cylinder(0.0, 0.0, 10.0, 25.0)
+    shape = kernel.boolean_bodies(_union(plate, cup), [_cylinder(0.0, 3.0, 8.0, 30.0)], "cut")["shape"]
+    floor = _circle_edge(shape, 8.0, 3.0)
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {floor: 2.0}).shape
+
+    assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(_native(shape, floor, 2.0)), rel=1e-6)
+
+
+def test_a_carving_cut_that_keeps_the_rounded_wedge_is_redone_with_a_fuzzy_value(monkeypatch):
+    """落ちたら: くさびから丸めたくさびを引く cut が壊れた回(丸めたくさびが丸ごと肉に残る)を見分けず、ファジー値で引き直さない。"""
+    from duocad import kernel_overflow
+
+    plate = _box(-20, -20, 0, 20, 20, 3)
+    index = _line_edge_at(plate, 20.0, 3.0)
+    honest = kernel_overflow.absorb(plate, _brep_topology._edge_map(plate), {index: 5.0}).shape
+    real = kernel_overflow._boolean
+    calls = []
+
+    class _Both:
+        def __init__(self, *shapes):
+            self._shape = _brep_topology.compound(list(shapes))
+
+        def Shape(self):
+            return self._shape
+
+    def broken(kind, first, second, fuzzy=0.0):
+        made = real(kind, first, second, fuzzy)
+        calls.append((kind, fuzzy))
+        if len(calls) == 1 and kind == "cut" and fuzzy == 0.0:
+            return _Both(made.Shape(), second)
+        return made
+
+    monkeypatch.setattr(kernel_overflow, "_boolean", broken)
+    absorbed = kernel_overflow.absorb(plate, _brep_topology._edge_map(plate), {index: 5.0}).shape
+
+    assert calls[1] == ("cut", kernel_overflow._TRIM_FUZZY)
+    assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(honest), rel=1e-6)

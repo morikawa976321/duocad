@@ -10,6 +10,8 @@ Fusion 360 はどちらも、支える2面だけで丸めた面をはみ出し�
 3. 柱の外に出た部分のうち、辺の内側の点に触れないものを捨てる。はみ出して崖の先に出た肉、辺の端の先へ伸びた肉がこれに当たる。
    辺に触れる部分は捨てない(曲面の支えや傾いた壁では、柱の境界が辺の上から斜めに出て正しい肉を切る)。
    貫通する別の柱の足元は塞いだ柱の内側に入り、その上の肉は捨てない(和で本体に埋もれる)。本当の穴は塞がず、穴の上の肉は捨てる。
+4. 凹の肉のうち、隣の形の中の空き(カップの内側)に入った分を引く。前の丸めの面に接する辺は、その丸めが切った元の面の辺として
+   2 の面に数える(`kernel_overflow_faces`)。
 
 **対応する形だけを引き受け、それ以外は `Unsupported` で断る**(呼び出し側は OCCT の結果か元の失敗へ戻る):
 両側の面が延長できる曲面(平面・円柱・円錐・球・トーラス・直線押し出し面)、選んだ辺の連なりどうしが頂点を共有しない
@@ -22,7 +24,7 @@ import math
 from typing import Dict, List, NamedTuple, Tuple
 
 from OCP.BRep import BRep_Builder, BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_CompCurve, BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_CompCurve, BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Splitter
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
@@ -63,9 +65,10 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_ON, TopAbs_OU
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_ListOfShape
-from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
+from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 
 from .kernel_chains import BlendChains
+from .kernel_overflow_faces import EXTENDABLE, coplanar_region, joined, original_face, outward_plane, pockets, rising
 
 from . import (
     brep_checks as _brep_checks,
@@ -89,16 +92,6 @@ class Absorbed(NamedTuple):
     convex: bool
 
 
-_SURFACES = {
-    GeomAbs_SurfaceType.GeomAbs_Plane,
-    GeomAbs_SurfaceType.GeomAbs_Cylinder,
-    GeomAbs_SurfaceType.GeomAbs_Cone,
-    GeomAbs_SurfaceType.GeomAbs_Sphere,
-    GeomAbs_SurfaceType.GeomAbs_Torus,
-    GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion,
-}
-
-
 def absorb(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Absorbed:
     """`radii`(`{辺の添字: 半径}`。添字は `edge_map` の1始まり)の辺を、はみ出しを吸収して丸めた形を返す。"""
     edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
@@ -116,7 +109,7 @@ def absorb(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Absorbed:
     # (PC ケースの部品で半径 12、球が入らない辺)。
     groups = [
         (_probe([edge_map.FindKey(i) for i in members], first, second, radius), [edge_map.FindKey(i) for i in members], first, second, radius)
-        for first, second, radius, members in _face_pairs(edge_map, edge_faces, radius_of)
+        for first, second, radius, members in _face_pairs(edge_map, edge_faces, radius_of, chains)
     ]
     columns = _Columns(shape, edge_faces)
     pieces = [_material(probe, edges, first, second, radius, columns) for probe, edges, first, second, radius in groups]
@@ -152,88 +145,50 @@ def _refuse_corners(shape: TopoDS_Shape, edge_map, chains: set) -> None:
                     raise Unsupported(f"edge chains {sorted(owner[key])} and {sorted(chain)} meet at a corner")
 
 
-def _face_pairs(edge_map, edge_faces, radius_of: Dict[int, float]) -> List[Tuple[TopoDS_Shape, TopoDS_Shape, float, List[int]]]:
+def _face_pairs(edge_map, edge_faces, radius_of: Dict[int, float], chains) -> List[Tuple[TopoDS_Shape, TopoDS_Shape, float, List[int]]]:
     """辺を、両側の面の組と半径ごとにまとめる(同じ2面・同じ半径の辺は同じくさびから1回で肉が取れる。閉じた交線が
-    継ぎ目で割れた2本など。同じ2面でも半径が違う辺は別にする)。"""
-    groups: List[Tuple[TopoDS_Shape, TopoDS_Shape, float, List[int]]] = []
-    for index in sorted(radius_of):
-        radius = radius_of[index]
-        edge = edge_map.FindKey(index)
-        faces = edge_faces.FindFromKey(edge)
+    継ぎ目で割れた2本など。同じ2面でも半径が違う辺は別にする)。
+
+    前の丸めの面に接する辺(先に丸めた隣の柱の根元の肉が、この柱の根元にかぶさった所)は、その丸めが切った元の面の辺として
+    まとめる(`original_face`)。肉は元の2面の延長から作るので、前の丸めの上に出る分は残り、下に入る分は和で埋もれる。
+    組の最初の辺は元の2面の間の辺にする(`_probe` がその辺で凹凸と法線を見る)。
+    """
+    pairs: Dict[int, Tuple[TopoDS_Shape, TopoDS_Shape]] = {}
+    for index in radius_of:
+        faces = edge_faces.FindFromKey(edge_map.FindKey(index))
         if faces.Extent() != 2 or faces.First().IsSame(faces.Last()):
             raise Unsupported(f"edge {index} does not separate two faces")
-        first, second = faces.First(), faces.Last()
+        pairs[index] = (faces.First(), faces.Last())
+    restored = set()
+    for chain in set(chains.values()):
+        siblings = [(edge_map.FindKey(member), *pairs[member]) for member in chain]
+        for index in chain:
+            edge = edge_map.FindKey(index)
+            others = [sibling for sibling in siblings if not sibling[0].IsSame(edge)]
+            for kept, cut_by in (pairs[index], pairs[index][::-1]):
+                found = original_face(cut_by, kept, edge, others, edge_faces)
+                if found is not None:
+                    pairs[index] = (kept, found)
+                    restored.add(index)
+                    break
+
+    groups: List[Tuple[TopoDS_Shape, TopoDS_Shape, float, List[int]]] = []
+    for index in sorted(radius_of, key=lambda number: (number in restored, number)):
+        radius = radius_of[index]
+        first, second = pairs[index]
         for face in (first, second):
-            if BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType() not in _SURFACES:
+            if BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType() not in EXTENDABLE:
                 raise Unsupported(f"edge {index} borders a surface that cannot be extended")
         for one, two, size, members in groups:
             if size == radius and (
-                (_joined(one, first, edge_faces) and _joined(two, second, edge_faces))
-                or (_joined(one, second, edge_faces) and _joined(two, first, edge_faces))
+                (joined(one, first, edge_faces) and joined(two, second, edge_faces))
+                or (joined(one, second, edge_faces) and joined(two, first, edge_faces))
             ):
                 members.append(index)
                 break
         else:
             groups.append((first, second, radius, [index]))
     return groups
-
-
-def _joined(one: TopoDS_Shape, other: TopoDS_Shape, edge_faces) -> bool:
-    """同じ面か、同じ平面に載り、同じ平面の面だけをたどってつながっている面か(1つの支える面として扱える)。
-    同じ平面でも離れた面(同じ高さに立つ別々の壁の側面)はつながっていない: まとめると、柱は最初の面からつながる範囲しか
-    覆わず、もう一方の辺の肉が残った(Codex レビューの反例)。"""
-    if one.IsSame(other):
-        return True
-    return coplanar(one, other) and any(other.IsSame(member) for member in _coplanar_region(one, edge_faces))
-
-
-def coplanar(one: TopoDS_Shape, other: TopoDS_Shape) -> bool:
-    """同じ面か、同じ平面に載り外向きが揃った面か(つながっているかは見ない)。"""
-    if one.IsSame(other):
-        return True
-    first, second = _outward_plane(one), _outward_plane(other)
-    if first is None or second is None:
-        return False
-    (normal_a, offset_a), (normal_b, offset_b) = first, second
-    return normal_a.IsParallel(normal_b, 1.0e-9) and normal_a.Dot(normal_b) > 0 and abs(offset_a - offset_b) <= _COPLANAR
-
-
-#: 同じ平面と見なす距離[mm]。
-_COPLANAR = 1.0e-7
-
-
-def _outward_plane(face: TopoDS_Shape):
-    """平面の面の外向き単位法線と、原点からの符号つき距離。平面でなければ None。"""
-    surface = BRepAdaptor_Surface(TopoDS.Face_s(face))
-    if surface.GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
-        return None
-    plane = surface.Plane()
-    normal = gp_Vec(plane.Axis().Direction())
-    if face.Orientation() == TopAbs_REVERSED:
-        normal.Reverse()
-    return normal, gp_Vec(plane.Location().XYZ()).Dot(normal)
-
-
-def _coplanar_region(face: TopoDS_Shape, edge_faces) -> list:
-    """`face` と、辺を共有して同じ平面に載る面をたどって集めた面(平面でなければ `face` だけ)。
-    割れた平面の継ぎ目を崖として肉を切らないため(箱の上面を x=2 で割り、x=0 の辺を半径 3 で丸めると、継ぎ目の先の肉が
-    捨てられて削り残した。Codex レビューの反例)。"""
-    if _outward_plane(face) is None:
-        return [face]
-    region, queue = [face], [face]
-    while queue:
-        current = queue.pop()
-        edges = _brep_topology.indexed_map(current, TopAbs_EDGE)
-        for number in range(1, edges.Extent() + 1):
-            edge = edges.FindKey(number)
-            if not edge_faces.Contains(edge):
-                continue
-            for other in _brep_topology.listed(edge_faces.FindFromKey(edge)):
-                if any(other.IsSame(known) for known in region) or not coplanar(face, other):
-                    continue
-                region.append(other)
-                queue.append(other)
-    return region
 
 
 class _Probe(NamedTuple):
@@ -322,7 +277,7 @@ def _material(
     if concave:
         rolled = _rolled_over_rims(wedge, edges, (first, second), heights, radius, columns, 1.5 * (reach + radius))
         if rolled is not None:
-            return rolled, concave
+            return _out_of_pockets(rolled, edges, columns), concave
 
     maker = BRepFilletAPI_MakeFillet(wedge)
     for spine in _edges_through(wedge, edges):
@@ -333,10 +288,54 @@ def _material(
         raise Unsupported(f"the wedge could not be rounded: {error}") from error
     if not maker.IsDone():
         raise Unsupported("the wedge could not be rounded")
-    material = _boolean("cut", wedge, maker.Shape()).Shape()
+    material = _carved(wedge, maker.Shape())
     trimmed = _trim(material, edges, (first, second), heights, concave, columns)
     _require_plausible(trimmed, edges, 1.5 * (reach + radius))
-    return trimmed, concave
+    return (_out_of_pockets(trimmed, edges, columns) if concave else trimmed), concave
+
+
+def _carved(wedge: TopoDS_Shape, rounded: TopoDS_Shape) -> TopoDS_Shape:
+    """くさびから丸めたくさびを引いた肉。
+
+    外部の罠: 丸めたくさびの面はくさびの面と同じ平面・曲面に乗るので、この cut も入力の最後の桁に鋭敏だった。本人の歯ブラシ立て
+    (楕円の筒の根元を半径 1.9)で、`common` が空になり、丸めたくさび 8103.6 mm³ が丸ごと肉に残った(同じ寸法で作り直した形では
+    起きない)。ファジー値 `_TRIM_FUZZY` で引き直すと、作り直した形と同じ肉(60.220 mm³)に分かれた。体積の差で壊れた回を見分ける。
+    """
+    whole = _brep_geometry._overflow_volume(wedge) - _brep_geometry._overflow_volume(rounded)
+    if whole <= 0.0:
+        raise Unsupported("the wedge was not rounded inward")
+    for fuzzy in (0.0, _TRIM_FUZZY):
+        material = _boolean("cut", wedge, rounded, fuzzy).Shape()
+        if abs(_brep_geometry._overflow_volume(material) - whole) <= _SPLIT_SLACK * whole:
+            return material
+    raise Unsupported("cutting the rounded wedge out of the wedge did not leave the rounding material")
+
+
+def _out_of_pockets(material: TopoDS_Shape, edges: list, columns: "_Columns") -> TopoDS_Shape:
+    """凹の肉のうち、別の形の中の空き(隣のカップの内側。`kernel_overflow_faces.pockets`)に入った分を捨てる。
+
+    肉は辺の両側の2面だけから作るので、半径が隣のカップの壁の向こうまで届くと、壁を突き抜けてカップの底に盛り上がる
+    (楕円のカップ3本の歯ブラシ立てで、隣の筒の根元を半径 7 で丸めると 1〜2 mm³)。壁の中の分は和で埋もれるので、空きの中だけを引く。
+    丸める辺がその空きの中か縁にあれば(カップの内側の底の辺)、その空きは引かない。
+    """
+    box = Bnd_Box()
+    BRepBndLib.Add_s(material, box)
+    for pocket in columns.pockets():
+        if pocket.box.IsOut(box) or _holds_edge(pocket.hull, edges):
+            continue
+        material = _boolean("cut", material, pocket.hull, _TRIM_FUZZY).Shape()
+    return material
+
+
+def _holds_edge(solid: TopoDS_Shape, edges: list) -> bool:
+    """辺の中点が立体の中か境界にあるか。"""
+    classifier = BRepClass3d_SolidClassifier(solid)
+    for edge in edges:
+        curve = BRepAdaptor_Curve(TopoDS.Edge_s(edge))
+        classifier.Perform(curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter())), 1.0e-6)
+        if classifier.State() != TopAbs_OUT:
+            return True
+    return False
 
 
 # --------------------------------------------------------------------------------------
@@ -482,7 +481,7 @@ class _Support:
         self.surface = surface.BasisSurface() if isinstance(surface, Geom_RectangularTrimmedSurface) else surface
         self.flip = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
         edge_faces = columns.edge_faces
-        self.filled = [_without_footprints(member, edge_faces) for member in _coplanar_region(face, edge_faces)]
+        self.filled = [_without_footprints(member, edge_faces) for member in coplanar_region(face, edge_faces)]
         seen: Dict[int, list] = {}
         for member in self.filled:
             member_edges = _brep_topology.indexed_map(member, TopAbs_EDGE)
@@ -1218,17 +1217,19 @@ def _trim(material, edges, faces, heights, concave: bool, columns: "_Columns"):
 
 
 class _Columns:
-    """1回の吸収の中で、支える面の柱を面・厚み・向きごとに1度だけ作って使い回す(形の辺と面の表も持つ)。
+    """1回の吸収の中で、支える面の柱を面・厚み・向きごとに1度だけ作って使い回す(形の辺と面の表・中の空きも持つ)。
 
     柱の多い板(柱 40 本の根元を一度に丸める)では、どの組も同じ板の上面の柱を作り直していた。使い回しで 24.8 → 23.7 秒
     (伸びの主な元ではなかった。docs/FILLET_OVERFLOW.md「時間」)。
     """
 
     def __init__(self, shape: TopoDS_Shape, edge_faces) -> None:
+        self._shape = shape
         self._faces = _brep_topology.indexed_map(shape, TopAbs_FACE)
         self._edges = _brep_topology.indexed_map(shape, TopAbs_EDGE)
         self._edge_faces = edge_faces
         self._made: Dict[tuple, TopoDS_Shape] = {}
+        self._pockets = None
 
     @property
     def edge_faces(self):
@@ -1237,6 +1238,12 @@ class _Columns:
     def edge_index(self, edge: TopoDS_Shape) -> int:
         """形の辺の通し番号(足元を塞いだ面の写しでも同じ辺なら同じ番号。形に無ければ 0)。"""
         return self._edges.FindIndex(edge)
+
+    def pockets(self) -> list:
+        """形の中の空き(`kernel_overflow_faces.pockets`)。初めて要るときに1度だけ探す。"""
+        if self._pockets is None:
+            self._pockets = pockets(self._shape, self._edge_faces)
+        return self._pockets
 
     def of(self, face: TopoDS_Shape, height: float, concave: bool) -> TopoDS_Shape:
         key = (self._faces.FindIndex(face), round(height, 9), concave)
@@ -1249,7 +1256,7 @@ class _Columns:
 
 def _region_column(face: TopoDS_Shape, edge_faces, height: float, concave: bool) -> TopoDS_Shape:
     """`face` と同じ平面に続く面すべての柱を合わせた立体(足元は塞ぐ)。"""
-    columns = [_column(_without_footprints(member, edge_faces), height, concave) for member in _coplanar_region(face, edge_faces)]
+    columns = [_column(_without_footprints(member, edge_faces), height, concave) for member in coplanar_region(face, edge_faces)]
     combined = columns[0]
     for other in columns[1:]:
         combined = _boolean("fuse", combined, other).Shape()
@@ -1288,35 +1295,7 @@ def _is_footprint(wire: TopoDS_Shape, face: TopoDS_Shape, edge_faces) -> bool:
         neighbours = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
         if not neighbours:
             return False
-        neighbour = TopoDS.Face_s(neighbours[0])
-        kind = ChFi3d.DefineConnectType_s(edge, TopoDS.Face_s(face), neighbour, 1.0e-6, False)
-        if kind == ChFiDS_TypeOfConcavity.ChFiDS_Concave:
-            return True
-        if kind == ChFiDS_TypeOfConcavity.ChFiDS_Convex:
-            return False
-        return _rises_beside(edge, face, neighbour)
-    return False
-
-
-def _rises_beside(edge, face: TopoDS_Shape, neighbour) -> bool:
-    """辺の中点から `neighbour` の中へ少し進んだ点が、`face` の外側(外向き法線の側)にあるか。"""
-    curve = BRepAdaptor_Curve(edge)
-    middle = 0.5 * (curve.FirstParameter() + curve.LastParameter())
-    on_edge = curve.Value(middle)
-    pcurve = BRepAdaptor_Curve2d(edge, neighbour)
-    uv, tangent = gp_Pnt2d(), gp_Vec2d()
-    pcurve.D1(middle, uv, tangent)
-    if tangent.Magnitude() < 1.0e-12:
-        return False
-    across = gp_Vec2d(-tangent.Y(), tangent.X()).Normalized()
-    surface = BRepAdaptor_Surface(neighbour)
-    span = max(surface.LastUParameter() - surface.FirstUParameter(), surface.LastVParameter() - surface.FirstVParameter())
-    step = 1.0e-2 * min(span, 1.0e3)
-    normal = _outward_normal(face, on_edge)
-    for sign in (1.0, -1.0):
-        probe = gp_Pnt2d(uv.X() + sign * step * across.X(), uv.Y() + sign * step * across.Y())
-        if BRepClass_FaceClassifier(neighbour, probe, 1.0e-9).State() == TopAbs_IN:
-            return gp_Vec(on_edge, surface.Value(probe.X(), probe.Y())).Dot(normal) > 0.0
+        return rising(edge, face, neighbours[0])
     return False
 
 
@@ -1356,13 +1335,21 @@ def _touches_inside_of(part: TopoDS_Shape, edges: list) -> bool:
     辺の上の点を並べて、`part` の境界に載るかで見る。外部の罠: `BRepExtrema_DistShapeShape` は辺に沿って弧で
     触れていても解を頂点にしか返さないことがある(曲面の上の柱の根元で、弧で接する部分が頂点の接触と出た)。
     """
+    box = Bnd_Box()
+    BRepBndLib.Add_s(part, box)
+    box.Enlarge(max(1.0e-6, *(10.0 * BRep_Tool.Tolerance_s(TopoDS.Edge_s(edge)) for edge in edges)))
+    classifier = None
     for edge in edges:
         curve = BRepAdaptor_Curve(TopoDS.Edge_s(edge))
         first, last = curve.FirstParameter(), curve.LastParameter()
         tolerance = max(1.0e-6, 10.0 * BRep_Tool.Tolerance_s(TopoDS.Edge_s(edge)))
-        classifier = BRepClass3d_SolidClassifier(part)
         for step in range(1, _EDGE_SAMPLES):
             point = curve.Value(first + (last - first) * step / _EDGE_SAMPLES)
+            # 外接箱の外の点は分類しない(分類は1点 8ms かかり、縁に乗って転がる肉の辺 R7 で 4.5 秒を占めた)。
+            if box.IsOut(point):
+                continue
+            if classifier is None:
+                classifier = BRepClass3d_SolidClassifier(part)
             classifier.Perform(point, tolerance)
             if classifier.State() != TopAbs_OUT:
                 return True

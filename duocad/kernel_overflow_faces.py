@@ -1,0 +1,279 @@
+"""はみ出しの吸収(`kernel_overflow`)が見る、本体の面どうしの関係: 同じ平面の続き、立ち上がる隣の面、別の形の中の空き(カップの
+内側)、前の丸めが切った元の面。どれも本体を読むだけで、肉は作らない。"""
+from __future__ import annotations
+
+import math
+from typing import List, NamedTuple, Optional
+
+from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+from OCP.BRepClass import BRepClass_FaceClassifier
+from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+from OCP.BRepTools import BRepTools
+from OCP.Bnd import Bnd_Box
+from OCP.ChFi3d import ChFi3d
+from OCP.ChFiDS import ChFiDS_TypeOfConcavity
+from OCP.GeomAbs import GeomAbs_SurfaceType
+from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED
+from OCP.TopoDS import TopoDS, TopoDS_Shape
+from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
+
+from . import (
+    brep_geometry as _brep_geometry,
+    brep_topology as _brep_topology,
+)
+
+#: 同じ平面と見なす距離[mm]。
+COPLANAR_TOLERANCE = 1.0e-7
+
+#: 延長できる曲面(はみ出しの吸収が支える面として引き受ける種類)。
+EXTENDABLE = frozenset({
+    GeomAbs_SurfaceType.GeomAbs_Plane,
+    GeomAbs_SurfaceType.GeomAbs_Cylinder,
+    GeomAbs_SurfaceType.GeomAbs_Cone,
+    GeomAbs_SurfaceType.GeomAbs_Sphere,
+    GeomAbs_SurfaceType.GeomAbs_Torus,
+    GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion,
+})
+
+
+def coplanar(one: TopoDS_Shape, other: TopoDS_Shape) -> bool:
+    """同じ面か、同じ平面に載り外向きが揃った面か(つながっているかは見ない)。"""
+    if one.IsSame(other):
+        return True
+    first, second = outward_plane(one), outward_plane(other)
+    if first is None or second is None:
+        return False
+    (normal_a, offset_a), (normal_b, offset_b) = first, second
+    return normal_a.IsParallel(normal_b, 1.0e-9) and normal_a.Dot(normal_b) > 0 and abs(offset_a - offset_b) <= COPLANAR_TOLERANCE
+
+
+def outward_plane(face: TopoDS_Shape):
+    """平面の面の外向き単位法線と、原点からの符号つき距離。平面でなければ None。"""
+    surface = BRepAdaptor_Surface(TopoDS.Face_s(face))
+    if surface.GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
+        return None
+    plane = surface.Plane()
+    normal = gp_Vec(plane.Axis().Direction())
+    if face.Orientation() == TopAbs_REVERSED:
+        normal.Reverse()
+    return normal, gp_Vec(plane.Location().XYZ()).Dot(normal)
+
+
+def coplanar_region(face: TopoDS_Shape, edge_faces) -> list:
+    """`face` と、辺を共有して同じ平面に載る面をたどって集めた面(平面でなければ `face` だけ)。
+    割れた平面の継ぎ目を崖として肉を切らないため(箱の上面を x=2 で割り、x=0 の辺を半径 3 で丸めると、継ぎ目の先の肉が
+    捨てられて削り残した。Codex レビューの反例)。"""
+    if outward_plane(face) is None:
+        return [face]
+    region, queue = [face], [face]
+    while queue:
+        current = queue.pop()
+        edges = _brep_topology.indexed_map(current, TopAbs_EDGE)
+        for number in range(1, edges.Extent() + 1):
+            edge = edges.FindKey(number)
+            if not edge_faces.Contains(edge):
+                continue
+            for other in _brep_topology.listed(edge_faces.FindFromKey(edge)):
+                if any(other.IsSame(known) for known in region) or not coplanar(face, other):
+                    continue
+                region.append(other)
+                queue.append(other)
+    return region
+
+
+def joined(one: TopoDS_Shape, other: TopoDS_Shape, edge_faces) -> bool:
+    """同じ面か、同じ平面に載り、同じ平面の面だけをたどってつながっている面か(1つの支える面として扱える)。
+    同じ平面でも離れた面(同じ高さに立つ別々の壁の側面)はつながっていない: まとめると、柱は最初の面からつながる範囲しか
+    覆わず、もう一方の辺の肉が残った(Codex レビューの反例)。"""
+    if one.IsSame(other):
+        return True
+    return coplanar(one, other) and any(other.IsSame(member) for member in coplanar_region(one, edge_faces))
+
+
+def rises_beside(edge, face: TopoDS_Shape, neighbour) -> bool:
+    """辺の中点から `neighbour` の中へ少し進んだ点が、`face` の外側(外向き法線の側)にあるか。"""
+    curve = BRepAdaptor_Curve(edge)
+    middle = 0.5 * (curve.FirstParameter() + curve.LastParameter())
+    on_edge = curve.Value(middle)
+    pcurve = BRepAdaptor_Curve2d(edge, neighbour)
+    uv, tangent = gp_Pnt2d(), gp_Vec2d()
+    pcurve.D1(middle, uv, tangent)
+    if tangent.Magnitude() < 1.0e-12:
+        return False
+    across = gp_Vec2d(-tangent.Y(), tangent.X()).Normalized()
+    surface = BRepAdaptor_Surface(neighbour)
+    span = max(surface.LastUParameter() - surface.FirstUParameter(), surface.LastVParameter() - surface.FirstVParameter())
+    step = 1.0e-2 * min(span, 1.0e3)
+    normal = _brep_geometry.outward_normal(face, on_edge)
+    if normal is None:
+        return False
+    for sign in (1.0, -1.0):
+        probe = gp_Pnt2d(uv.X() + sign * step * across.X(), uv.Y() + sign * step * across.Y())
+        if BRepClass_FaceClassifier(neighbour, probe, 1.0e-9).State() == TopAbs_IN:
+            return gp_Vec(on_edge, surface.Value(probe.X(), probe.Y())).Dot(normal) > 0.0
+    return False
+
+
+def rising(edge, face: TopoDS_Shape, neighbour) -> Optional[bool]:
+    """`neighbour` が辺で `face` から立ち上がるか(凹、または接線で続いて外側へ上がる)。凸なら False、決まらなければ None。"""
+    kind = ChFi3d.DefineConnectType_s(edge, TopoDS.Face_s(face), TopoDS.Face_s(neighbour), 1.0e-6, False)
+    if kind == ChFiDS_TypeOfConcavity.ChFiDS_Concave:
+        return True
+    if kind == ChFiDS_TypeOfConcavity.ChFiDS_Convex:
+        return False
+    return rises_beside(edge, face, TopoDS.Face_s(neighbour))
+
+
+# --------------------------------------------------------------------------------------
+# 別の形の中の空き(docs/FILLET_OVERFLOW.md「中空の相手と、丸め同士の重なり」)
+# --------------------------------------------------------------------------------------
+class Pocket(NamedTuple):
+    """カップの内側: 底の外周の内側を、縁(底から立ち上がる壁の上端)の高さまで押し出した立体。"""
+
+    hull: TopoDS_Shape
+    box: Bnd_Box
+
+
+def pockets(shape: TopoDS_Shape, edge_faces) -> List[Pocket]:
+    """平面の面で、外周の辺がすべて立ち上がる壁につながるもの(カップ・止まり穴の底)ごとの内側。
+
+    外周に凸の辺がある面(板の上面・箱の面・端が抜けた溝の底)は空きの底ではない。縁の高さは、底の外周に接する壁の外接箱の、
+    底の法線の向きの最大(傾いた底では外接箱の分だけ高めに出る)。
+    """
+    found: List[Pocket] = []
+    faces = _brep_topology.indexed_map(shape, TopAbs_FACE)
+    for number in range(1, faces.Extent() + 1):
+        face = faces.FindKey(number)
+        plane = outward_plane(face)
+        if plane is None:
+            continue
+        walls = _rising_walls(BRepTools.OuterWire_s(TopoDS.Face_s(face)), face, edge_faces)
+        if not walls:
+            continue
+        normal, offset = plane
+        rim = Bnd_Box()
+        for wall in walls:
+            BRepBndLib.AddOptimal_s(wall, rim, False, False)
+        x0, y0, z0, x1, y1, z1 = rim.Get()
+        top = max(normal.Dot(gp_Vec(x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)) - offset
+        if top <= COPLANAR_TOLERANCE:
+            continue
+        hull = BRepPrimAPI_MakePrism(_outer_only(face), normal.Multiplied(top)).Shape()
+        if _brep_geometry._overflow_volume(hull) < 0:
+            hull.Reverse()
+        box = Bnd_Box()
+        BRepBndLib.Add_s(hull, box)
+        found.append(Pocket(hull, box))
+    return found
+
+
+def _rising_walls(outer, face: TopoDS_Shape, edge_faces) -> list:
+    """外周の辺の向こうの面が全部立ち上がる壁なら、その面。1つでも立ち上がらなければ空。"""
+    walls = []
+    edges = _brep_topology.indexed_map(outer, TopAbs_EDGE)
+    for number in range(1, edges.Extent() + 1):
+        edge = TopoDS.Edge_s(edges.FindKey(number))
+        if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+            continue
+        neighbours = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
+        if not neighbours or not rising(edge, face, neighbours[0]):
+            return []
+        walls.append(neighbours[0])
+    return walls
+
+
+def _outer_only(face: TopoDS_Shape) -> TopoDS_Shape:
+    """面の写しから、内側の輪を外した面。"""
+    # 外部の罠: 本体の面そのものから押し出すと、本体の辺に本体のどの面でもない曲面の上の pcurve が増える
+    # (`kernel_overflow._column` と同じ。docs/FILLET_OVERFLOW.md「同じ入力で結果が揺れた原因と対策」)。写してから作る。
+    copied = BRepBuilderAPI_Copy(face, True, False).Shape()
+    filled = TopoDS.Face_s(copied.EmptyCopied())
+    BRep_Builder().Add(filled, BRepTools.OuterWire_s(TopoDS.Face_s(copied)))
+    return filled
+
+
+# --------------------------------------------------------------------------------------
+# 前の丸めが切った元の面(同節)
+# --------------------------------------------------------------------------------------
+def original_face(cut_by: TopoDS_Shape, kept: TopoDS_Shape, along, siblings: list, edge_faces) -> Optional[TopoDS_Shape]:
+    """辺 `along` の両側 (`kept`, `cut_by`) のうち `cut_by` が前の丸めの面なら、それが切った元の面。違えば None。
+
+    `siblings` は同じ連なりのほかの辺の両側の組。`kept` と同じ面を片側に持つ組のもう一方の面 Y(延長できる面)のうち、`cut_by`
+    から接線の辺をたどって着き、`cut_by` が Y の延長の肉の側(凹の辺なら空気側、凸なら物体側)にあるものが1つなら、それを返す。
+    複数なら平面だけに絞る(前の丸めがトーラス・円柱なら、それも延長できる面として候補に残りうる)。凸の辺は角で
+    もう1つの平面にも接線でつながる(箱の上の辺を丸めた続きの辺)ので、元の面が1つに決まらず None になる。
+    """
+    candidates = []
+    for edge, first, second in siblings:
+        for same, other in ((first, second), (second, first)):
+            if not joined(same, kept, edge_faces) or joined(other, cut_by, edge_faces):
+                continue
+            if BRepAdaptor_Surface(TopoDS.Face_s(other)).GetType() not in EXTENDABLE:
+                continue
+            if any(joined(other, known, edge_faces) for known in candidates):
+                continue
+            kind = ChFi3d.DefineConnectType_s(TopoDS.Edge_s(edge), TopoDS.Face_s(other), TopoDS.Face_s(same), 1.0e-6, False)
+            if kind not in (ChFiDS_TypeOfConcavity.ChFiDS_Concave, ChFiDS_TypeOfConcavity.ChFiDS_Convex):
+                continue
+            concave = kind == ChFiDS_TypeOfConcavity.ChFiDS_Concave
+            if not _smoothly_reaches(cut_by, other, same, edge_faces):
+                continue
+            side = _signed_distance(other, _middle(along))
+            if (side > COPLANAR_TOLERANCE) if concave else (side < -COPLANAR_TOLERANCE):
+                candidates.append(other)
+    if len(candidates) > 1:
+        candidates = [face for face in candidates if outward_plane(face) is not None]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _smoothly_reaches(start: TopoDS_Shape, target: TopoDS_Shape, wall: TopoDS_Shape, edge_faces) -> bool:
+    """`start` から、接線か浅い折れ目(`NEAR_TANGENT` 未満)の辺だけを渡って `target` に着くか(`wall` は渡らない)。
+
+    丸めが重なった所では、前の丸めの面が小さな面に割れ、元の面に直接つながらない(歯ブラシ立ての実物で、2本目の丸めの面の
+    切れ端が4枚続いてから1本目の丸めを経て板に着いた)。
+    """
+    seen, queue = [start], [start]
+    while queue:
+        face = queue.pop()
+        if joined(face, target, edge_faces):
+            return True
+        edges = _brep_topology.indexed_map(face, TopAbs_EDGE)
+        for number in range(1, edges.Extent() + 1):
+            edge = TopoDS.Edge_s(edges.FindKey(number))
+            if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+                continue
+            for other in _brep_topology.listed(edge_faces.FindFromKey(edge)):
+                if any(other.IsSame(known) for known in seen) or joined(other, wall, edge_faces):
+                    continue
+                middle = _middle(edge)
+                normals = _brep_geometry.outward_normal(face, middle), _brep_geometry.outward_normal(other, middle)
+                if None not in normals and normals[0].Angle(normals[1]) < NEAR_TANGENT:
+                    seen.append(other)
+                    queue.append(other)
+    return False
+
+
+#: 前の丸めの面が元の面とつながる辺の、外向き法線のなす角の上限[rad]。縁に乗って転がる球で作った丸めは、元の面と接線でなく
+#: 折れ目で交わる(膨らませ方 1e-5 倍で 0.26°、やり直しの 1e-3 倍で 2.6°。`kernel_overflow._ROLL_SWELLS`)。5° はその上に置いた値。
+NEAR_TANGENT = math.radians(5.0)
+
+
+def _middle(edge) -> gp_Pnt:
+    curve = BRepAdaptor_Curve(TopoDS.Edge_s(edge))
+    return curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()))
+
+
+def _signed_distance(face: TopoDS_Shape, point: gp_Pnt) -> float:
+    """面の曲面(延長したもの)への符号つきの距離。外向き法線の側が正。"""
+    surface = BRep_Tool.Surface_s(TopoDS.Face_s(face))
+    projection = GeomAPI_ProjectPointOnSurf(point, surface)
+    if projection.NbPoints() == 0:
+        return 0.0
+    normal = _brep_geometry.outward_normal(face, point)
+    if normal is None:
+        return 0.0
+    return gp_Vec(projection.NearestPoint(), point).Dot(normal)

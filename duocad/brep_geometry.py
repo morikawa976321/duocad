@@ -407,8 +407,16 @@ def edge_endpoints(edge: Any) -> tuple[tuple[float, float, float], tuple[float, 
     topo_edge = TopoDS.Edge_s(edge)
     # 外部の罠: `FirstVertex_s` / `LastVertex_s` の既定(CumOri=False)は辺の向きを見ず、REVERSED の辺で始点と終点が逆になる
     # (箱の12辺中6本、フィレット立方体の56辺中26本)。`describe_edges` の `start` / `end` は向き込みの値で出してきた。
-    start = BRep_Tool.Pnt_s(TopExp.FirstVertex_s(topo_edge, True))
-    end = BRep_Tool.Pnt_s(TopExp.LastVertex_s(topo_edge, True))
+    first, last = TopExp.FirstVertex_s(topo_edge, True), TopExp.LastVertex_s(topo_edge, True)
+    if first.IsNull() or last.IsNull():
+        # 外部の罠: ブーリアンは閉じた辺の頂点を INTERNAL だけにして返すことがあり(はみ出しの吸収で、隣のカップに届く丸めの
+        # 上端の輪)、向き込みの始点・終点が無い。曲線の端で代える。
+        curve = BRepAdaptor_Curve(topo_edge)
+        start, end = curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())
+        if topo_edge.Orientation() == TopAbs_REVERSED:
+            start, end = end, start
+    else:
+        start, end = BRep_Tool.Pnt_s(first), BRep_Tool.Pnt_s(last)
     return (start.X(), start.Y(), start.Z()), (end.X(), end.Y(), end.Z())
 
 

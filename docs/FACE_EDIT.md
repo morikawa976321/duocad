@@ -249,7 +249,7 @@ PC ケース一式(ケース本体 27 ソリッド 2835 面・電源・マザー
   曲率半径を超える丸め・はみ出しの吸収が、平面・円筒を前提にしていて効かなくなる(コードを読んだ範囲。`brep_geometry.classify_face` ほか)。
   8枚の 19.3 s は画面操作の期限 20 s(`kernel_worker.INTERACTIVE_TIMEOUT_S`)に変換と受け渡しを足すと超える。
 - C は平面・円筒などを残すが、**消した丸めと関係ない押し出し面まで全部(ここでは 214 面)B-spline のまま残る**。そこで変わるもの:
-  はみ出しの吸収(`kernel_overflow._SURFACES` が押し出し面を許し B-spline を許さない)が元の押し出し面の辺で効かなくなる、体積・重心がその面で適応積分に変わる
+  はみ出しの吸収(`kernel_overflow_faces.EXTENDABLE` が押し出し面を許し B-spline を許さない)が元の押し出し面の辺で効かなくなる、体積・重心がその面で適応積分に変わる
   (`brep_geometry._needs_adaptive`。docs/CAD_LIBRARY_PITFALLS.md の実測では楕円柱の側面で重心が 0.02 mm ずれる)、面の種類の表示が other から bspline に変わる。
 - C+戻しで、これらは残らない。延びた壁も含め、像の面の内点は元の曲面から最大 9e-8 mm(延びた壁は元の押し出し面の延長に乗る)。
   **載せ替えだけでは `BRepCheck` に落ち、`ShapeFix_Shape` を通すと通る**。結果は有効で、上縁の8辺を半径 0.5 で丸め直せた。
