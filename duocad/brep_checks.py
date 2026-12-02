@@ -18,6 +18,40 @@ from .brep_topology import _face_edit_edge_faces, _face_map, indexed_map, subsha
 _NO_CHANGE_RTOL = 1e-9
 
 
+class KernelFailure(ValueError):
+    """OCCT が誤った形を返した・作れなかったことを検査が見つけた(入力の誤りではない)。`failure_log` が残す印。"""
+
+
+#: 結果の体積が取りうる範囲(和・差・積の上下限、回転体のパップスの定理)からのはみ出しを許す幅。入力の体積に対する比で、
+#: 置いた値(実測ではない)。壊れた結果(相手が丸ごと落ちる 1726.3 -> 8.41 mm³ など)は桁で外れるので、体積の積分の誤差を
+#: 誤検出しない側へ広く取ってある。
+VOLUME_BOUNDS_RTOL = 1e-5
+
+
+def _require_volume_bounds(
+    mode: str, volume_target: float, volume_tool: float, volume_after: float, label: str, context: str = ""
+) -> None:
+    """和(`union`・`join`・`fuse`)・差(`cut`)・積(`intersect`・`common`)の結果の体積が、入力の体積から決まる範囲に入るか。
+
+    和は「大きい方以上、合計以下」、差は「相手を全部引いた量以上、元以下」、積は「小さい方以下」。外れたら `KernelFailure`。
+    """
+    if mode in ("union", "join", "fuse"):
+        low, high = max(volume_target, volume_tool), volume_target + volume_tool
+    elif mode == "cut":
+        low, high = volume_target - volume_tool, volume_target
+    elif mode in ("intersect", "common"):
+        low, high = 0.0, min(volume_target, volume_tool)
+    else:
+        raise ValueError(f"unknown boolean mode for the volume bounds: {mode!r}")
+    slack = VOLUME_BOUNDS_RTOL * (abs(volume_target) + abs(volume_tool))
+    if not low - slack <= volume_after <= high + slack:
+        suffix = f", {context}" if context else ""
+        raise KernelFailure(
+            f"{label} returned a volume outside the possible range "
+            f"({volume_after:.6g} not in [{low:.6g}, {high:.6g}]; target {volume_target:.6g}, tool {volume_tool:.6g}{suffix})"
+        )
+
+
 class Unchanged(ValueError):
     """ブーリアンが通ったのに形が変わらなかった(`_checked_volume`)。押し出しの相手探しは、これを「その相手には届いていない」と読む。"""
 
@@ -60,7 +94,7 @@ def _require_valid(shape: "TopoDS_Shape", label: str, context: str = "") -> None
     `_checked_volume` と分けてあるのは、押し出しと union では間に `_unify_same_domain` が入るため。"""
     if not _analyzer_valid(shape):
         suffix = f", {context}" if context else ""
-        raise ValueError(f"{label} produced an invalid shape (BRepCheck{suffix})")
+        raise KernelFailure(f"{label} produced an invalid shape (BRepCheck{suffix})")
 
 
 def _check_tessellation_args(

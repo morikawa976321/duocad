@@ -74,6 +74,7 @@ from .net import wire
 from .channel import CHANNELS, StableUpdater, describe, hidden_features
 from .agent.loop import VersionChanged
 from .entry import entry_for
+from .paths import REPO_ROOT
 from .session import DocumentBusy
 from .snapshot_prebuild import Prebuilder
 from .workspace import NoCommand
@@ -1162,6 +1163,15 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--failures-dir",
+        type=Path,
+        default=None,
+        help=(
+            "verb がカーネルの都合で失敗したときの入力の置き場(docs/FAILURE_LOG.md)。既定は --data-dir の下の failures/、"
+            "--models-dir だけを指定したらその隣の failures/、どちらも無ければリポジトリ直下の failures/"
+        ),
+    )
+    parser.add_argument(
         "--channel",
         choices=CHANNELS,
         default="dev",
@@ -1194,6 +1204,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             args.models_dir = args.data_dir / "models"
         if args.exports_dir is None:
             args.exports_dir = args.data_dir / "export"
+    if args.failures_dir is None:
+        if args.data_dir is not None:
+            args.failures_dir = args.data_dir / "failures"
+        elif args.models_dir is not None:
+            # 実ブラウザ検査の使い捨ての workdir。検査がわざと起こす失敗を本人の記録に混ぜない
+            args.failures_dir = args.models_dir.parent / "failures"
+        else:
+            args.failures_dir = REPO_ROOT / "failures"
     return args
 
 
@@ -1207,6 +1225,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         models_dir=args.models_dir,
         exports_dir=args.exports_dir,
         opened=False,
+        failures_dir=args.failures_dir,
     )
     prebuilder = None
     if not args.no_prebuild:

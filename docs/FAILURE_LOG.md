@@ -1,0 +1,69 @@
+# verb の失敗の記録と改善ループ
+
+OCCT は特定の数値でだけ失敗し、ときには例外を出さずに誤った形を返す。たとえば楕円の輪3つを包むと、R=11.5 と 15 は正しいのに
+R=12 だけ面積 478.9(正しくは 1073.9)の形が返った。これを値の網羅で探すのはやめ、**実際の制作で踏んだ失敗を記録し、定期的に見て直す**
+(2026-12-02 本人決定)。
+
+## 方針
+
+- **誤った形を黙って返さない。** verb の中で結果が取りうる範囲を確かめ、外れたら `brep_checks.KernelFailure` で断る(下の「判定条件」)。
+- **値を網羅するテストは置かない。** 使い捨ての値の振り検査もしない。落ちる値は飛び飛びで、OCCT の版や入力の 1e-14 mm の差でも
+  入れ替わるので、固定した格子では次の当たりを踏めない。
+- **このループで直したバグには、そのケース1つだけ回帰テストを足す。** 図形は最小に削る。リポジトリは公開しているので、
+  記録された文書(本人の作品)をそのまま `tests/` に持ち込まない。
+
+## 何が残るか
+
+`Session(failures_dir=...)` を渡したときだけ、`Session.apply`・`Session.preview`・`Session.preview_job` で verb が失敗すると
+`duocad/failure_log.py` が残す。テスト・スクリプトの既定(None)は何も残さない。
+
+| 置き場 | どのサーバ |
+|---|---|
+| `<data-dir>\failures\` | `--data-dir` を渡したサーバ(安定版は `%USERPROFILE%\mf\duocad-stable\data\failures`) |
+| `<models-dir>\..\failures\` | `--models-dir` だけを渡したサーバ(実機検査の使い捨ての workdir。検査がわざと起こす失敗を混ぜない) |
+| `<リポジトリ>\failures\` | どちらも渡さない開発版(git の外。`.gitignore`) |
+
+- `records/<key>.json`: verb・引数・選択・確定かプレビューか・例外の型と文・起きた場所(`duocad/<file>:<行> <関数>`)・トレースバック・
+  コミット・回数・最初と最後の時刻。同じ文書・選択・verb・引数・例外は1件にまとめて回数を増やす。
+- `documents/<sha256>.json.gz`: 失敗した時点の操作ログ(保存ファイルと同じ形)。同じ文書は1つだけ置く。
+
+**残す種別**(`failure_log.classify`):
+
+| 種別 | 何か |
+|---|---|
+| `invariant` | 判定条件が誤った形を見つけた(`KernelFailure`。`_require_valid` の BRepCheck もここ) |
+| `kernel` | 子プロセスが断った(`kernel_worker.Refused`)か、`kernel*`・`brep_*`・`worker_process` のモジュールで投げた `ValueError` |
+| `timeout` | 期限切れ(`kernel_worker.TimedOut`) |
+| `crash` | `ValueError` 以外の例外 |
+
+残さないもの: verbs/・catalog・selection などで投げた `ValueError`(入力の検査で断った)、`Unchanged`、選択が空・曖昧、
+`LookupError`、取り消し。カーネルのモジュールの中にも入力の検査はあるので、`kernel` には入力の断りが混ざる。見たら `expected` の印を付ける。
+
+## 判定条件
+
+| verb | 確かめること | 場所 |
+|---|---|---|
+| boolean_body | 和は「大きい方以上・合計以下」、差は「相手を全部引いた量以上・元以下」、積は「小さい方以下」 | `kernel._boolean_bodies` |
+| extrude・revolve(join / cut) | 同じ上下限(相手は柱・回転体を束ねたもの) | `kernel_extrude._combine_region_solids`・`extrude_faces` |
+| revolve | 回転体の体積 = 回した角度 × 面積 × 重心から軸までの距離(パップスの定理) | `kernel_extrude._require_pappus` |
+| fillet・chamfer | 辺が全部凸なら体積が減り、全部凹なら増える(混ざるときは見ない) | `kernel._built_blend` |
+| envelope_regions | 包んだ結果が選んだ領域をはみ出さない | `kernel_sketch._closing` |
+
+許容は入力の体積の 1e-5(`brep_checks.VOLUME_BOUNDS_RTOL`)。置いた値で、実測から決めたものではない。fillet の OCCT の結果が
+判定条件で断られたときは、`kernel_overflow` の作り方へ回る(`IsDone()=False` のときと同じ)。
+
+## 定期の確認
+
+```powershell
+.venv\Scripts\python.exe tools\failures.py list --dir $env:USERPROFILE\mf\duocad-stable\data\failures
+.venv\Scripts\python.exe tools\failures.py show <key> --dir ...
+.venv\Scripts\python.exe tools\failures.py replay <key> --dir ...
+.venv\Scripts\python.exe tools\failures.py mark <key>... --status fixed|expected|wontfix --note "..." --dir ...
+```
+
+1. `list` で、まだ印の無い失敗を同じ種類(verb・種別・起きた場所・数値を伏せた例外文)ごとに、回数の多い順に見る。
+2. `replay` で、いまの develop のコードで再現するか確かめる。終了コード 0 は再現、1 は成功(もう直っている)、2 は別の失敗。
+   安定版の記録を開発用のチェックアウトで再生してよい(記録は読むだけで、安定版のフォルダには書かない)。
+3. 再現したものから直す候補を選ぶ。直したら最小の図形で回帰テストを1つ足し、`mark --status fixed` を付ける。
+   入力の断りが混ざっていたら `expected`、直さないと決めたら `wontfix`。
+4. 印は `--marks`(既定は開発用チェックアウトの `failures/marks.json`)に置く。安定版の `data\` には書かない。

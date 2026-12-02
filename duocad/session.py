@@ -20,6 +20,7 @@ from typing import Any, Optional  # Any: Session verb wrappers / listeners
 
 from . import (
     catalog,
+    failure_log,
     interference,
     io_step,
     kernel,
@@ -151,8 +152,11 @@ class Session:
         models_dir: Optional[Path] = None,
         exports_dir: Optional[Path] = None,
         opened: bool = True,
+        failures_dir: Optional[Path] = None,
     ) -> None:
         self.document = Document()
+        #: verb がカーネルの都合で失敗したときの入力を残す置き場(`failure_log`)。None なら残さない(テスト・スクリプトの既定)。
+        self.failures_dir = failures_dir
         #: 文書を開いているか。False がトップ画面で、`self.document` は空のまま持ち、変更操作は `NoDocument` で断る(`_require_open`)。
         #: サーバは閉じて起動し(`mcp_server.main`)、Python から組み立てる側(テスト・スクリプト)は開いて始まる。
         #: 書き換えるのは `_replace_document` と `close_document` だけ。
@@ -714,6 +718,13 @@ class Session:
         `kernel.tessellate` を直に呼ぶ(`view` のキャッシュを投機的な形で汚さないため)。剪定は `_view_inputs()` の `previewing` が止める。
         """
         method_name, values = self._preview_arguments(verb, args)
+        try:
+            return self._previewed(verb, method_name, values)
+        except BaseException as error:
+            failure_log.record(self.failures_dir, phase="preview", verb=verb, args=values, document=self.document, error=error)
+            raise
+
+    def _previewed(self, verb: str, method_name: str, values: dict) -> dict:
         if catalog.BY_NAME[verb].preview_session is not None:
             # 文書を変えずに結果だけ計算するメソッドなので投機実行で包まない。
             return {"verb": verb, "bodies": [], "removed_bodies": [], **getattr(self, method_name)(**values)}
@@ -851,7 +862,14 @@ class Session:
             for body_id, original, shape, sources in returned:
                 self.view.return_kept_faces(body_id, original, shape, (deviation, angular), sources)
 
-        return PreviewJob(run, adopt)
+        def recorded() -> dict:
+            try:
+                return run()
+            except BaseException as error:
+                failure_log.record(self.failures_dir, phase="preview", verb=verb, args=values, document=twin, error=error)
+                raise
+
+        return PreviewJob(recorded, adopt)
 
     @_edits_document
     def undo(self) -> dict:
@@ -894,7 +912,11 @@ class Session:
         staged = self._staged_shapes()
         redo_before = self.document.log.redo_count
         started = time.perf_counter()
-        extra = function(self.document, **(args or {}))
+        try:
+            extra = function(self.document, **(args or {}))
+        except BaseException as error:
+            failure_log.record(self.failures_dir, phase="apply", verb=verb, args=args, document=self.document, error=error)
+            raise
         # プレビューが先に計算した結果を確定が使い回すので、ここは再生の費用より小さく出る(足りない分は、次に開いたときの再生で測り直される)。
         self._build_seconds += time.perf_counter() - started
         return self._after_logged_verb(extra, staged, redo_before)
