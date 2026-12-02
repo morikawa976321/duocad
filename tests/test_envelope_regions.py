@@ -584,6 +584,36 @@ def test_three_ellipse_rings_enveloped_with_a_retried_offset_close_into_one_regi
     assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
 
 
+def _entity_length(entity: dict) -> float:
+    params = entity["params"]
+    if entity["kind"] == "line":
+        return math.hypot(params["x1"] - params["x0"], params["y1"] - params["y0"])
+    if entity["kind"] == "arc":
+        return params["radius"] * math.radians((params["end_deg"] - params["start_deg"]) % 360.0)
+    if entity["kind"] == "bezier":
+        points = [_bezier_point(params, k / 32) for k in range(33)]
+        return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+    return math.inf
+
+
+@pytest.mark.parametrize("radius, offset", [(11.0, 7.5), (12.0, 0.0)])
+def test_three_ellipse_rings_enveloped_leave_no_entity_shorter_than_the_tolerance(session: Session, radius: float, offset: float) -> None:
+    """楕円の輪3つ(実データの値)を包むと、OCCT が楕円の継ぎ目に長さ 1e-5 mm ほどの円弧と 1e-4 mm ほどの辺を挟む(d=0 では
+    辺が端のつながらない順でワイヤに入る)。落ちたら、それが図形のまま押し出され、底面の面取り・フィレットが極小の辺で失敗する。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for cx, cy, inner, outer in [
+        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
+        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
+        (-10.300000000000011, 11.5, (17.0, 11.0), (22.0, 16.0)),
+    ]:
+        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
+        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
+    applied = _envelope(session, sketch_id, radius, offset)
+    created = _created_entities(session, sketch_id, applied["created"])
+    assert min(_entity_length(entity) for entity in created) >= kernel_sketch.APPROXIMATION_TOLERANCE
+    assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
+
+
 def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(session: Session) -> None:
     """上と同じ輪3つで中心の x を -10.3 ちょうどにすると、楕円の継ぎ目に残る長さ 1e-4 mm ほどのオフセット曲線の辺が最初の
     近似し直しから漏れ、最後の2Dオフセットが `IsDone()=False` になる。落ちたら、その辺まで近似し直す3つ目の候補が試されていない。"""
