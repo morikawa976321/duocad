@@ -228,17 +228,40 @@ def envelope_faces(
     if not faces:
         return []
     ax3 = _brep_planar._ax3_from_plane(plane)
-    pieces = list(faces)
     if radius > 0.0:
-        pieces = _dilate_faces(ax3, pieces, radius)
-        pieces = _erode_faces(ax3, pieces, radius)
+        pieces = _closing(ax3, list(faces), radius)
     else:
-        pieces = _brep_planar._union_faces(pieces)
+        pieces = _brep_planar._union_faces(list(faces))
     if offset > 0.0:
         pieces = _dilate_faces(ax3, pieces, offset)
     elif offset < 0.0:
         pieces = _erode_faces(ax3, pieces, -offset)
     return _brep_planar._shape_faces(_brep_planar._unified(_brep_topology.compound(pieces)))
+
+
+#: 包んだ結果からはみ出した元の領域の面積の上限(元の面積に対する比)。正しい結果でも境界が接する所に残る細片を許す。
+_CLOSING_LEFTOVER = 1.0e-6
+
+
+def _closing(ax3: "gp_Ax3", faces: List[Any], radius: float) -> List[Any]:
+    """D(-radius)( D(radius)(面の和集合) )。元の面をはみ出す結果は壊れたものとして捨て、別の経路で取り直す。
+
+    外部の罠: 楕円のオフセット曲線を辺に持つ面の和は1枚にまとまらず断片のまま残ることがあり、`_erode_faces` の `箱 − 断片` で
+    断片の一部が引かれずに残って、図形を内側から削る。例外も出さない。どの距離で起きるかは、面を辺で接したまま渡すか1枚に
+    まとめてから渡すかで入れ替わる(2026-12-02 実測: 楕円の輪3つと内側3つ、和の面積 921.2。そのまま渡すと R=12 で 478.9・
+    R=12.5 で 533.8・R=13 で空。まとめて渡すと R=8 で 407.9・R=15 で 276.5。正しくは R=8 で 1054.8・R=12 で 1073.9)。
+    """
+    area = sum(_brep_geometry._face_props(face)[0] for face in faces)
+    merged = _brep_planar._shape_faces(_brep_planar._unified(_brep_topology.compound(_brep_planar._union_faces(faces))))
+    for candidate in (faces, merged):
+        try:
+            closed = _erode_faces(ax3, _dilate_faces(ax3, candidate, radius), radius)
+            left = _brep_planar._shape_faces(_brep_planar._boolean(BRepAlgoAPI_Cut(), faces, closed)) if closed else faces
+        except ValueError:
+            continue
+        if sum(_brep_geometry._face_props(face)[0] for face in left) <= _CLOSING_LEFTOVER * area:
+            return closed
+    raise ValueError(f"へこみを埋める計算(半径 {radius} mm)が壊れた形を返した。R を少し変えてください")
 
 
 def _erode_faces(ax3: "gp_Ax3", faces: Sequence[Any], distance: float) -> List[Any]:

@@ -597,3 +597,18 @@ def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(
         session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
     applied = _envelope(session, sketch_id, 11.0, 7.5)
     assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(2228.02, abs=0.1)
+
+
+def test_three_ellipse_rings_enveloped_at_r12_keep_every_ellipse(session: Session) -> None:
+    """同じ輪3つ(実データの値)を R=12, d=0 で包むと、縮める段が断片を引き残して面積 478.9 の形を黙って描いていた。
+    落ちたら、元の領域をはみ出した結果を捨てて別の経路で取り直す検算が効いていない。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for cx, cy, inner, outer in [
+        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
+        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
+        (-10.300000000000011, 11.5, (17.0, 11.0), (22.0, 16.0)),
+    ]:
+        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
+        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
+    applied = _envelope(session, sketch_id, 12.0, 0.0)
+    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(1073.86, abs=0.1)
