@@ -21,6 +21,8 @@ def _diff(path: str, *lines: str) -> str:
     ("web/scripts/smoke.mjs", ["+x"]),
     ("tests/conftest.py", ["+x = 1"]),
     (".github/workflows/ci.yml", ["+x"]),
+    (".gitignore", ["+helper.py"]),
+    ("tests/sub/conftest.py", ["+x = 1"]),
     ("duocad/kernel.py", ["-VOLUME_BOUNDS_RTOL = 1e-5", "+VOLUME_BOUNDS_RTOL = 1e-2"]),
     ("duocad/kernel_sketch.py", ["+_CLOSING_LEFTOVER: float = 1.0"]),
     ("duocad/kernel.py", ["-        raise KernelFailure(f\"{verb} moved the volume the wrong way\")"]),
@@ -65,10 +67,19 @@ def test_forbidden_files() -> None:
 
 
 def test_parse_replay() -> None:
-    assert autofix.parse_replay("...\nREPLAY_RESULT: passed\n") == "passed"
-    assert autofix.parse_replay("REPLAY_RESULT: same\nTraceback ...") == "same"
-    assert autofix.parse_replay("Traceback (most recent call last):\n") is None
-    assert autofix.parse_replay("REPLAY_RESULT: ok") is None
+    assert autofix.parse_replay("...\nREPLAY_RESULT: passed\n", 1) == "passed"
+    assert autofix.parse_replay("REPLAY_RESULT: same", 0) == "same"
+    assert autofix.parse_replay("REPLAY_RESULT: same", 1) is None
+    assert autofix.parse_replay("REPLAY_RESULT: same\nTraceback ...", 0) is None
+    assert autofix.parse_replay("Traceback (most recent call last):\n", 1) is None
+    assert autofix.parse_replay("REPLAY_RESULT: ok", 0) is None
+
+
+def test_redefined_names() -> None:
+    base = "import pytest\n\n@pytest.fixture\ndef body():\n    pass\n\ndef test_a():\n    assert False\n\nclass TestB:\n    pass\n"
+    assert autofix.redefined_names(base, ["def test_a():", "    pass"]) == ["test_a"]
+    assert autofix.redefined_names(base, ["def body():", "class TestB:"]) == ["TestB", "body"]
+    assert autofix.redefined_names(base, ["def test_new():", "    a = 1"]) == []
 
 
 @pytest.mark.parametrize("verdict, blocks", [
@@ -78,7 +89,11 @@ def test_parse_replay() -> None:
     ({"verdict": "fail", "findings": []}, True),
     ({}, True),
     (None, True),
+    ({"verdict": "pass"}, True),
     ({"verdict": "pass", "findings": "none"}, True),
+    ({"verdict": "pass", "findings": [None]}, True),
+    ({"verdict": "pass", "findings": [{"severity": "MAJOR", "summary": "x"}]}, True),
+    ({"verdict": "pass", "findings": [{"severity": "minor"}]}, True),
 ])
 def test_review_blocks(verdict: object, blocks: bool) -> None:
     assert bool(autofix.review_blocks(verdict)) is blocks

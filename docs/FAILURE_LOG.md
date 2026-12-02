@@ -77,30 +77,34 @@ Eps 付きの積分で求める(既定の積分は有理 B スプラインの楕
 専用の clone `C:\Users\tm976\mf\duocad-autofix`(本体のチェックアウトとは別。ワークツリーではない)の中で `tools/autofix.py` を呼ぶ。
 **判断は AI、合否は機械**: 直すのはエージェント `duocad-autofix`(`~/.claude/agents/duocad-autofix.md`。Sonnet・xhigh は本人指定)で、
 マージするかは下の関門とレビューで決まる。develop → main も自動でマージする(本人決定)。
-**検査したものと公開するものを一致させる**: 未追跡のファイルを残さない・検査した SHA だけを push し、その SHA でだけ main へマージする。
+**検査したものと公開するものを一致させる**: 未追跡のファイルを残さず、無視されたファイルも(依存の `.venv` と `node_modules` を除き)消してから検査し、検査した SHA だけを push し、その SHA でだけ main へマージする。
 
 0. `pending` で、まだ印の無い記録と公開待ちの数を数える。0 なら Claude を起動しない。`run` は毎回 clone を origin/develop のきれいな状態に戻してから始める。
 1. 前の回の公開待ち(develop へ push 済みで main へ上がっていないもの)があれば、先に main へのマージを試し、その回はそこで終える。
-2. 印の無い記録を最新の develop で再生し、通ったものに `fixed` の印を付ける。再生は `tools/failures.py replay` の最終行 `REPLAY_RESULT: same|different|passed` で判定する(終了コードは Python の異常終了と重なるため)。
+2. 印の無い記録を最新の develop で再生し、通ったものに `fixed` の印を付ける。再生は `tools/failures.py replay` の最終行 `REPLAY_RESULT: same|different|passed` と終了コードの組で判定する(終了コードだけでは Python の異常終了と重なるため)。
+   再生が異常終了・打ち切りになる記録があれば problem で止める(印を付けるまで毎回知らせる)。
 3. 安定版の `data\models` の写しで、全作品の形の指紋(`tools/replay_fingerprint.py`)を取る。直す前の指紋はメモリだけに持つ。
 4. エージェントが記録を分け(入力の断りは `expected`、直さないものは `wontfix`)、回数の最も多い1種類だけを直して回帰テストを1つ足す。
    印を付けられるのは、この回の候補の記録だけ。
 5. 関門(1つでも落ちたら止める):
    - 作業ツリーがきれい(未追跡のファイルも無い) / 全コミットがこの回の `Autofix-Run:` の行を持ち、マージコミットでない
-   - 守るファイル(`tools/autofix.py` の `PROTECTED_PATHS`)・許容の定数・判定条件の行の削除・既存テストの書き換え・テストを飛ばす印に触れていない
+   - 守るファイル(`tools/autofix.py` の `PROTECTED_PATHS` と、どこにあっても `.gitignore`・`conftest.py`)・許容の定数・判定条件の行の削除・
+     既存テストの書き換え・既存の名前の定義し直し・テストを飛ばす印に触れていない / 直す前に集められたテストが1つも欠けていない
    - バイナリとテキストでないファイルを足していない / 全コミットの差分(消した行も)・メッセージ・説明に、記録の文書の ID・長い数値・名前が無い
    - 全テスト / 直した記録の再生が通る / ほかの記録の再生が打ち切り・異常終了にならない / 作品の指紋が一致する / web のビルドと常設の smoke
 6. レビュー(`cursor-role.cmd review`、composer)。pass で重い指摘が無いときだけ通す(結果の形が読めなければ止める)。
    落ちたら、理由をエージェントに渡して1回だけ直させ、5・6をやり直す。
-7. 関門の間に origin/develop が進んでいたら見送る(翌日やり直す)。進んでいなければ検査した SHA を force なしで develop へ push し、
-   公開待ちに積んでから main へのマージを試す。`origin/main..origin/develop` が全部この仕組みが公開したコミット(`published.json`)なら、
+7. 関門の間に origin/develop が進んでいたら見送る(翌日やり直す)。進んでいなければ公開待ちを書いてから、検査した SHA を force なしで develop へ push し、
+   main へのマージを試す。公開待ちは push の前に書くので、途中で止まっても次の回が、develop に届いていれば印と公開済みの SHA を足し、
+   届いていなければ消す。`origin/main..origin/develop` が全部この仕組みが公開したコミット(`published.json`)なら、
    develop → main の PR を作り、検査した先端の SHA に限って(`--match-head-commit`)マージする。人の作業が混ざっていたら develop までで止める。
 
 外部コマンドはすべて上限つきで、打ち切ったら子孫のプロセスごと止める。回全体の予算は `--budget`(秒)。
+検出しないもの: 依存(`.venv`・`web/node_modules`)の中身をエージェントが書き換えること。
 
 印(`marks.json`)・公開済みの SHA・公開待ち・各回の作業ファイルは `C:\Users\tm976\mf\ops\state\duocad-autofix\`。
 結果は最終行の JSON(`idle` / `deferred` / `passed` / `merged-develop` / `merged-main` / `problem`)で、
 problem は ops が知らせ、直しは `autofix/<時刻>` のブランチに残る。マージした回も inbox へ1行知らせる。
 安定版には、本人が画面の更新ボタンを押すまで届かない。
 
-試運転は `--no-merge`(関門とレビューまで通して、push もマージもしない)。
+試運転は `--no-merge`(関門とレビューまで通して、push もマージもしない。公開待ちが残っていれば試運転せずに見送る)。

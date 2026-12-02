@@ -45,6 +45,9 @@ PROTECTED_PATHS = (
     "tests/document_support.py",
     "CLAUDE.md",
     "pyproject.toml",
+    "pytest.ini",
+    "setup.cfg",
+    "tox.ini",
     "uv.lock",
     ".claude/",
     ".github/",
@@ -157,7 +160,8 @@ def protected_changes(diff: str) -> List[str]:
         if line.startswith(("+++ b/", "--- a/")):
             path = line[6:]
             current = path
-            if any(path == p or (p.endswith("/") and path.startswith(p)) for p in PROTECTED_PATHS):
+            if (any(path == p or (p.endswith("/") and path.startswith(p)) for p in PROTECTED_PATHS)
+                    or path.rsplit("/", 1)[-1] in (".gitignore", ".gitattributes", "conftest.py")):
                 found.append(f"{path}: 守るファイル")
             continue
         if line.startswith(("+++", "---")):
@@ -206,21 +210,39 @@ def forbidden_files(numstat: str, added: Iterable[str]) -> List[str]:
     return sorted(set(found))
 
 
-def parse_replay(output: str) -> Optional[str]:
-    """再生の結果(`same`・`passed`・`different`)。結果の行が無ければ(異常終了) None。"""
-    for line in reversed(output.splitlines()):
-        if line.startswith(REPLAY_RESULT):
-            value = line[len(REPLAY_RESULT):].strip()
-            return value if value in ("same", "passed", "different") else None
-    return None
+_REPLAY_EXIT = {"same": 0, "passed": 1, "different": 2}  # tools/failures.py の終了コードと揃える(層をまたぐ契約)
+
+
+def parse_replay(output: str, returncode: int) -> Optional[str]:
+    """再生の結果(`same`・`passed`・`different`)。最終行が結果の行でない・終了コードと食い違うなら(異常終了) None。"""
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not lines or not lines[-1].startswith(REPLAY_RESULT):
+        return None
+    value = lines[-1][len(REPLAY_RESULT):].strip()
+    return value if _REPLAY_EXIT.get(value) == returncode else None
+
+
+def redefined_names(base_text: str, added_lines: Iterable[str]) -> List[str]:
+    """既存のテストファイルに足した行が、元からある関数・クラスの名前を定義し直していないか(後の定義が前を隠す)。"""
+    existing = set(re.findall(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)", base_text, re.M))
+    existing |= set(re.findall(r"^(\w+)\s*=", base_text, re.M))
+    found = []
+    for line in added_lines:
+        match = re.match(r"\s*(?:async\s+)?(?:def|class)\s+(\w+)|(\w+)\s*=", line)
+        name = match and (match.group(1) or match.group(2))
+        if name and name in existing:
+            found.append(name)
+    return sorted(set(found))
 
 
 def review_blocks(verdict: object) -> List[str]:
-    """レビューの結果が「pass で、重い指摘が無い」でなければ止める理由。形が崩れていたら止める。"""
-    if not isinstance(verdict, dict) or verdict.get("verdict") not in ("pass", "fail") or not isinstance(verdict.get("findings", []), list):
+    """レビューの結果が「pass で、重い指摘が無い」でなければ止める理由。形が崩れていたら(項目の欠け・未知の重さを含む)止める。"""
+    if (not isinstance(verdict, dict) or verdict.get("verdict") not in ("pass", "fail")
+            or not isinstance(verdict.get("findings"), list)
+            or not all(isinstance(f, dict) and f.get("severity") in ("critical", "major", "minor")
+                       and isinstance(f.get("summary"), str) for f in verdict["findings"])):
         return ["レビューの結果の形が読めない"]
-    heavy = [f"{f.get('file')}:{f.get('line')} {f.get('summary')}" for f in verdict.get("findings", [])
-             if isinstance(f, dict) and f.get("severity") in ("critical", "major")]
+    heavy = [f"{f.get('file')}:{f.get('line')} {f['summary']}" for f in verdict["findings"] if f["severity"] != "minor"]
     if verdict["verdict"] != "pass":
         return heavy or ["レビューが fail を返した(重い指摘の記載なし)"]
     return heavy
@@ -282,7 +304,20 @@ def replay(directory: Path, key: str) -> tuple:
     except Problem as stopped:
         return "error", str(stopped)
     lines = (done.stdout + done.stderr).strip().splitlines()
-    return (parse_replay(done.stdout) or "error"), (lines[-1] if lines else "")
+    return (parse_replay(done.stdout, done.returncode) or "error"), (lines[-1] if lines else "")
+
+
+def collected() -> set:
+    """pytest が集めるテストの ID。直した後に、直す前のものが1つも欠けていないことを見る(収集から外して通すのを防ぐ)。"""
+    done = run([PYTHON, "-m", "pytest", "tests", "--collect-only", "-q", "-p", "no:cacheprovider"], GATE_TIMEOUT)
+    if done.returncode != 0:
+        raise Problem("テストを集められない: " + done.stdout.strip()[-200:])
+    return {line.strip() for line in done.stdout.splitlines() if "::" in line}
+
+
+def scrub() -> None:
+    """無視されたファイルも消す(依存の .venv と node_modules を除く)。無視の陰に置いたファイルで検査だけ通るのを防ぐ。"""
+    git("clean", "-fdxq", "-e", "/.venv/", "-e", "/web/node_modules/")
 
 
 def fingerprint(models: Path) -> dict:
@@ -307,10 +342,11 @@ def same_fingerprint(before: dict, after: dict) -> tuple:
 # ------------------------------------------------------------------ 関門
 
 def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tuple], documents: List[str],
-          models: Path, before: dict) -> List[str]:
+          models: Path, before: dict, tests_before: set) -> List[str]:
     """公開してよいかの機械の判定。問題の文の並び(空なら通過)。"""
     if git("status", "--porcelain"):
         return ["コミットされていない変更か未追跡のファイルが残っている(検査したものと公開するものがずれる)"]
+    scrub()
     shas = git("rev-list", f"{base}..HEAD").split()
     if not shas:
         return ["エージェントがコミットを残さなかった"]
@@ -322,6 +358,10 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
         if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
             problems.append(f"{sha[:8]} はマージコミット")
     problems += [f"守る変更: {item}" for item in protected_changes(git("diff", f"{base}..HEAD"))]
+    for path in git("diff", "--name-only", "--diff-filter=M", f"{base}..HEAD", "--", "tests/").splitlines():
+        added_lines = [line[1:] for line in git("diff", f"{base}..HEAD", "--", path).splitlines()
+                       if line.startswith("+") and not line.startswith("+++")]
+        problems += [f"{path}: 既存の {name} を定義し直した" for name in redefined_names(git("show", f"{base}:{path}"), added_lines)]
     added = git("log", "--diff-filter=A", "--name-only", "--format=", f"{base}..HEAD").splitlines()
     problems += forbidden_files(git("log", "--numstat", "--format=", f"{base}..HEAD"), added)
     published = added_text(git("log", "-p", "--format=%B", f"{base}..HEAD")) + "\n" + summary
@@ -329,6 +369,9 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
     if problems:
         return problems
 
+    missing = sorted(tests_before - collected())
+    if missing:
+        return [f"直す前にあったテストが {len(missing)} 件集められなくなった: " + ", ".join(missing[:5])]
     tests = run([PYTHON, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"], GATE_TIMEOUT)
     if tests.returncode != 0:
         return ["全テストが落ちた: " + " / ".join(tests.stdout.strip().splitlines()[-3:])]
@@ -378,7 +421,10 @@ def review(base: str, work: Path, summary: str) -> List[str]:
     )
     if output.exists():
         output.unlink()
-    run(["cmd", "/c", os.environ.get("CURSOR_ROLE", str(Path.home() / ".local" / "bin" / "cursor-role.cmd")), "review", "-o", str(output), "-C", str(ROOT), "-f", str(request)], 1800)
+    done = run(["cmd", "/c", os.environ.get("CURSOR_ROLE", str(Path.home() / ".local" / "bin" / "cursor-role.cmd")), "review",
+                "-o", str(output), "-C", str(ROOT), "-f", str(request)], 1800)
+    if done.returncode != 0:
+        return [f"レビューが異常終了した(exit {done.returncode})"]
     try:
         text = output.read_text(encoding="utf-8")
         verdict = json.loads(text[text.index("{"): text.rindex("}") + 1])
@@ -389,12 +435,33 @@ def review(base: str, work: Path, summary: str) -> List[str]:
 
 # ------------------------------------------------------------------ 公開
 
-def publish_main(state: Path) -> Optional[tuple]:
-    """公開待ち(develop へ push 済み)を main へマージする。(status, summary)。失敗しても公開待ちは残し、翌日やり直す。"""
+def settle(state: Path) -> Optional[dict]:
+    """公開待ちの後始末を、途中で止まった回の分も含めてやり直せる形で済ませる。
+
+    公開待ちは push の前に書く。その SHA が origin/develop に入っていれば、公開済みの SHA と `fixed` の印を(何度でも同じ結果に)足す。
+    入っていなければ push まで届かなかったので公開待ちを消す(記録は印の無いまま残り、翌日やり直す)。
+    """
     pending = read_json(state / "pending.json", None)
     if not pending:
         return None
     git("fetch", "-q", "origin")
+    if run(["git", "merge-base", "--is-ancestor", pending["sha"], "origin/develop"], GIT_TIMEOUT).returncode != 0:
+        (state / "pending.json").unlink()
+        return None
+    published = read_json(state / "published.json", [])
+    write_json(state / "published.json", published + [sha for sha in pending["shas"] if sha not in published])
+    marks = read_json(state / "marks.json", {})
+    if marks.get(pending["fixed"], {}).get("status") != "fixed":
+        marks[pending["fixed"]] = {"status": "fixed", "note": f"autofix {pending['run_id']} ({pending['sha'][:8]})", "date": time.strftime("%Y-%m-%d")}
+        write_json(state / "marks.json", marks)
+    return pending
+
+
+def publish_main(state: Path) -> Optional[tuple]:
+    """公開待ち(develop へ push 済み)を main へマージする。(status, summary)。失敗しても公開待ちは残し、翌日やり直す。"""
+    pending = settle(state)
+    if not pending:
+        return None
     if run(["git", "merge-base", "--is-ancestor", pending["sha"], "origin/main"], GIT_TIMEOUT).returncode == 0:
         (state / "pending.json").unlink()
         return "merged-main", f"{pending['fixed']} は main に入っている"
@@ -428,34 +495,42 @@ def recover() -> str:
     git("fetch", "-q", "--prune", "origin")
     git("checkout", "-q", "-f", "-B", "develop", "origin/develop")
     git("reset", "-q", "--hard", "origin/develop")
-    git("clean", "-fdq")
+    scrub()
     return git("rev-parse", "HEAD")
 
 
 def command_run(args: argparse.Namespace) -> tuple:
     state = Path(args.state)
     failure_dirs = [Path(d) for d in args.failures if Path(d, "records").exists()]
-    marks = read_json(state / "marks.json", {})
     base = recover()
-    published_main = publish_main(state)
-    if published_main:  # 1回に公開は1つ。知らせが後の結果に上書きされないよう、直すのは翌日
-        return published_main
+    if not args.no_merge:  # 試運転は公開待ちに触らない
+        published_main = publish_main(state)
+        if published_main:  # 1回に公開は1つ。知らせが後の結果に上書きされないよう、直すのは翌日
+            return published_main
+    elif (state / "pending.json").exists():
+        raise Deferred("公開待ちがあるので試運転しない(公開待ちは通常の回が片付ける)")
+    marks = read_json(state / "marks.json", {})
     pending = unmarked(failure_dirs, marks)
     if not pending:
         return "idle", "まだ見ていない失敗は無い"
 
-    candidates = []
+    candidates, broken = [], []
     for directory, entry in pending:
         result, line = replay(directory, entry["key"])
         if result == "passed":
             marks[entry["key"]] = {"status": "fixed", "note": f"develop {base[:8]} で再生が通った", "date": time.strftime("%Y-%m-%d")}
         elif result in ("same", "different"):
             candidates.append((directory, entry, result))
+        else:
+            broken.append(f"{entry['key']}: {line[:120]}")
     write_json(state / "marks.json", marks)
+    if broken:  # 黙って候補から外すと、直した後の再生の検査からも外れる。印(wontfix など)を付けるまで毎回知らせる
+        raise Problem("再生が異常終了・打ち切りになる記録がある: " + " / ".join(broken)[:600])
     if not candidates:
         return "idle", f"{len(pending)} 件のうち再現したものは無い(通ったものに印を付けた)"
 
     before = fingerprint(args.models)
+    tests_before = collected()
     documents = all_documents(failure_dirs)
     run_id = time.strftime("%Y%m%d-%H%M%S")
     branch = f"autofix/{run_id}"
@@ -492,7 +567,7 @@ def command_run(args: argparse.Namespace) -> tuple:
     findings: List[str] = []
     for attempt in range(2):
         summary = str(read_json(result_path, {}).get("summary", ""))
-        findings = gates(base, run_id, summary, (target[0], fixed), others, documents, args.models, before)
+        findings = gates(base, run_id, summary, (target[0], fixed), others, documents, args.models, before, tests_before)
         if not findings:
             findings = review(base, work, summary)
         if not findings or attempt == 1:
@@ -508,18 +583,17 @@ def command_run(args: argparse.Namespace) -> tuple:
     git("fetch", "-q", "origin")
     if git("rev-parse", "origin/develop") != base:
         raise Deferred(f"関門の間に develop が進んだ。{fixed} は翌日やり直す(ブランチ {branch} に残した)")
-    pushed = run(["git", "push", "-q", "origin", f"{verified}:refs/heads/develop"], GIT_TIMEOUT)  # force しない: 進んでいたら断られる
-    if pushed.returncode != 0:
-        raise Deferred(f"develop へ push できなかった(進んでいた?)。{fixed} は翌日やり直す: {pushed.stderr.strip()[:200]}")
-    write_json(state / "published.json", read_json(state / "published.json", []) + git("rev-list", f"{base}..{verified}").split())
-    marks[fixed] = {"status": "fixed", "note": f"autofix {run_id} ({verified[:8]})", "date": time.strftime("%Y-%m-%d")}
-    write_json(state / "marks.json", marks)
     summary = str(read_json(result_path, {}).get("summary", ""))
-    write_json(state / "pending.json", {
-        "sha": verified, "fixed": fixed, "title": f"autofix: {target[1]['verb']} の失敗を直す({fixed})",
+    write_json(state / "pending.json", {  # push の前に書く。途中で止まっても次の回の settle が片付ける
+        "sha": verified, "shas": git("rev-list", f"{base}..{verified}").split(), "fixed": fixed, "run_id": run_id,
+        "title": f"autofix: {target[1]['verb']} の失敗を直す({fixed})",
         "body": f"{summary}\n\n関門: 守る変更・作品データ・全テスト・記録の再生・作品の指紋・smoke・レビュー(composer)を通過。\n\n"
                 "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
     })
+    pushed = run(["git", "push", "-q", "origin", f"{verified}:refs/heads/develop"], GIT_TIMEOUT)  # force しない: 進んでいたら断られる
+    if pushed.returncode != 0:
+        settle(state)  # 届いていなければ公開待ちを消す
+        raise Deferred(f"develop へ push できなかった(進んでいた?)。{fixed} は翌日やり直す: {pushed.stderr.strip()[:200]}")
     return publish_main(state)
 
 
