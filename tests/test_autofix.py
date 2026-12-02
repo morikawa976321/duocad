@@ -103,3 +103,48 @@ def test_commits_are_ours() -> None:
     assert autofix.commits_are_ours(["a", "b"], ["a", "b", "c"])
     assert not autofix.commits_are_ours(["a", "人の作業"], ["a", "b"])
     assert not autofix.commits_are_ours([], ["a"])
+
+
+def test_outcome_plugin_sees_skip_imported_directly(tmp_path) -> None:
+    """落ちたら、`from pytest import skip` を autouse の fixture から呼んで既存のテストを飛ばす直しが関門を通る。"""
+    import json
+    import os
+    import subprocess
+
+    (tmp_path / "autofix_outcomes.py").write_text(autofix._OUTCOME_PLUGIN, encoding="utf-8")
+    (tmp_path / "test_case.py").write_text(
+        "import pytest\nfrom pytest import skip\n\n@pytest.fixture(autouse=True)\ndef _off():\n    skip('x')\n\n"
+        "def test_fails():\n    assert False\n", encoding="utf-8")
+    out = tmp_path / "outcomes.json"
+    env = dict(os.environ, AUTOFIX_OUTCOMES=str(out), PYTHONPATH=str(tmp_path))
+    subprocess.run([sys.executable, "-m", "pytest", "test_case.py", "-q", "-p", "no:cacheprovider", "-p", "autofix_outcomes"],
+                   cwd=tmp_path, env=env, capture_output=True, timeout=120)
+    after = json.loads(out.read_text(encoding="utf-8"))
+    assert after == {"test_case.py::test_fails": "skipped"}
+    assert autofix.weakened_tests({"test_case.py::test_fails": "passed"}, after)
+
+
+@pytest.mark.parametrize("before, after, blocks", [
+    ({"a": "passed", "b": "skipped"}, {"a": "passed", "b": "skipped", "c": "passed"}, False),
+    ({"a": "passed"}, {}, True),
+    ({"a": "passed"}, {"a": "skipped"}, True),
+    ({"a": "passed"}, {"a": "passed", "new": "skipped"}, True),
+])
+def test_weakened_tests(before: dict, after: dict, blocks: bool) -> None:
+    assert bool(autofix.weakened_tests(before, after)) is blocks
+
+
+@pytest.mark.parametrize("code, kept", [(0, True), (1, False), (128, True)])
+def test_settle_keeps_pending_unless_known_absent(tmp_path, monkeypatch, code: int, kept: bool) -> None:
+    """落ちたら、git が判定に失敗しただけで公開待ちを消し、main へのマージと印を取りこぼす。"""
+    import subprocess
+
+    autofix.write_json(tmp_path / "pending.json", {"sha": "a" * 40, "shas": ["a" * 40], "fixed": "k", "run_id": "r"})
+    monkeypatch.setattr(autofix, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(autofix, "run", lambda command, timeout, **kw: subprocess.CompletedProcess(command, code, "", ""))
+    if code == 128:
+        with pytest.raises(autofix.Problem):
+            autofix.settle(tmp_path)
+    else:
+        autofix.settle(tmp_path)
+    assert (tmp_path / "pending.json").exists() is kept

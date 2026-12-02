@@ -107,7 +107,7 @@ class Budget:
 BUDGET = Budget(10500)
 
 
-def run(command: Sequence[str], timeout: float, cwd: Path = ROOT) -> subprocess.CompletedProcess:
+def run(command: Sequence[str], timeout: float, cwd: Path = ROOT, env: Optional[dict] = None) -> subprocess.CompletedProcess:
     """上限つきで走らせる。打ち切ったら子孫ごと止め(Windows のジョブ)、`Problem` にする。
 
     外部の罠: venv の python.exe・`.cmd` は子を起こすので、走り出してからジョブに入れると子がジョブの外に出うる。停止状態で作って入れる
@@ -116,14 +116,14 @@ def run(command: Sequence[str], timeout: float, cwd: Path = ROOT) -> subprocess.
     timeout = BUDGET.cap(timeout)
     if _kernel32 is None:
         try:
-            return subprocess.run(list(command), cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            return subprocess.run(list(command), cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired:
             raise Problem(f"{command[0]} を {timeout:.0f} 秒で打ち切った") from None
     job = _kernel32.CreateJobObjectW(None, None)
     limits = _Extended()
     limits.Basic.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
     _kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-    child = subprocess.Popen(list(command), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    child = subprocess.Popen(list(command), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, encoding="utf-8", errors="replace", creationflags=0x4)  # CREATE_SUSPENDED
     handle = _kernel32.OpenProcess(0x1F0FFF, False, child.pid)
     try:
@@ -307,12 +307,49 @@ def replay(directory: Path, key: str) -> tuple:
     return (parse_replay(done.stdout, done.returncode) or "error"), (lines[-1] if lines else "")
 
 
-def collected() -> set:
-    """pytest が集めるテストの ID。直した後に、直す前のものが1つも欠けていないことを見る(収集から外して通すのを防ぐ)。"""
-    done = run([PYTHON, "-m", "pytest", "tests", "--collect-only", "-q", "-p", "no:cacheprovider"], GATE_TIMEOUT)
-    if done.returncode != 0:
-        raise Problem("テストを集められない: " + done.stdout.strip()[-200:])
-    return {line.strip() for line in done.stdout.splitlines() if "::" in line}
+_OUTCOME_PLUGIN = '''
+import json, os
+_RANK = {"passed": 0, "skipped": 1, "failed": 2}
+_seen = {}
+
+def pytest_runtest_logreport(report):
+    outcome = "skipped" if report.skipped or hasattr(report, "wasxfail") else "failed" if report.failed else "passed"
+    if _RANK[outcome] >= _RANK[_seen.get(report.nodeid, "passed")]:
+        _seen[report.nodeid] = outcome
+
+def pytest_sessionfinish(session):
+    with open(os.environ["AUTOFIX_OUTCOMES"], "w", encoding="utf-8") as out:
+        json.dump(_seen, out)
+'''
+
+
+def run_tests() -> tuple:
+    """全テストを走らせ、(終了コード, {テストの ID: passed|skipped|failed}, 出力の末尾)。
+
+    skip・xfail は書き方(`from pytest import skip` を autouse の fixture から呼ぶ等)を問わず、走らせた結果で数える。
+    """
+    with tempfile.TemporaryDirectory() as work:
+        Path(work, "autofix_outcomes.py").write_text(_OUTCOME_PLUGIN, encoding="utf-8")
+        out = Path(work) / "outcomes.json"
+        env = dict(os.environ, AUTOFIX_OUTCOMES=str(out),
+                   PYTHONPATH=os.pathsep.join(filter(None, [work, os.environ.get("PYTHONPATH")])))
+        done = run([PYTHON, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", "-p", "autofix_outcomes"], GATE_TIMEOUT, env=env)
+        tail = " / ".join(done.stdout.strip().splitlines()[-3:])
+        try:
+            outcomes = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise Problem("テストの結果を集められない: " + tail) from None
+        return done.returncode, outcomes, tail
+
+
+def weakened_tests(before: dict, after: dict) -> List[str]:
+    """直す前に走って通っていたテストが、直した後に消えた・飛ばされた。新しいテストが飛ばされた。"""
+    missing = sorted(set(before) - set(after))
+    problems = [f"直す前にあったテストが {len(missing)} 件走らなくなった: " + ", ".join(missing[:5])] if missing else []
+    skipped = sorted(test for test, outcome in after.items() if outcome == "skipped" and before.get(test) != "skipped")
+    if skipped:
+        problems.append(f"直す前は飛ばされていなかったテストが {len(skipped)} 件飛ばされた: " + ", ".join(skipped[:5]))
+    return problems
 
 
 def scrub() -> None:
@@ -342,7 +379,7 @@ def same_fingerprint(before: dict, after: dict) -> tuple:
 # ------------------------------------------------------------------ 関門
 
 def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tuple], documents: List[str],
-          models: Path, before: dict, tests_before: set) -> List[str]:
+          models: Path, before: dict, tests_before: dict) -> List[str]:
     """公開してよいかの機械の判定。問題の文の並び(空なら通過)。"""
     if git("status", "--porcelain"):
         return ["コミットされていない変更か未追跡のファイルが残っている(検査したものと公開するものがずれる)"]
@@ -369,12 +406,12 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
     if problems:
         return problems
 
-    missing = sorted(tests_before - collected())
-    if missing:
-        return [f"直す前にあったテストが {len(missing)} 件集められなくなった: " + ", ".join(missing[:5])]
-    tests = run([PYTHON, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"], GATE_TIMEOUT)
-    if tests.returncode != 0:
-        return ["全テストが落ちた: " + " / ".join(tests.stdout.strip().splitlines()[-3:])]
+    code, tests_after, tail = run_tests()
+    if code != 0:
+        return ["全テストが落ちた: " + tail]
+    weakened = weakened_tests(tests_before, tests_after)
+    if weakened:
+        return weakened
     result, line = replay(*target)
     if result != "passed":
         problems.append(f"直した記録の再生が通らない({result}): {line}")
@@ -445,9 +482,12 @@ def settle(state: Path) -> Optional[dict]:
     if not pending:
         return None
     git("fetch", "-q", "origin")
-    if run(["git", "merge-base", "--is-ancestor", pending["sha"], "origin/develop"], GIT_TIMEOUT).returncode != 0:
+    reached = run(["git", "merge-base", "--is-ancestor", pending["sha"], "origin/develop"], GIT_TIMEOUT).returncode
+    if reached == 1:
         (state / "pending.json").unlink()
         return None
+    if reached != 0:  # 判定できない(git の異常終了)。消すと公開済みの SHA と印を取りこぼすので残して翌日やり直す
+        raise Problem(f"公開待ち {pending['sha'][:8]} が develop に入ったか判定できない(exit {reached})")
     published = read_json(state / "published.json", [])
     write_json(state / "published.json", published + [sha for sha in pending["shas"] if sha not in published])
     marks = read_json(state / "marks.json", {})
@@ -530,7 +570,9 @@ def command_run(args: argparse.Namespace) -> tuple:
         return "idle", f"{len(pending)} 件のうち再現したものは無い(通ったものに印を付けた)"
 
     before = fingerprint(args.models)
-    tests_before = collected()
+    code, tests_before, tail = run_tests()
+    if code != 0:
+        raise Problem("直す前の develop でテストが落ちている: " + tail)
     documents = all_documents(failure_dirs)
     run_id = time.strftime("%Y%m%d-%H%M%S")
     branch = f"autofix/{run_id}"
