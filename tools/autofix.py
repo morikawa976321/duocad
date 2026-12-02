@@ -432,7 +432,7 @@ def records(failure_dirs: List[Path]) -> List[tuple]:
             if (isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"]
                     and all(isinstance(entry.get(field), str) for field in _RECORD_TEXTS)
                     and isinstance(entry.get("args"), dict) and isinstance(entry.get("selection"), list)
-                    and isinstance(entry.get("phases"), list) and entry["phases"]):
+                    and isinstance(entry.get("phases"), list) and entry["phases"] and set(entry["phases"]) <= {"apply", "preview"}):
                 found.append((directory, entry))
             else:
                 broken.append(str(path))

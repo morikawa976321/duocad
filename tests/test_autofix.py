@@ -129,6 +129,15 @@ def test_records_stop_on_missing_field(tmp_path, missing: str) -> None:
         autofix.records([tmp_path])
 
 
+@pytest.mark.parametrize("phases", [[None], ["commit"], ["apply", 1]])
+def test_records_stop_on_unknown_phase(tmp_path, phases: list) -> None:
+    """落ちたら、確定で失敗した記録が下見だけで再生され、通ったとして fixed の印が付く。"""
+    entry = _record(phases=phases)
+    autofix.write_json(tmp_path / "records" / "k.json", entry)
+    with pytest.raises(autofix.Problem):
+        autofix.records([tmp_path])
+
+
 def test_all_documents_include_record_args(tmp_path) -> None:
     """落ちたら、文書に無い失敗の引数(作品由来の値)を回帰テストに写しても漏洩検査を通る。"""
     autofix.write_json(tmp_path / "records" / "k.json", _record())
