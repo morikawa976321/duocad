@@ -97,6 +97,16 @@ def test_leaked_tokens_decodes_escaped_names() -> None:
     assert autofix.leaked_tokens('# proto"alpha" と 歯ブラシ', [document]) == ['proto"alpha"', "歯ブラシ"]
     assert autofix.leaked_tokens('name = "proto\\"alpha\\""', [document]) == ['proto"alpha"']
     assert autofix.leaked_tokens('name = "\\u6b6f\\u30d6\\u30e9\\u30b7"', [document]) == ["歯ブラシ"]
+    owner = '{"name": "owner\'s part"}'
+    assert autofix.leaked_tokens("name = 'owner\\'s part'", [owner]) == ["owner's part"]
+
+
+@pytest.mark.parametrize("content", ['{"k": null}', '{"k": {"status": "garbage"}}', '["k"]'])
+def test_read_marks_stops_on_broken_marks(tmp_path, content: str) -> None:
+    """落ちたら、崩れた印を「印あり」と数え、その記録が二度と処理されず知らせも出ない。"""
+    (tmp_path / "marks.json").write_text(content, encoding="utf-8")
+    with pytest.raises(autofix.Problem):
+        autofix.read_marks(tmp_path)
 
 
 @pytest.mark.parametrize("head, ok", [
@@ -145,10 +155,15 @@ def test_parse_replay() -> None:
 
 
 def test_redefined_names() -> None:
-    base = "import pytest\n\n@pytest.fixture\ndef body():\n    pass\n\ndef test_a():\n    assert False\n\nclass TestB:\n    pass\n"
-    assert autofix.redefined_names(base, ["def test_a():", "    pass"]) == ["test_a"]
-    assert autofix.redefined_names(base, ["def body():", "class TestB:"]) == ["TestB", "body"]
-    assert autofix.redefined_names(base, ["def test_new():", "    a = 1"]) == []
+    base = ("import pytest\nfrom document_support import assert_matches_replay as check\n\n"
+            "@pytest.fixture\ndef body():\n    pass\n\ndef test_a():\n    check()\n\nclass TestB:\n    pass\n")
+    assert autofix.redefined_names(base, "\ndef test_a():\n    pass\n") == ["test_a"]
+    assert autofix.redefined_names(base, "\ndef body():\n    pass\nclass TestB:\n    pass\n") == ["TestB", "body"]
+    assert autofix.redefined_names(base, "\ndef check():\n    pass\n") == ["check"]
+    assert autofix.redefined_names(base, "\ncheck = lambda: None\n") == ["check"]
+    assert autofix.redefined_names(base, "\nfrom other import helper as check\n") == ["check"]
+    assert autofix.redefined_names(base, "\nimport pytest\nfrom document_support import assert_matches_replay as check\n"
+                                         "def test_new():\n    a = 1\n") == []
 
 
 @pytest.mark.parametrize("verdict, blocks", [

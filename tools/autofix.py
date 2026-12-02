@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import ctypes
 import gzip
 import json
@@ -230,8 +231,10 @@ def leaked_tokens(published_text: str, documents: Iterable[str]) -> List[str]:
 
 def _written_forms(token: str) -> set:
     """コードや JSON に写したときの書き方(引用符・非 ASCII のエスケープ)。難読化までは追わない(レビューが見る)。"""
+    escaped = token.replace("\\", "\\\\")
     forms = {token, json.dumps(token)[1:-1], json.dumps(token, ensure_ascii=False)[1:-1], repr(token)[1:-1],
-             token.encode("unicode_escape").decode("ascii")}
+             token.encode("unicode_escape").decode("ascii"),
+             escaped.replace("'", "\\'"), escaped.replace('"', '\\"')}  # 単引用符・二重引用符のどちらで囲んでも
     return {form for form in forms if form}
 
 
@@ -288,17 +291,52 @@ def parse_replay(output: str, returncode: int) -> Optional[str]:
     return value if _REPLAY_EXIT.get(value) == returncode else None
 
 
-def redefined_names(base_text: str, added_lines: Iterable[str]) -> List[str]:
-    """既存のテストファイルに足した行が、元からある関数・クラスの名前を定義し直していないか(後の定義が前を隠す)。"""
-    existing = set(re.findall(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)", base_text, re.M))
-    existing |= set(re.findall(r"^(\w+)\s*=", base_text, re.M))
-    found = []
-    for line in added_lines:
-        match = re.match(r"\s*(?:async\s+)?(?:def|class)\s+(\w+)|(\w+)\s*=", line)
-        name = match and (match.group(1) or match.group(2))
-        if name and name in existing:
-            found.append(name)
-    return sorted(set(found))
+def _module_bindings(source: str) -> dict:
+    """モジュールの最上位で束縛する名前 → 束縛の種類(import は出どころまで)。関数・クラスの中は見ない。"""
+    bindings: dict = {}
+
+    def names_in(target: ast.AST) -> List[str]:
+        return [node.id for node in ast.walk(target) if isinstance(node, ast.Name)]
+
+    def visit(statements: list) -> None:
+        for node in statements:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bindings[node.name] = ("def",)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    bindings[alias.asname or alias.name.split(".")[0]] = ("import", alias.name, alias.asname)
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    bindings[alias.asname or alias.name] = ("from", node.module, node.level, alias.name)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                    bindings.update({name: ("assign",) for name in names_in(target)})
+            elif isinstance(node, (ast.For, ast.AsyncFor)):
+                bindings.update({name: ("assign",) for name in names_in(node.target)})
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if item.optional_vars is not None:
+                        bindings.update({name: ("assign",) for name in names_in(item.optional_vars)})
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and isinstance(getattr(node, field, None), list):
+                    visit(getattr(node, field))
+
+    visit(ast.parse(source).body)
+    return bindings
+
+
+def redefined_names(base_text: str, added_text: str) -> List[str]:
+    """既存のテストファイルの末尾に足した部分が、元からある名前(関数・クラス・変数・import した検査関数)を束縛し直していないか。
+
+    後の束縛が前を隠すので、既存のテストが使う検査を差し替えられる。同じ出どころの import をもう一度書くのは構わない。
+    足した部分が構文として読めなければ、全テストの実行で落ちるのでここでは見ない。
+    """
+    try:
+        existing, added = _module_bindings(base_text), _module_bindings(added_text)
+    except SyntaxError:
+        return []
+    return sorted(name for name, kind in added.items()
+                  if name in existing and not (kind[0] in ("import", "from") and kind == existing[name]))
 
 
 def review_blocks(verdict: object) -> List[str]:
@@ -338,6 +376,25 @@ def read_state(path: Path, default):
         return default
     except (OSError, ValueError) as error:
         raise Problem(f"状態のファイル {path.name} を読めない(直すまで毎回止める): {error}") from None
+
+
+MARK_STATUSES = ("fixed", "expected", "wontfix")
+
+
+def read_marks(state: Path) -> dict:
+    """記録の key → 印。形が崩れていたら止める(崩れた印でも「印あり」と数えると、記録が二度と処理されない)。"""
+    marks = read_state(state / "marks.json", {})
+    if not (isinstance(marks, dict)
+            and all(isinstance(mark, dict) and mark.get("status") in MARK_STATUSES for mark in marks.values())):
+        raise Problem("印 marks.json の中身が壊れている(直すまで毎回止める)")
+    return marks
+
+
+def read_published(state: Path) -> list:
+    published = read_state(state / "published.json", [])
+    if not (isinstance(published, list) and all(isinstance(sha, str) for sha in published)):
+        raise Problem("公開済みの SHA published.json の中身が壊れている(直すまで毎回止める)")
+    return published
 
 
 def write_json(path: Path, value) -> None:
@@ -474,13 +531,13 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
     paths = touched_paths(git("log", "--name-status", "-z", "-M", "--format=", f"{base}..HEAD"))
     problems += [f"守る変更: {item}" for item in protected_changes(git("diff", f"{base}..HEAD"), paths)]
     for path in git("diff", "--name-only", "--diff-filter=M", f"{base}..HEAD", "--", "tests/").splitlines():
-        added_lines = [line[1:] for line in git("diff", f"{base}..HEAD", "--", path).splitlines()
-                       if line.startswith("+") and not line.startswith("+++")]
-        base_text = git("show", f"{base}:{path}")
-        problems += [f"{path}: 既存の {name} を定義し直した" for name in redefined_names(base_text, added_lines)]
-        appended = appended_only(base_text, git("show", f"HEAD:{path}"))
+        base_text, head_text = git("show", f"{base}:{path}"), git("show", f"HEAD:{path}")
+        appended = appended_only(base_text, head_text)
         if appended:
             problems.append(f"{path}: {appended}")
+            continue
+        added_part = head_text[len(base_text.rstrip("\n")):]
+        problems += [f"{path}: 既存の {name} を定義し直した" for name in redefined_names(base_text, added_part)]
     added = git("log", "--diff-filter=A", "--name-only", "--format=", f"{base}..HEAD").splitlines()
     problems += forbidden_files(git("log", "--numstat", "--format=", f"{base}..HEAD"), added)
     published = added_text(git("log", "--format=%B", f"{base}..HEAD"), git("log", "-p", "--format=", f"{base}..HEAD")) + "\n" + summary
@@ -575,9 +632,9 @@ def settle(state: Path) -> Optional[dict]:
         return None
     if reached != 0:  # 判定できない(git の異常終了)。消すと公開済みの SHA と印を取りこぼすので残して翌日やり直す
         raise Problem(f"公開待ち {pending['sha'][:8]} が develop に入ったか判定できない(exit {reached})")
-    published = read_state(state / "published.json", [])
+    published = read_published(state)
     write_json(state / "published.json", published + [sha for sha in pending["shas"] if sha not in published])
-    marks = read_state(state / "marks.json", {})
+    marks = read_marks(state)
     if marks.get(pending["fixed"], {}).get("status") != "fixed":
         marks[pending["fixed"]] = {"status": "fixed", "note": f"autofix {pending['run_id']} ({pending['sha'][:8]})", "date": time.strftime("%Y-%m-%d")}
         write_json(state / "marks.json", marks)
@@ -593,7 +650,7 @@ def publish_main(state: Path) -> Optional[tuple]:
         (state / "pending.json").unlink()
         return "merged-main", f"{pending['fixed']} は main に入っている"
     tip = git("rev-parse", "origin/develop")
-    if not commits_are_ours(git("rev-list", f"origin/main..{tip}").split(), read_state(state / "published.json", [])):
+    if not commits_are_ours(git("rev-list", f"origin/main..{tip}").split(), read_published(state)):
         (state / "pending.json").unlink()
         return "merged-develop", f"{pending['fixed']} を develop へマージした。main との間に人の作業があるので main へは上げない"
     listed = run(["gh", "pr", "list", "--base", "main", "--head", "develop", "--state", "open", "--json", "number"], GIT_TIMEOUT)
@@ -636,7 +693,7 @@ def command_run(args: argparse.Namespace) -> tuple:
             return published_main
     elif (state / "pending.json").exists():
         raise Deferred("公開待ちがあるので試運転しない(公開待ちは通常の回が片付ける)")
-    marks = read_state(state / "marks.json", {})
+    marks = read_marks(state)
     pending = unmarked(failure_dirs, marks)
     if not pending:
         return "idle", "まだ見ていない失敗は無い"
@@ -732,7 +789,7 @@ def command_run(args: argparse.Namespace) -> tuple:
 def command_pending(args: argparse.Namespace) -> int:
     state = Path(args.state)
     failure_dirs = [Path(d) for d in args.failures if Path(d, "records").exists()]
-    count = len(unmarked(failure_dirs, read_state(state / "marks.json", {}))) + (1 if (state / "pending.json").exists() else 0)
+    count = len(unmarked(failure_dirs, read_marks(state))) + (1 if (state / "pending.json").exists() else 0)
     print(count)
     return 0
 
