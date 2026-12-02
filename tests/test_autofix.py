@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
 from duocad.paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -13,28 +15,76 @@ def _diff(path: str, *lines: str) -> str:
     return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n" + "\n".join(lines) + "\n"
 
 
-def test_protected_changes() -> None:
-    assert autofix.protected_changes(_diff("duocad/kernel.py", "+    volume = 1.0")) == []
-    assert autofix.protected_changes(_diff("duocad/failure_log.py", "+x = 1")) == ["duocad/failure_log.py: 守るファイル"]
-    assert autofix.protected_changes(_diff("web/scripts/smoke.mjs", "+x")) == ["web/scripts/smoke.mjs: 守るファイル"]
-    assert autofix.protected_changes(_diff("duocad/brep_checks.py", "-VOLUME_BOUNDS_RTOL = 1e-5", "+VOLUME_BOUNDS_RTOL = 1e-2"))
-    assert autofix.protected_changes(_diff("duocad/kernel_sketch.py", "+_CLOSING_LEFTOVER: float = 1.0"))
-    assert autofix.protected_changes(_diff("tests/test_fillet.py", "-def test_radius_10_5_is_reported():"))
-    assert autofix.protected_changes(_diff("tests/test_fillet.py", "+def test_new_case():")) == []
+@pytest.mark.parametrize("path, lines", [
+    ("duocad/failure_log.py", ["+x = 1"]),
+    ("duocad/brep_checks.py", ["+x = 1"]),
+    ("web/scripts/smoke.mjs", ["+x"]),
+    ("tests/conftest.py", ["+x = 1"]),
+    (".github/workflows/ci.yml", ["+x"]),
+    ("duocad/kernel.py", ["-VOLUME_BOUNDS_RTOL = 1e-5", "+VOLUME_BOUNDS_RTOL = 1e-2"]),
+    ("duocad/kernel_sketch.py", ["+_CLOSING_LEFTOVER: float = 1.0"]),
+    ("duocad/kernel.py", ["-        raise KernelFailure(f\"{verb} moved the volume the wrong way\")"]),
+    ("duocad/kernel_extrude.py", ["-    _require_pappus(profile, solid, origin, direction, sweep, position)"]),
+    ("duocad/kernel.py", ["+    if False and grows:"]),
+    ("tests/test_fillet.py", ["-def test_radius_10_5_is_reported():"]),
+    ("tests/test_new.py", ["+@pytest.mark.skip"]),
+    ("tests/test_new.py", ["+pytest.importorskip('x')"]),
+])
+def test_protected_changes_block(path: str, lines: list) -> None:
+    assert autofix.protected_changes(_diff(path, *lines))
+
+
+@pytest.mark.parametrize("path, lines", [
+    ("duocad/kernel.py", ["+    volume = 1.0", "-    volume = 2.0"]),
+    ("tests/test_fillet.py", ["+def test_new_case():"]),
+])
+def test_protected_changes_allow(path: str, lines: list) -> None:
+    assert autofix.protected_changes(_diff(path, *lines)) == []
 
 
 def test_leaked_tokens() -> None:
     document = '{"operations": [{"args": {"entity_id": "entity-b9b8d2670462", "cx": -10.300000000000011, "w": 12.0}}],' \
-               ' "name": "歯ブラシ立て"}'
-    assert autofix.leaked_tokens(_diff("tests/t.py", "+    cx = -10.300000000000011"), document) == ["-10.300000000000011"]
-    assert autofix.leaked_tokens(_diff("tests/t.py", "+    ref = 'entity-b9b8d2670462'"), document) == ["entity-b9b8d2670462"]
-    assert autofix.leaked_tokens(_diff("tests/t.py", "+    # 歯ブラシ立て"), document) == ["歯ブラシ立て"]
-    assert autofix.leaked_tokens(_diff("tests/t.py", "+    w = 12.0"), document) == []
-    assert autofix.leaked_tokens(_diff("tests/t.py", "-    cx = -10.300000000000011"), document) == []
+               ' "name": "歯ブラシ立て", "bodies": [{"name": "ボディ 2"}]}'
+    assert autofix.leaked_tokens("cx = -10.300000000000011", [document]) == ["-10.300000000000011"]
+    assert autofix.leaked_tokens("ref = 'entity-b9b8d2670462'", ["{}", document]) == ["entity-b9b8d2670462"]
+    assert autofix.leaked_tokens("# 歯ブラシ立て", [document]) == ["歯ブラシ立て"]
+    assert autofix.leaked_tokens("w = 12.0  # ボディ 2", [document]) == []
 
 
-def test_only_autofix_commits() -> None:
-    mine = f"fix: x\n\n{autofix.TRAILER}: 20261203-040000\n"
-    assert autofix.only_autofix_commits([mine, mine])
-    assert not autofix.only_autofix_commits([mine, "feat: 人の作業\n"])
-    assert not autofix.only_autofix_commits([])
+def test_added_text_keeps_removed_lines_and_messages() -> None:
+    log = "fix: 直す\n\nAutofix-Run: 1\n" + _diff("tests/t.py", "+a = 1", "-b = 2", " c = 3")
+    text = autofix.added_text(log)
+    assert "a = 1" in text and "b = 2" in text and "fix: 直す" in text
+    assert "+++ b/tests/t.py" not in text
+
+
+def test_forbidden_files() -> None:
+    assert autofix.forbidden_files("-\t-\ttests/data/x.bin\n3\t1\ttests/t.py", []) == ["バイナリ: tests/data/x.bin"]
+    assert autofix.forbidden_files("", ["tests/data/work.step", "tests/t.py"]) == ["テキストでないファイルの追加: tests/data/work.step"]
+    assert autofix.forbidden_files("", ["tests/t.py", "docs/x.md"]) == []
+
+
+def test_parse_replay() -> None:
+    assert autofix.parse_replay("...\nREPLAY_RESULT: passed\n") == "passed"
+    assert autofix.parse_replay("REPLAY_RESULT: same\nTraceback ...") == "same"
+    assert autofix.parse_replay("Traceback (most recent call last):\n") is None
+    assert autofix.parse_replay("REPLAY_RESULT: ok") is None
+
+
+@pytest.mark.parametrize("verdict, blocks", [
+    ({"verdict": "pass", "findings": []}, False),
+    ({"verdict": "pass", "findings": [{"severity": "minor", "summary": "x"}]}, False),
+    ({"verdict": "pass", "findings": [{"severity": "critical", "summary": "x"}]}, True),
+    ({"verdict": "fail", "findings": []}, True),
+    ({}, True),
+    (None, True),
+    ({"verdict": "pass", "findings": "none"}, True),
+])
+def test_review_blocks(verdict: object, blocks: bool) -> None:
+    assert bool(autofix.review_blocks(verdict)) is blocks
+
+
+def test_commits_are_ours() -> None:
+    assert autofix.commits_are_ours(["a", "b"], ["a", "b", "c"])
+    assert not autofix.commits_are_ours(["a", "人の作業"], ["a", "b"])
+    assert not autofix.commits_are_ours([], ["a"])

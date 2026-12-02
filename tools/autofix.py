@@ -1,216 +1,375 @@
 """失敗の記録(docs/FAILURE_LOG.md)を読んで直し、関門を通ったものを develop と main へマージする無人の1回。
 
-    python tools/autofix.py run --failures DIR [--failures DIR ...] --models DIR --marks FILE --state DIR [--no-merge]
-
-`--no-merge` は関門とレビューまで通して止める(push もマージもしない。試運転用)。
+    python tools/autofix.py pending --failures DIR [...] --state DIR      # 未見の記録と公開待ちの数(0 なら起動しなくてよい)
+    python tools/autofix.py run --failures DIR [...] --models DIR --state DIR [--budget 秒] [--no-merge]
 
 `mf\\ops\\duocad-autofix.ps1`(ops-daily の工程)が、専用の clone(本体のチェックアウトとは別)の中で呼ぶ。
 直すのはエージェント `duocad-autofix`(Sonnet・xhigh。2026-12-02 本人決定)、レビューは cursor-role の review(composer)。
-**判断は AI、合否は機械**: エージェントが「直した」と言っても、下の関門を全部通らなければマージしない。
+**判断は AI、合否は機械**: エージェントが「直した」と言っても、関門を全部通らなければ公開しない。検査したものと公開するものを
+一致させる(未追跡のファイルを許さない・検査した SHA だけを push し、その SHA でだけ main へマージする)。
 
-最終行に結果の JSON を1行出す(`{"status": ..., "summary": ...}`)。終了コード 0 は「何もしなかった・マージした」、
-1 は人が見るべき問題(関門で止めた・エージェントが失敗した)。
+最終行に結果の JSON を1行出す(`{"status": ..., "summary": ...}`。status は STATUSES のどれか)。
+終了コード 0 は problem 以外、1 は problem。`--no-merge` は関門とレビューまで通して止める(試運転)。
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
 import gzip
 import json
 import os
 import re
+import shutil
 import subprocess
-import sys
+import tempfile
 import time
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON = str(ROOT / ".venv" / "Scripts" / "python.exe")
 TRAILER = "Autofix-Run"
+STATUSES = ("idle", "deferred", "passed", "merged-develop", "merged-main", "problem")
+REPLAY_RESULT = "REPLAY_RESULT: "  # tools/failures.py と揃える(層をまたぐ契約)
 
-#: エージェントが触ってはいけないもの。触ったら自動では進めない(検査を緩めて通すのを防ぐ)。
+#: エージェントが触ってはいけないもの。触ったら公開しない(検査を緩めて通すのを防ぐ)。
 PROTECTED_PATHS = (
     "duocad/failure_log.py",
+    "duocad/brep_checks.py",
     "tools/autofix.py",
     "tools/failures.py",
     "tools/replay_fingerprint.py",
     "docs/FAILURE_LOG.md",
+    "tests/conftest.py",
+    "tests/session_support.py",
+    "tests/document_support.py",
     "CLAUDE.md",
     "pyproject.toml",
     "uv.lock",
     ".claude/",
+    ".github/",
     "web/scripts/",
 )
-#: 許容・閾値の定数の書き換え(`VOLUME_BOUNDS_RTOL = ...` など)と、テスト関数の削除。
-PROTECTED_LINES = (
-    re.compile(r"^[-+]\s*_?[A-Z][A-Z0-9_]*(RTOL|TOL|TOLERANCE|LEFTOVER|EPS)[A-Z0-9_]*\s*(:[^=]+)?="),
-    re.compile(r"^-\s*def test_"),
+_PROTECTED_LINES = (
+    re.compile(r"^[-+]\s*_?[A-Z][A-Z0-9_]*(RTOL|TOL|TOLERANCE|LEFTOVER|EPS)[A-Z0-9_]*\s*(:[^=]+)?="),  # 許容・閾値の定数
+    re.compile(r"^-.*\b(KernelFailure|_require_\w+|_blend_grows|_closing|_plausible_dilation)\b"),  # 判定条件を外す
+    re.compile(r"^\+.*\b(if|and|or)\s+(False|True|0|1)\b"),  # 検査を無効にする定数の条件
 )
+_TEST_WEAKENING = re.compile(r"pytest\.(mark\.)?(skip|xfail|importorskip)|\bskipif\b")
+#: コミットに足してよいファイルの拡張子(作品の文書や STEP を写し込ませない)。
+_TEXT_SUFFIXES = (".py", ".md", ".ts", ".mjs", ".js", ".svelte", ".css", ".html")
 
-#: 1回の上限[秒]。置いた値(実測ではない)。
+#: 置いた値(実測ではない)。全体の予算は ops の duocad-autofix.ps1 の上限より短くする。
 AGENT_TIMEOUT = 3600
 REPLAY_TIMEOUT = 300
 GATE_TIMEOUT = 1800
+GIT_TIMEOUT = 300
+
+
+class Problem(Exception):
+    """この回を problem で終える理由。"""
+
+
+class Deferred(Exception):
+    """この回は見送る(翌日やり直す)理由。"""
+
+
+# ------------------------------------------------------------------ プロセス(打ち切りは子孫ごと)
+
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+
+
+class _Basic(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_longlong), ("b", ctypes.c_longlong), ("LimitFlags", ctypes.c_uint32),
+                ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", ctypes.c_uint32), ("f", ctypes.c_size_t),
+                ("g", ctypes.c_uint32), ("h", ctypes.c_uint32)]
+
+
+class _Extended(ctypes.Structure):
+    _fields_ = [("Basic", _Basic), ("Io", ctypes.c_ulonglong * 6), ("i", ctypes.c_size_t), ("j", ctypes.c_size_t),
+                ("k", ctypes.c_size_t), ("l", ctypes.c_size_t)]
+
+
+class Budget:
+    def __init__(self, seconds: float) -> None:
+        self.deadline = time.monotonic() + seconds
+
+    def cap(self, seconds: float) -> float:
+        left = self.deadline - time.monotonic() - 30
+        if left <= 0:
+            raise Problem("この回の予算を使い切った")
+        return min(seconds, left)
+
+
+BUDGET = Budget(10500)
+
+
+def run(command: Sequence[str], timeout: float, cwd: Path = ROOT) -> subprocess.CompletedProcess:
+    """上限つきで走らせる。打ち切ったら子孫ごと止め(Windows のジョブ)、`Problem` にする。
+
+    外部の罠: venv の python.exe・`.cmd` は子を起こすので、走り出してからジョブに入れると子がジョブの外に出うる。停止状態で作って入れる
+    (`tools/capped_run.py` と同じ)。
+    """
+    timeout = BUDGET.cap(timeout)
+    if _kernel32 is None:
+        try:
+            return subprocess.run(list(command), cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Problem(f"{command[0]} を {timeout:.0f} 秒で打ち切った") from None
+    job = _kernel32.CreateJobObjectW(None, None)
+    limits = _Extended()
+    limits.Basic.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
+    _kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+    child = subprocess.Popen(list(command), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, encoding="utf-8", errors="replace", creationflags=0x4)  # CREATE_SUSPENDED
+    handle = _kernel32.OpenProcess(0x1F0FFF, False, child.pid)
+    try:
+        if not _kernel32.AssignProcessToJobObject(job, handle):
+            child.kill()
+            raise Problem(f"{command[0]} をジョブに入れられない")
+        ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+        try:
+            out, err = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kernel32.TerminateJobObject(job, 1)
+            child.communicate()
+            raise Problem(f"{' '.join(command[:3])} を {timeout:.0f} 秒で打ち切った") from None
+        return subprocess.CompletedProcess(list(command), child.returncode, out, err)
+    finally:
+        _kernel32.CloseHandle(handle)
+        _kernel32.CloseHandle(job)  # KILL_ON_JOB_CLOSE: 終わった後に残った子孫もここで止まる
 
 
 def git(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    done = run(["git", *args], GIT_TIMEOUT)
     if check and done.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {done.stderr.strip()}")
+        raise Problem(f"git {' '.join(args)}: {done.stderr.strip()[:300]}")
     return done.stdout.strip()
-
-
-def run(command: List[str], timeout: int, cwd: Path = ROOT) -> subprocess.CompletedProcess:
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 # ------------------------------------------------------------------ 判定(テストあり)
 
 def protected_changes(diff: str) -> List[str]:
-    """差分のうち自動では進めない変更(守るファイル・許容の定数・テストの削除)。"""
+    """差分のうち公開しない変更: 守るファイル・許容の定数・判定条件を外す行・既存テストの書き換え・テストを飛ばす印。"""
     found: List[str] = []
     current = None
     for line in diff.splitlines():
-        if line.startswith("+++ b/") or line.startswith("--- a/"):
+        if line.startswith(("+++ b/", "--- a/")):
             path = line[6:]
-            if path != "/dev/null":
-                current = path
-                if any(path == p or (p.endswith("/") and path.startswith(p)) for p in PROTECTED_PATHS):
-                    found.append(f"{path}: 守るファイル")
+            current = path
+            if any(path == p or (p.endswith("/") and path.startswith(p)) for p in PROTECTED_PATHS):
+                found.append(f"{path}: 守るファイル")
             continue
         if line.startswith(("+++", "---")):
             continue
-        for pattern in PROTECTED_LINES:
-            if pattern.match(line):
-                found.append(f"{current}: {line.strip()[:120]}")
+        if current and current.startswith("tests/"):
+            if line.startswith("-"):
+                found.append(f"{current}: 既存のテストを書き換えた")
+            elif line.startswith("+") and _TEST_WEAKENING.search(line):
+                found.append(f"{current}: テストを飛ばす印 {line.strip()[:80]}")
+        if current and current.startswith("duocad/"):
+            for pattern in _PROTECTED_LINES:
+                if pattern.match(line):
+                    found.append(f"{current}: {line.strip()[:120]}")
     return sorted(set(found))
 
 
-def leaked_tokens(diff: str, document_text: str) -> List[str]:
-    """足した行に、記録した文書(本人の作品)にしか無い識別子・長い数値が出ていないか。リポジトリは公開している。"""
-    secrets = set(re.findall(r"\b(?:entity|sketch|body|param)-[0-9a-f]{8,}\b", document_text))
-    secrets |= {n for n in re.findall(r"-?\d+\.\d{6,}", document_text)}
-    names = re.findall(r'"name"\s*:\s*"([^"]{4,})"', document_text)
-    secrets |= {n for n in names if not re.fullmatch(r"[\x00-\x7f]*(ボディ|スケッチ)?\d*", n)}
-    added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
-    return sorted(token for token in secrets if token in added)
+def secrets_of(document_text: str) -> set:
+    """記録した文書(本人の作品)にしか無い識別子・長い数値・名前。"""
+    found = set(re.findall(r"\b(?:entity|sketch|body|param|plane)-[0-9a-f]{8,}\b", document_text))
+    found |= set(re.findall(r"-?\d+\.\d{6,}", document_text))
+    for name in re.findall(r'"name"\s*:\s*"([^"]+)"', document_text):
+        if re.fullmatch(r"(ボディ|スケッチ|Body|Sketch|body|sketch|XY|YZ|ZX|XZ)\s*\d*", name) or len(name) < 3:
+            continue
+        found.add(name)
+    return found
 
 
-def only_autofix_commits(subjects_and_bodies: Iterable[str]) -> bool:
-    """main へ上げる範囲(origin/main..develop)が、全部この仕組みのコミットか。人の作業が混ざっていたら上げない。"""
-    bodies = list(subjects_and_bodies)
-    return bool(bodies) and all(f"{TRAILER}:" in body for body in bodies)
+def leaked_tokens(published_text: str, documents: Iterable[str]) -> List[str]:
+    """公開する文字列(全コミットの足した行・メッセージ・PR の本文)に、記録した文書の秘密が出ていないか。"""
+    secrets = set()
+    for text in documents:
+        secrets |= secrets_of(text)
+    return sorted(token for token in secrets if token in published_text)
 
 
-# ------------------------------------------------------------------ 記録
+def added_text(log_patch: str) -> str:
+    """`git log -p --format=%B` の出力のうち、公開される文字列(足した行とメッセージ)。消した行も途中のコミットに残るので含める。"""
+    return "\n".join(line[1:] if line.startswith(("+", "-")) else line for line in log_patch.splitlines()
+                     if not line.startswith(("+++", "---", "diff --git", "index ", "@@")))
 
-def load_marks(path: Path) -> dict:
+
+def forbidden_files(numstat: str, added: Iterable[str]) -> List[str]:
+    """バイナリの変更(`--numstat` の `-\t-`)と、テキストでない拡張子のファイルの追加。"""
+    found = [f"バイナリ: {line.split(chr(9))[-1]}" for line in numstat.splitlines() if line.startswith("-\t-\t")]
+    found += [f"テキストでないファイルの追加: {path}" for path in added if path and not path.endswith(_TEXT_SUFFIXES)]
+    return sorted(set(found))
+
+
+def parse_replay(output: str) -> Optional[str]:
+    """再生の結果(`same`・`passed`・`different`)。結果の行が無ければ(異常終了) None。"""
+    for line in reversed(output.splitlines()):
+        if line.startswith(REPLAY_RESULT):
+            value = line[len(REPLAY_RESULT):].strip()
+            return value if value in ("same", "passed", "different") else None
+    return None
+
+
+def review_blocks(verdict: object) -> List[str]:
+    """レビューの結果が「pass で、重い指摘が無い」でなければ止める理由。形が崩れていたら止める。"""
+    if not isinstance(verdict, dict) or verdict.get("verdict") not in ("pass", "fail") or not isinstance(verdict.get("findings", []), list):
+        return ["レビューの結果の形が読めない"]
+    heavy = [f"{f.get('file')}:{f.get('line')} {f.get('summary')}" for f in verdict.get("findings", [])
+             if isinstance(f, dict) and f.get("severity") in ("critical", "major")]
+    if verdict["verdict"] != "pass":
+        return heavy or ["レビューが fail を返した(重い指摘の記載なし)"]
+    return heavy
+
+
+def commits_are_ours(shas: Iterable[str], published: Iterable[str]) -> bool:
+    """main へ上げる範囲の全コミットが、この仕組みが関門を通して公開したものか。人の作業が混ざっていたら上げない。"""
+    shas, known = list(shas), set(published)
+    return bool(shas) and all(sha in known for sha in shas)
+
+
+# ------------------------------------------------------------------ 状態
+
+def read_json(path: Path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        return default
 
 
-def save_marks(path: Path, marks: dict) -> None:
+def write_json(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(marks, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def records(failure_dirs: List[Path]) -> List[tuple]:
+    found = []
+    for directory in failure_dirs:
+        for path in sorted((directory / "records").glob("*.json")):
+            entry = read_json(path, None)
+            if isinstance(entry, dict) and entry.get("key"):
+                found.append((directory, entry))
+    return found
 
 
 def unmarked(failure_dirs: List[Path], marks: dict) -> List[tuple]:
     """(記録の置き場, 記録) の並び。回数の多い順。"""
-    found = []
+    return sorted((item for item in records(failure_dirs) if item[1]["key"] not in marks), key=lambda item: -int(item[1].get("count", 1)))
+
+
+def all_documents(failure_dirs: List[Path]) -> List[str]:
+    texts = []
     for directory in failure_dirs:
-        for path in sorted((directory / "records").glob("*.json")):
+        for path in (directory / "documents").glob("*.json.gz"):
             try:
-                entry = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+                with gzip.open(path, "rt", encoding="utf-8") as handle:
+                    texts.append(handle.read())
+            except OSError:
                 continue
-            if entry.get("key") not in marks:
-                found.append((directory, entry))
-    return sorted(found, key=lambda item: -int(item[1].get("count", 1)))
+    return texts
 
 
 def replay(directory: Path, key: str) -> tuple:
-    """(終了コード, 出力)。0 は同じ失敗、1 は通った、2 は別の失敗(`tools/failures.py replay`)。打ち切り・異常終了は 3。"""
+    """(`same`・`passed`・`different`・`error`, 最終行)。"""
     try:
         done = run([PYTHON, "-X", "utf8", "tools/failures.py", "replay", key, "--dir", str(directory)], REPLAY_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return 3, "打ち切り"
+    except Problem as stopped:
+        return "error", str(stopped)
     lines = (done.stdout + done.stderr).strip().splitlines()
-    return (done.returncode if done.returncode in (0, 1, 2) else 3), (lines[-1] if lines else "")
+    return (parse_replay(done.stdout) or "error"), (lines[-1] if lines else "")
 
 
-def document_text(directory: Path, digest: str) -> str:
-    with gzip.open(directory / "documents" / f"{digest}.json.gz", "rt", encoding="utf-8") as handle:
-        return handle.read()
+def fingerprint(models: Path) -> dict:
+    with tempfile.TemporaryDirectory() as work:
+        out = Path(work) / "fingerprint.json"
+        done = run([PYTHON, "-X", "utf8", "tools/replay_fingerprint.py", "--out", str(out), str(models)], GATE_TIMEOUT)
+        if done.returncode != 0:
+            raise Problem("作品の指紋が取れない: " + done.stderr.strip()[-200:])
+        return json.loads(out.read_text(encoding="utf-8"))
+
+
+def same_fingerprint(before: dict, after: dict) -> tuple:
+    """直す前の指紋はメモリだけに持ち、比べるときに一時フォルダへ書く(エージェントが基準を書き換えられないように)。"""
+    with tempfile.TemporaryDirectory() as work:
+        paths = [Path(work) / "before.json", Path(work) / "after.json"]
+        for path, value in zip(paths, (before, after)):
+            path.write_text(json.dumps(value), encoding="utf-8")
+        done = run([PYTHON, "-X", "utf8", "tools/replay_fingerprint.py", "--compare", *map(str, paths)], 600)
+        return done.returncode == 0, done.stdout.strip()[-300:]
 
 
 # ------------------------------------------------------------------ 関門
 
-def gates(base: str, target: tuple, others: List[tuple], models: Path, state: Path) -> List[str]:
-    """マージしてよいかの機械の判定。問題の文の並び(空なら通過)。"""
-    problems: List[str] = []
-    diff = git("diff", f"{base}..HEAD")
-    if not diff:
+def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tuple], documents: List[str],
+          models: Path, before: dict) -> List[str]:
+    """公開してよいかの機械の判定。問題の文の並び(空なら通過)。"""
+    if git("status", "--porcelain"):
+        return ["コミットされていない変更か未追跡のファイルが残っている(検査したものと公開するものがずれる)"]
+    shas = git("rev-list", f"{base}..HEAD").split()
+    if not shas:
         return ["エージェントがコミットを残さなかった"]
-    if git("status", "--porcelain", "--untracked-files=no"):
-        problems.append("コミットされていない変更が残っている")
-    problems += [f"守る変更: {item}" for item in protected_changes(diff)]
-    directory, entry = target
-    problems += [f"作品データが差分に出た: {token}" for token in leaked_tokens(diff, document_text(directory, entry["document"]))]
+    problems: List[str] = []
+    for sha in shas:
+        trailer = git("log", "-1", "--format=%(trailers:key=" + TRAILER + ",valueonly)", sha).strip()
+        if trailer != run_id:
+            problems.append(f"{sha[:8]} に `{TRAILER}: {run_id}` の行が無い")
+        if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
+            problems.append(f"{sha[:8]} はマージコミット")
+    problems += [f"守る変更: {item}" for item in protected_changes(git("diff", f"{base}..HEAD"))]
+    added = git("log", "--diff-filter=A", "--name-only", "--format=", f"{base}..HEAD").splitlines()
+    problems += forbidden_files(git("log", "--numstat", "--format=", f"{base}..HEAD"), added)
+    published = added_text(git("log", "-p", "--format=%B", f"{base}..HEAD")) + "\n" + summary
+    problems += [f"作品データが公開されうる: {token}" for token in leaked_tokens(published, documents)]
     if problems:
         return problems
 
     tests = run([PYTHON, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"], GATE_TIMEOUT)
     if tests.returncode != 0:
         return ["全テストが落ちた: " + " / ".join(tests.stdout.strip().splitlines()[-3:])]
-
-    code, line = replay(directory, entry["key"])
-    if code != 1:
-        problems.append(f"直した記録の再生が通らない(終了コード {code}): {line}")
-    for other_dir, other in others:
-        code, line = replay(other_dir, other["key"])
-        if code == 3:
-            problems.append(f"ほかの記録 {other['key']} の再生が打ち切り・異常終了になった: {line}")
-
-    after = state / "fingerprint-after.json"
-    printed = run([PYTHON, "-X", "utf8", "tools/replay_fingerprint.py", "--out", str(after), str(models)], GATE_TIMEOUT)
-    if printed.returncode != 0:
-        problems.append("作品の指紋が取れない: " + printed.stderr.strip()[-200:])
-    else:
-        compared = run([PYTHON, "-X", "utf8", "tools/replay_fingerprint.py", "--compare", str(state / "fingerprint-before.json"), str(after)], 600)
-        if compared.returncode != 0:
-            problems.append("作品の形が変わった(指紋が一致しない): " + compared.stdout.strip()[-300:])
-
+    result, line = replay(*target)
+    if result != "passed":
+        problems.append(f"直した記録の再生が通らない({result}): {line}")
+    for directory, key in others:
+        result, line = replay(directory, key)
+        if result == "error":
+            problems.append(f"ほかの記録 {key} の再生が異常終了・打ち切りになった: {line}")
+    same, detail = same_fingerprint(before, fingerprint(models))
+    if not same:
+        problems.append("作品の形が変わった(指紋が一致しない): " + detail)
     npm = "npm.cmd" if os.name == "nt" else "npm"
     for command in ([npm, "run", "build"], ["node", "scripts/smoke.mjs"], ["node", "scripts/smoke-sketch.mjs"]):
         done = run(command, GATE_TIMEOUT, cwd=ROOT / "web")
         if done.returncode != 0:
             problems.append(f"{' '.join(command)} が落ちた: " + (done.stdout + done.stderr).strip()[-200:])
             break
+    if git("status", "--porcelain"):
+        problems.append("関門の途中でファイルが書き換わった")
     return problems
 
 
 # ------------------------------------------------------------------ エージェントとレビュー
 
-def ask_agent(prompt: str, state: Path, label: str) -> str:
+def ask_agent(prompt: str, log: Path) -> None:
     claude = os.environ.get("CLAUDE_EXE", "claude")
-    try:
-        done = run([claude, "-p", "--agent", "duocad-autofix", "--model", "sonnet", "--effort", "xhigh",
-                    "--dangerously-skip-permissions", prompt], AGENT_TIMEOUT)
-        text = done.stdout
-    except subprocess.TimeoutExpired as error:
-        text = f"(打ち切り){error.stdout or ''}"
-    (state / f"agent-{label}.log").write_text(text, encoding="utf-8")
-    return text
+    done = run([claude, "-p", "--agent", "duocad-autofix", "--model", "sonnet", "--effort", "xhigh",
+                "--dangerously-skip-permissions", prompt], AGENT_TIMEOUT)
+    log.write_text(done.stdout + "\n--- stderr ---\n" + done.stderr, encoding="utf-8")
+    if done.returncode != 0:
+        raise Problem(f"エージェントが異常終了した(exit {done.returncode}、ログ {log})")
 
 
-def review(base: str, state: Path, summary: str) -> Optional[dict]:
-    request = state / "review-request.md"
-    output = state / "review.json"
+def review(base: str, work: Path, summary: str) -> List[str]:
+    request, output = work / "review-request.md", work / "review.json"
     request.write_text(
-        f"リポジトリ {ROOT} のコミット範囲 {base}..HEAD(`git diff {base}..HEAD`)をレビューしてほしい。\n\n"
-        "変更の意図: verb の失敗の記録(docs/FAILURE_LOG.md)に残った OCCT の失敗を直し、最小の図形で回帰テストを1つ足した。\n"
+        f"リポジトリ {ROOT} のコミット範囲 {base}..HEAD(`git log -p {base}..HEAD`)をレビューしてほしい。\n\n"
+        "変更の意図: verb の失敗の記録(docs/FAILURE_LOG.md)に残った OCCT の失敗を直し、最小の図形で回帰テストを1つ足した。"
+        "関門を通れば無人で main までマージされる。\n"
         f"実装者の説明: {summary}\n\n"
         "範囲: 読むのは自由。ファイルの変更・コミット・git の状態を変える操作・サーバの起動はしない。\n"
         "見てほしいこと: 直し方が失敗を本当に直しているか(エラーの種類を変えて記録から消しただけではないか)、"
@@ -219,167 +378,188 @@ def review(base: str, state: Path, summary: str) -> Optional[dict]:
     )
     if output.exists():
         output.unlink()
-    wrapper = os.environ.get("CURSOR_ROLE", "cursor-role.cmd")
-    try:
-        run(["cmd", "/c", wrapper, "review", "-o", str(output), "-C", str(ROOT), "-f", str(request)], 1800)
-    except subprocess.TimeoutExpired:
-        return None
+    run(["cmd", "/c", os.environ.get("CURSOR_ROLE", str(Path.home() / ".local" / "bin" / "cursor-role.cmd")), "review", "-o", str(output), "-C", str(ROOT), "-f", str(request)], 1800)
     try:
         text = output.read_text(encoding="utf-8")
-        return json.loads(text[text.index("{"): text.rindex("}") + 1])
+        verdict = json.loads(text[text.index("{"): text.rindex("}") + 1])
     except (OSError, ValueError):
+        verdict = None
+    return review_blocks(verdict)
+
+
+# ------------------------------------------------------------------ 公開
+
+def publish_main(state: Path) -> Optional[tuple]:
+    """公開待ち(develop へ push 済み)を main へマージする。(status, summary)。失敗しても公開待ちは残し、翌日やり直す。"""
+    pending = read_json(state / "pending.json", None)
+    if not pending:
         return None
-
-
-def blocking(verdict: Optional[dict]) -> List[str]:
-    if verdict is None:
-        return ["レビューの結果が読めない"]
-    if verdict.get("verdict") == "pass":
-        return []
-    return [f"{f.get('file')}:{f.get('line')} {f.get('summary')}" for f in verdict.get("findings", [])
-            if f.get("severity") in ("critical", "major")] or []
+    git("fetch", "-q", "origin")
+    if run(["git", "merge-base", "--is-ancestor", pending["sha"], "origin/main"], GIT_TIMEOUT).returncode == 0:
+        (state / "pending.json").unlink()
+        return "merged-main", f"{pending['fixed']} は main に入っている"
+    tip = git("rev-parse", "origin/develop")
+    if not commits_are_ours(git("rev-list", f"origin/main..{tip}").split(), read_json(state / "published.json", [])):
+        (state / "pending.json").unlink()
+        return "merged-develop", f"{pending['fixed']} を develop へマージした。main との間に人の作業があるので main へは上げない"
+    listed = run(["gh", "pr", "list", "--base", "main", "--head", "develop", "--state", "open", "--json", "number"], GIT_TIMEOUT)
+    numbers = [item["number"] for item in json.loads(listed.stdout or "[]")] if listed.returncode == 0 else []
+    if numbers:
+        number = str(numbers[0])
+    else:
+        created = run(["gh", "pr", "create", "--base", "main", "--head", "develop", "--title", pending["title"], "--body",
+                       pending["body"]], GIT_TIMEOUT)
+        if created.returncode != 0:
+            return "problem", f"main への PR を作れない(翌日やり直す): {created.stderr.strip()[:200]}"
+        number = created.stdout.strip().rsplit("/", 1)[-1]
+    merged = run(["gh", "pr", "merge", number, "--merge", "--match-head-commit", tip], GIT_TIMEOUT)
+    if merged.returncode != 0:
+        return "problem", f"main への PR #{number} をマージできない(翌日やり直す): {merged.stderr.strip()[:200]}"
+    (state / "pending.json").unlink()
+    return "merged-main", f"{pending['fixed']} を直して main へマージした(PR #{number})"
 
 
 # ------------------------------------------------------------------ 1回
 
-def finish(status: str, summary: str, code: int) -> int:
-    print(json.dumps({"status": status, "summary": summary}, ensure_ascii=False))
-    return code
+def recover() -> str:
+    """前の回が途中で止まっていても、最新の origin/develop のきれいな状態から始める(この clone では手作業をしない前提)。"""
+    git("rebase", "--abort", check=False)
+    git("merge", "--abort", check=False)
+    git("fetch", "-q", "--prune", "origin")
+    git("checkout", "-q", "-f", "-B", "develop", "origin/develop")
+    git("reset", "-q", "--hard", "origin/develop")
+    git("clean", "-fdq")
+    return git("rev-parse", "HEAD")
 
 
-def command_run(args: argparse.Namespace) -> int:
+def command_run(args: argparse.Namespace) -> tuple:
+    state = Path(args.state)
     failure_dirs = [Path(d) for d in args.failures if Path(d, "records").exists()]
-    marks = load_marks(args.marks)
+    marks = read_json(state / "marks.json", {})
+    base = recover()
+    published_main = publish_main(state)
+    if published_main:  # 1回に公開は1つ。知らせが後の結果に上書きされないよう、直すのは翌日
+        return published_main
     pending = unmarked(failure_dirs, marks)
     if not pending:
-        return finish("idle", "まだ見ていない失敗は無い", 0)
+        return "idle", "まだ見ていない失敗は無い"
 
-    git("fetch", "-q", "origin")
-    git("checkout", "-q", "-B", "develop", "origin/develop")
-    git("clean", "-fdq")
-    base = git("rev-parse", "HEAD")
-    state = Path(args.state)
-    state.mkdir(parents=True, exist_ok=True)
-
-    reproduced = []
+    candidates = []
     for directory, entry in pending:
-        code, line = replay(directory, entry["key"])
-        if code == 1:
+        result, line = replay(directory, entry["key"])
+        if result == "passed":
             marks[entry["key"]] = {"status": "fixed", "note": f"develop {base[:8]} で再生が通った", "date": time.strftime("%Y-%m-%d")}
-        else:
-            reproduced.append((directory, entry, code, line))
-    save_marks(args.marks, marks)
-    if not reproduced:
-        return finish("idle", f"{len(pending)} 件はどれも develop で通った(印を付けた)", 0)
+        elif result in ("same", "different"):
+            candidates.append((directory, entry, result))
+    write_json(state / "marks.json", marks)
+    if not candidates:
+        return "idle", f"{len(pending)} 件のうち再現したものは無い(通ったものに印を付けた)"
 
-    printed = run([PYTHON, "-X", "utf8", "tools/replay_fingerprint.py", "--out", str(state / "fingerprint-before.json"), str(args.models)], GATE_TIMEOUT)
-    if printed.returncode != 0:
-        return finish("problem", "直す前の作品の指紋が取れない: " + printed.stderr.strip()[-200:], 1)
-
+    before = fingerprint(args.models)
+    documents = all_documents(failure_dirs)
     run_id = time.strftime("%Y%m%d-%H%M%S")
     branch = f"autofix/{run_id}"
+    work = state / "runs" / run_id
+    work.mkdir(parents=True, exist_ok=True)
     git("checkout", "-q", "-b", branch)
-    result_path = state / "agent-result.json"
-    if result_path.exists():
-        result_path.unlink()
+    result_path = work / "agent-result.json"
     listing = "\n".join(
         f"- key={entry['key']} dir={directory} verb={entry['verb']} kind={entry['kind']} count={entry.get('count', 1)} "
-        f"再生={'同じ失敗' if code == 0 else '別の失敗'}: {entry['message'][:200]}"
-        for directory, entry, code, _ in reproduced
+        f"再生={'同じ失敗' if result == 'same' else '別の失敗'}: {entry['message'][:200]}"
+        for directory, entry, result in candidates
     )
-    prompt = (
-        f"まだ見ていない失敗の記録のうち、いまの develop({base[:8]})でも再現したもの:\n{listing}\n\n"
-        f"結果は {result_path} に書く。コミットのメッセージの末尾に `{TRAILER}: {run_id}` の行を入れる。ブランチは {branch} のまま。"
-    )
-    ask_agent(prompt, state, "fix")
-    try:
-        result = json.loads(result_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        git("checkout", "-q", "develop")
-        return finish("problem", f"エージェントが結果を書かなかった(ログ {state / 'agent-fix.log'})", 1)
+    instructions = f"結果は {result_path} に書く。コミットのメッセージの末尾に `{TRAILER}: {run_id}` の行を入れる。ブランチは {branch} のまま。"
+    ask_agent(f"まだ見ていない失敗の記録のうち、いまの develop({base[:8]})でも再現したもの:\n{listing}\n\n{instructions}", work / "agent-fix.log")
 
-    for mark in result.get("marks", []):
-        if mark.get("status") in ("expected", "wontfix") and mark.get("key"):
-            marks[mark["key"]] = {"status": mark["status"], "note": f"autofix {run_id}: {mark.get('note', '')}", "date": time.strftime("%Y-%m-%d")}
-    save_marks(args.marks, marks)
+    result = read_json(result_path, None)
+    if not isinstance(result, dict):
+        raise Problem(f"エージェントが結果を書かなかった(ログ {work / 'agent-fix.log'})")
+    keys = {entry["key"]: (directory, entry) for directory, entry, _ in candidates}
+    for mark in result.get("marks", []) or []:
+        if isinstance(mark, dict) and mark.get("status") in ("expected", "wontfix") and mark.get("key") in keys:
+            marks[mark["key"]] = {"status": mark["status"], "note": f"autofix {run_id}: {str(mark.get('note', ''))[:200]}", "date": time.strftime("%Y-%m-%d")}
+    write_json(state / "marks.json", marks)
     fixed = result.get("fixed")
     if not fixed:
-        git("checkout", "-q", "develop")
-        return finish("idle", "直すものは無かった: " + str(result.get("summary", ""))[:300], 0)
+        if git("rev-list", f"{base}..HEAD"):
+            raise Problem(f"エージェントが直さなかったと言いつつコミットを残した(ブランチ {branch})")
+        return "idle", "直すものは無かった: " + str(result.get("summary", ""))[:300]
+    if fixed not in keys:
+        raise Problem(f"エージェントが候補に無い記録を直したと言った: {fixed}")
+    target = keys[fixed]
+    others = [(directory, key) for key, (directory, _) in keys.items() if key != fixed]
 
-    target = next(((d, e) for d, e, _, _ in reproduced if e["key"] == fixed), None)
-    if target is None:
-        git("checkout", "-q", "develop")
-        return finish("problem", f"エージェントが知らない記録を直したと言った: {fixed}", 1)
-    others = [(d, e) for d, e, _, _ in reproduced if e["key"] != fixed]
-
-    problems = gates(base, target, others, args.models, state)
-    verdict = None if problems else review(base, state, str(result.get("summary", "")))
-    findings = problems or blocking(verdict)
+    findings: List[str] = []
+    for attempt in range(2):
+        summary = str(read_json(result_path, {}).get("summary", ""))
+        findings = gates(base, run_id, summary, (target[0], fixed), others, documents, args.models, before)
+        if not findings:
+            findings = review(base, work, summary)
+        if not findings or attempt == 1:
+            break
+        ask_agent("前の回の直しが次の理由で通らなかった。同じブランチで直してコミットを足し、結果のファイルを書き直す:\n- "
+                  + "\n- ".join(findings) + "\n\n" + instructions, work / "agent-retry.log")
     if findings:
-        ask_agent(
-            "前の回の直しが次の理由で通らなかった。同じブランチで直してコミットし直し、結果のファイルを書き直す:\n- "
-            + "\n- ".join(findings) + f"\n\n結果は {result_path} に書く。コミットの末尾に `{TRAILER}: {run_id}`。",
-            state, "retry",
-        )
-        problems = gates(base, target, others, args.models, state)
-        verdict = None if problems else review(base, state, str(result.get("summary", "")))
-        findings = problems or blocking(verdict)
-    if findings:
-        git("checkout", "-q", "develop")
-        return finish("problem", f"{fixed} の直しを止めた(ブランチ {branch} に残した): " + " / ".join(findings)[:600], 1)
-
+        raise Problem(f"{fixed} の直しを止めた(ブランチ {branch} に残した): " + " / ".join(findings)[:600])
+    verified = git("rev-parse", "HEAD")
     if args.no_merge:
-        git("checkout", "-q", "develop")
-        return finish("passed", f"{fixed} の直しが関門とレビューを通った(--no-merge なのでブランチ {branch} に残した)", 0)
+        return "passed", f"{fixed} の直しが関門とレビューを通った(--no-merge。ブランチ {branch} の {verified[:8]})"
+
     git("fetch", "-q", "origin")
     if git("rev-parse", "origin/develop") != base:
-        rebased = subprocess.run(["git", "rebase", "-q", "origin/develop"], cwd=ROOT, capture_output=True, text=True)
-        if rebased.returncode != 0:
-            git("rebase", "--abort", check=False)
-            git("checkout", "-q", "develop")
-            return finish("problem", f"develop が進んでいて載せ直せない(ブランチ {branch} に残した)", 1)
-        tests = run([PYTHON, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"], GATE_TIMEOUT)
-        if tests.returncode != 0:
-            git("checkout", "-q", "develop")
-            return finish("problem", f"載せ直した後に全テストが落ちた(ブランチ {branch} に残した)", 1)
-    git("checkout", "-q", "develop")
-    git("merge", "-q", "--ff-only", branch)
-    git("push", "-q", "origin", "develop")
-    marks[fixed] = {"status": "fixed", "note": f"autofix {run_id}", "date": time.strftime("%Y-%m-%d")}
-    save_marks(args.marks, marks)
-
-    git("fetch", "-q", "origin")
-    bodies = git("log", "--format=%B%x00", "origin/main..origin/develop").split("\x00")
-    if not only_autofix_commits(b for b in bodies if b.strip()):
-        return finish("merged-develop", f"{fixed} を直して develop へマージした。main との間に人の作業があるので main へは上げない", 0)
-    title = f"autofix: {entry_title(target[1])}"
-    created = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", "develop", "--title", title, "--body",
-                              f"{result.get('summary', '')}\n\n関門: 全テスト・記録の再生・作品の指紋・smoke・レビュー(composer)を通過。\n\n"
-                              "🤖 Generated with [Claude Code](https://claude.com/claude-code)"],
-                             cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    url = created.stdout.strip()
-    merged = subprocess.run(["gh", "pr", "merge", url or "develop", "--merge"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    if merged.returncode != 0:
-        return finish("problem", f"{fixed} を develop へマージしたが main への PR をマージできない: {merged.stderr.strip()[:200]}", 1)
-    return finish("merged-main", f"{fixed} を直して main へマージした: {url}", 0)
+        raise Deferred(f"関門の間に develop が進んだ。{fixed} は翌日やり直す(ブランチ {branch} に残した)")
+    pushed = run(["git", "push", "-q", "origin", f"{verified}:refs/heads/develop"], GIT_TIMEOUT)  # force しない: 進んでいたら断られる
+    if pushed.returncode != 0:
+        raise Deferred(f"develop へ push できなかった(進んでいた?)。{fixed} は翌日やり直す: {pushed.stderr.strip()[:200]}")
+    write_json(state / "published.json", read_json(state / "published.json", []) + git("rev-list", f"{base}..{verified}").split())
+    marks[fixed] = {"status": "fixed", "note": f"autofix {run_id} ({verified[:8]})", "date": time.strftime("%Y-%m-%d")}
+    write_json(state / "marks.json", marks)
+    summary = str(read_json(result_path, {}).get("summary", ""))
+    write_json(state / "pending.json", {
+        "sha": verified, "fixed": fixed, "title": f"autofix: {target[1]['verb']} の失敗を直す({fixed})",
+        "body": f"{summary}\n\n関門: 守る変更・作品データ・全テスト・記録の再生・作品の指紋・smoke・レビュー(composer)を通過。\n\n"
+                "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+    })
+    return publish_main(state)
 
 
-def entry_title(entry: dict) -> str:
-    return f"{entry['verb']} の {entry['kind']} の失敗を直す({entry['key']})"
+def command_pending(args: argparse.Namespace) -> int:
+    state = Path(args.state)
+    failure_dirs = [Path(d) for d in args.failures if Path(d, "records").exists()]
+    count = len(unmarked(failure_dirs, read_json(state / "marks.json", {}))) + (1 if (state / "pending.json").exists() else 0)
+    print(count)
+    return 0
 
 
 def main(argv: Optional[list] = None) -> int:
+    global BUDGET
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    go = sub.add_parser("run")
-    go.add_argument("--failures", action="append", required=True, help="記録の置き場(複数可。無いものは飛ばす)")
+    for name in ("run", "pending"):
+        command = sub.add_parser(name)
+        command.add_argument("--failures", action="append", required=True, help="記録の置き場(複数可。無いものは飛ばす)")
+        command.add_argument("--state", type=Path, required=True, help="印・公開待ち・各回の作業ファイルの置き場")
+    go = sub.choices["run"]
     go.add_argument("--models", type=Path, required=True, help="形が変わらないことを確かめる作品の置き場(読むだけ)")
-    go.add_argument("--marks", type=Path, required=True)
-    go.add_argument("--state", type=Path, required=True, help="この回の作業ファイルの置き場")
+    go.add_argument("--budget", type=float, default=10500, help="この回の予算[秒]")
     go.add_argument("--no-merge", action="store_true", help="関門とレビューまでで止める(試運転)")
     args = parser.parse_args(argv)
-    return command_run(args)
+    if args.command == "pending":
+        return command_pending(args)
+    BUDGET = Budget(args.budget)
+    try:
+        # 作品は写しで測る: 直す前と後の間に本人が作品を保存しても、指紋の差に数えない。
+        with tempfile.TemporaryDirectory(prefix="duocad-autofix-models-") as copy:
+            args.models = Path(shutil.copytree(args.models, Path(copy) / "models"))
+            status, summary = command_run(args)
+    except Deferred as reason:
+        status, summary = "deferred", str(reason)
+    except Problem as reason:
+        status, summary = "problem", str(reason)
+    except Exception as error:  # noqa: BLE001  どこで落ちても結果の JSON を出す(ops が知らせを決める)
+        status, summary = "problem", f"{type(error).__name__}: {error}"
+    print(json.dumps({"status": status, "summary": summary}, ensure_ascii=False))
+    return 1 if status == "problem" else 0
 
 
 if __name__ == "__main__":

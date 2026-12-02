@@ -24,6 +24,9 @@ sys.path.insert(0, str(ROOT))
 
 from duocad import failure_log  # noqa: E402
 
+#: 再生の結果の最終行の頭。終了コード 1 は Python の異常終了とも重なるので、無人の修正(`tools/autofix.py`)はこの行で判定する。
+REPLAY_RESULT = "REPLAY_RESULT: "
+
 #: 印の置き場の既定。記録の置き場(安定版の data\ は書かない)と分け、開発用チェックアウトの git の外に置く。
 DEFAULT_MARKS = ROOT / "failures" / "marks.json"
 
@@ -97,8 +100,10 @@ def command_replay(args: argparse.Namespace) -> int:
         except Exception as error:  # noqa: BLE001
             same = type(error).__name__ == entry["error_type"] and str(error) == entry["message"]
             print(f"{'再現した' if same else '別の失敗になった'}({time.perf_counter() - started:.1f} 秒): {type(error).__name__}: {error}")
+            print(REPLAY_RESULT + ("same" if same else "different"))
             return 0 if same else 2
     print(f"再現しなかった(成功した。{time.perf_counter() - started:.1f} 秒)")
+    print(REPLAY_RESULT + "passed")
     return 1
 
 
