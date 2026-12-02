@@ -8,7 +8,7 @@ from typing import List, NamedTuple, Optional
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeFace
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.BRepTools import BRepTools
@@ -17,10 +17,12 @@ from OCP.ChFi3d import ChFi3d
 from OCP.ChFiDS import ChFiDS_TypeOfConcavity
 from OCP.GeomAbs import GeomAbs_SurfaceType
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED
+from OCP.ShapeAnalysis import ShapeAnalysis_FreeBounds
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.TopLoc import TopLoc_Location
-from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Quaternion, gp_Trsf, gp_Vec, gp_Vec2d
+from OCP.TopTools import TopTools_HSequenceOfShape
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Quaternion, gp_Trsf, gp_Vec, gp_Vec2d
 
 from . import (
     brep_geometry as _brep_geometry,
@@ -142,8 +144,9 @@ class Pocket(NamedTuple):
 def pockets(shape: TopoDS_Shape, edge_faces) -> List[Pocket]:
     """平面の底(同じ平面でつながる面の集まり)で、外周の辺がすべて立ち上がる壁につながるもの(カップ・止まり穴の底)ごとの内側。
 
-    外周に凸の辺がある底(板の上面・箱の面・端が抜けた溝の底)は空きの底ではない。底が同じ平面の面に割れていれば継ぎ目は
-    外周に数えず、割れた面ごとに内側を作る(床を2面に割ったカップで、空きを見落として内側に肉を残した。sol レビューの反例)。
+    外周に凸の辺がある底(板の上面・箱の面・端が抜けた溝の底)は空きの底ではない。外周は底の集まりの外側の輪で、面どうしの
+    継ぎ目と底の穴の縁は含まない。内側は外周の輪から1つ作る(割れた面ごとに作ると、底の辺を丸めるときに辺を含まない切れ端の
+    内側で必要な肉を削った。穴の縁が割れた面の外側の輪に入ると、下がる穴の壁で空きを見落とした。どちらも sol レビューの反例)。
     縁の高さは、外周に接する壁の、底の法線の向きの最も高い所。
     """
     found: List[Pocket] = []
@@ -156,40 +159,86 @@ def pockets(shape: TopoDS_Shape, edge_faces) -> List[Pocket]:
             continue
         region = coplanar_region(face, edge_faces)
         seen.extend(region)
-        walls = _rising_walls(region, edge_faces)
+        outline = _outline(region, edge_faces)
+        walls = []
+        for edge, member, others in outline:
+            if not others or not rising(edge, member, others[0]):
+                walls = []
+                break
+            walls.append(others[0])
         if not walls:
             continue
         normal, offset = plane
         top = _highest(walls, normal) - offset
         if top <= COPLANAR_TOLERANCE:
             continue
-        for member in region:
-            hull = BRepPrimAPI_MakePrism(_outer_only(member), normal.Multiplied(top)).Shape()
-            if _brep_geometry._overflow_volume(hull) < 0:
-                hull.Reverse()
-            box = Bnd_Box()
-            BRepBndLib.Add_s(hull, box)
-            found.append(Pocket(hull, box))
+        base = _outer_only(face) if len(region) == 1 else _loop_face([edge for edge, _, _ in outline], normal, offset)
+        if base is None:
+            continue
+        hull = BRepPrimAPI_MakePrism(base, normal.Multiplied(top)).Shape()
+        if _brep_geometry._overflow_volume(hull) < 0:
+            hull.Reverse()
+        box = Bnd_Box()
+        BRepBndLib.Add_s(hull, box)
+        found.append(Pocket(hull, box))
     return found
 
 
-def _rising_walls(region: list, edge_faces) -> list:
-    """底の面の集まりの外周(各面の外側の輪のうち、集まりの中の面どうしの継ぎ目でない辺)の向こうの面が全部立ち上がる壁なら、
-    その面。1つでも立ち上がらなければ空。"""
-    walls = []
+def _outline(region: list, edge_faces) -> list:
+    """底の面の集まりの外側の輪の辺ごとの (辺, その辺を持つ底の面, 底の外の隣の面)。
+
+    1面なら外側の輪。複数なら、集まりの外の面と接する辺(継ぎ目でない辺)を頂点でつないだ輪のうち、外接箱が最も大きいもの。
+    """
+    boundary = []
     for face in region:
-        edges = _brep_topology.indexed_map(BRepTools.OuterWire_s(TopoDS.Face_s(face)), TopAbs_EDGE)
-        for number in range(1, edges.Extent() + 1):
-            edge = TopoDS.Edge_s(edges.FindKey(number))
-            if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
-                continue
-            others = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
-            if any(other.IsSame(member) for other in others for member in region):
-                continue
-            if not others or not rising(edge, face, others[0]):
-                return []
-            walls.append(others[0])
-    return walls
+        loops = [BRepTools.OuterWire_s(TopoDS.Face_s(face))] if len(region) == 1 else [face]
+        for loop in loops:
+            edges = _brep_topology.indexed_map(loop, TopAbs_EDGE)
+            for number in range(1, edges.Extent() + 1):
+                edge = TopoDS.Edge_s(edges.FindKey(number))
+                if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+                    continue
+                others = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
+                if any(other.IsSame(member) for other in others for member in region):
+                    continue
+                boundary.append((edge, face, others))
+    if len(region) == 1 or not boundary:
+        return boundary
+    loops: List[list] = []
+    for item in boundary:
+        touching = [loop for loop in loops if any(_share_vertex(item[0], known[0]) for known in loop)]
+        merged = [item] + [known for loop in touching for known in loop]
+        loops = [loop for loop in loops if not any(loop is other for other in touching)] + [merged]
+    return max(loops, key=_extent)
+
+
+def _share_vertex(one, other) -> bool:
+    vertices = _brep_topology.indexed_map(other, TopAbs_VERTEX)
+    mine = _brep_topology.indexed_map(one, TopAbs_VERTEX)
+    return any(vertices.Contains(mine.FindKey(number)) for number in range(1, mine.Extent() + 1))
+
+
+def _extent(loop: list) -> float:
+    box = Bnd_Box()
+    for edge, _, _ in loop:
+        BRepBndLib.Add_s(edge, box)
+    return box.SquareExtent()
+
+
+def _loop_face(edges: list, normal: gp_Vec, offset: float) -> Optional[TopoDS_Shape]:
+    """辺の輪を、底の平面の上の穴の無い面にする。輪が1本にならなければ None。"""
+    # 外部の罠: 本体の辺のまま面を作ると、本体の辺に新しい平面の上の pcurve が増える(`_outer_only` と同じ)。写してから作る。
+    copied = BRepBuilderAPI_Copy(_brep_topology.compound(edges), True, False).Shape()
+    chained, wires = TopTools_HSequenceOfShape(), TopTools_HSequenceOfShape()
+    edges_of = _brep_topology.indexed_map(copied, TopAbs_EDGE)
+    for number in range(1, edges_of.Extent() + 1):
+        chained.Append(edges_of.FindKey(number))
+    ShapeAnalysis_FreeBounds.ConnectEdgesToWires_s(chained, 1.0e-7, True, wires)
+    if wires.Length() != 1:
+        return None
+    plane = gp_Pln(gp_Pnt(*(normal.Multiplied(offset).XYZ().Coord())), gp_Dir(normal))
+    made = BRepBuilderAPI_MakeFace(plane, TopoDS.Wire_s(wires.Value(1)), True)
+    return made.Face() if made.IsDone() else None
 
 
 def _highest(walls: list, normal: gp_Vec) -> float:

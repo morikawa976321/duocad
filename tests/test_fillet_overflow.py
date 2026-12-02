@@ -1015,3 +1015,54 @@ def test_a_cup_floor_split_into_two_faces_is_still_kept_empty():
     rounded = kernel.fillet_edges(split, {_cup_root(split, "A"): 7.0})["shape"]
 
     assert _filled_cavities(rounded)["B"] == pytest.approx(0.0, abs=1e-6)
+
+
+def _split_face(shape, face, edges):
+    from OCP.BRepFeat import BRepFeat_SplitShape
+
+    splitter = BRepFeat_SplitShape(shape)
+    for edge in edges:
+        splitter.Add(edge, TopoDS.Face_s(face))
+    splitter.Build()
+    return splitter.Shape()
+
+
+def _floor_near(shape, x: float, y: float, z: float):
+    return _brep_topology.face_of(shape, min(
+        (face for face in query.describe_faces(shape) if face["normal"][2] > 0.9 and abs(face["center"][2] - z) < 1e-6),
+        key=lambda face: math.hypot(face["center"][0] - x, face["center"][1] - y),
+    )["index"])
+
+
+def test_rounding_the_floor_edge_of_a_cup_whose_floor_is_split_keeps_the_whole_rounding():
+    """落ちたら: 割れた床の面ごとに内側を作り、底の辺を含まない切れ端の内側で丸めの肉を削る(割らない床と体積が変わる)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.gp import gp_Circ
+
+    cup = _boolean(BRepAlgoAPI_Cut, _cylinder(0.0, 0.0, 5.0, 5.0), _cylinder(0.0, 3.0, 4.0, 3.0))
+    seam = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(0, 0, 3), gp_Dir(0, 0, 1)), 2.0)).Edge()
+    volumes = []
+    for shape in (cup, _split_face(cup, _floor_near(cup, 0.0, 0.0, 3.0), [seam])):
+        floor_edge = next(edge["index"] for edge in query.describe_edges(shape)
+                          if abs(edge["start"][2] - 3.0) < 1e-6 and abs(math.hypot(*edge["start"][:2]) - 4.0) < 1e-6)
+        volumes.append(_brep_geometry.volume(kernel.fillet_edges(shape, {floor_edge: 3.0})["shape"]))
+
+    assert volumes[1] == pytest.approx(volumes[0], abs=1e-6)
+
+
+def test_a_cup_floor_with_a_hole_split_into_two_faces_is_still_kept_empty():
+    """落ちたら: 穴の縁が割れた床の面の外側の輪に入り、下がる穴の壁で空きを見落として、隣のカップの丸めの肉が内側に残る。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+
+    holed = _boolean(BRepAlgoAPI_Cut, _cup_stand(), BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, -7.4, -1), gp_Dir(0, 0, 1)), 1.0, 10.0).Shape())
+    z = _PLATE_TOP
+    split = _split_face(holed, _floor_near(holed, 0.0, -7.4, z), [
+        BRepBuilderAPI_MakeEdge(gp_Pnt(0, -15.4, z), gp_Pnt(0, -8.4, z)).Edge(),
+        BRepBuilderAPI_MakeEdge(gp_Pnt(0, -6.4, z), gp_Pnt(0, 0.6, z)).Edge(),
+    ])
+
+    rounded = kernel.fillet_edges(split, {_cup_root(split, "A"): 7.0})["shape"]
+
+    assert _filled_cavities(rounded)["B"] == pytest.approx(0.0, abs=1e-6)
