@@ -600,8 +600,7 @@ def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(
 
 
 def test_three_ellipse_rings_enveloped_at_r12_keep_every_ellipse(session: Session) -> None:
-    """同じ輪3つ(実データの値)を R=12, d=0 で包むと、縮める段が断片を引き残して面積 478.9 の形を黙って描いていた。
-    落ちたら、元の領域をはみ出した結果を捨てて別の経路で取り直す検算が効いていない。"""
+    """同じ輪3つ(実データの値)を R=12, d=0 で包む。落ちたら、縮める段が元の領域を削った結果を捨てて別の経路で取り直す検算が効いていない。"""
     sketch_id = session.sketch_create("XY")["sketch_id"]
     for cx, cy, inner, outer in [
         (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
