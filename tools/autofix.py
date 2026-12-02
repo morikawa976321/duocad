@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -197,10 +198,21 @@ def leaked_tokens(published_text: str, documents: Iterable[str]) -> List[str]:
     return sorted(token for token in secrets if token in published_text)
 
 
-def added_text(log_patch: str) -> str:
-    """`git log -p --format=%B` の出力のうち、公開される文字列(足した行とメッセージ)。消した行も途中のコミットに残るので含める。"""
-    return "\n".join(line[1:] if line.startswith(("+", "-")) else line for line in log_patch.splitlines()
-                     if not line.startswith(("+++", "---", "diff --git", "index ", "@@")))
+def added_text(messages: str, patch: str) -> str:
+    """公開される文字列: メッセージ(`git log --format=%B`)と、差分(`git log -p --format=`)のハンクの中の行。
+
+    消した行も途中のコミットに残るので含める。外すのはヘッダー(`diff --git` から最初の `@@` まで)だけ。
+    ハンクの中の `+++ x` は `++ x` を足した行なので、行頭の記号でヘッダーと見分けると取りこぼす。
+    """
+    kept, in_hunk = [messages], False
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk:
+            kept.append(line[1:])
+    return "\n".join(kept)
 
 
 def forbidden_files(numstat: str, added: Iterable[str]) -> List[str]:
@@ -257,10 +269,21 @@ def commits_are_ours(shas: Iterable[str], published: Iterable[str]) -> bool:
 # ------------------------------------------------------------------ 状態
 
 def read_json(path: Path, default):
+    """記録・エージェントの結果を読む(壊れていれば無いのと同じに扱う)。"""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
+
+
+def read_state(path: Path, default):
+    """印・公開済み・公開待ちを読む。無いときだけ既定値。壊れた状態から書き戻すと履歴を失うので、読めなければ止める。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError) as error:
+        raise Problem(f"状態のファイル {path.name} を読めない(直すまで毎回止める): {error}") from None
 
 
 def write_json(path: Path, value) -> None:
@@ -401,7 +424,7 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
         problems += [f"{path}: 既存の {name} を定義し直した" for name in redefined_names(git("show", f"{base}:{path}"), added_lines)]
     added = git("log", "--diff-filter=A", "--name-only", "--format=", f"{base}..HEAD").splitlines()
     problems += forbidden_files(git("log", "--numstat", "--format=", f"{base}..HEAD"), added)
-    published = added_text(git("log", "-p", "--format=%B", f"{base}..HEAD")) + "\n" + summary
+    published = added_text(git("log", "--format=%B", f"{base}..HEAD"), git("log", "-p", "--format=", f"{base}..HEAD")) + "\n" + summary
     problems += [f"作品データが公開されうる: {token}" for token in leaked_tokens(published, documents)]
     if problems:
         return problems
@@ -478,7 +501,7 @@ def settle(state: Path) -> Optional[dict]:
     公開待ちは push の前に書く。その SHA が origin/develop に入っていれば、公開済みの SHA と `fixed` の印を(何度でも同じ結果に)足す。
     入っていなければ push まで届かなかったので公開待ちを消す(記録は印の無いまま残り、翌日やり直す)。
     """
-    pending = read_json(state / "pending.json", None)
+    pending = read_state(state / "pending.json", None)
     if not pending:
         return None
     git("fetch", "-q", "origin")
@@ -488,9 +511,9 @@ def settle(state: Path) -> Optional[dict]:
         return None
     if reached != 0:  # 判定できない(git の異常終了)。消すと公開済みの SHA と印を取りこぼすので残して翌日やり直す
         raise Problem(f"公開待ち {pending['sha'][:8]} が develop に入ったか判定できない(exit {reached})")
-    published = read_json(state / "published.json", [])
+    published = read_state(state / "published.json", [])
     write_json(state / "published.json", published + [sha for sha in pending["shas"] if sha not in published])
-    marks = read_json(state / "marks.json", {})
+    marks = read_state(state / "marks.json", {})
     if marks.get(pending["fixed"], {}).get("status") != "fixed":
         marks[pending["fixed"]] = {"status": "fixed", "note": f"autofix {pending['run_id']} ({pending['sha'][:8]})", "date": time.strftime("%Y-%m-%d")}
         write_json(state / "marks.json", marks)
@@ -506,7 +529,7 @@ def publish_main(state: Path) -> Optional[tuple]:
         (state / "pending.json").unlink()
         return "merged-main", f"{pending['fixed']} は main に入っている"
     tip = git("rev-parse", "origin/develop")
-    if not commits_are_ours(git("rev-list", f"origin/main..{tip}").split(), read_json(state / "published.json", [])):
+    if not commits_are_ours(git("rev-list", f"origin/main..{tip}").split(), read_state(state / "published.json", [])):
         (state / "pending.json").unlink()
         return "merged-develop", f"{pending['fixed']} を develop へマージした。main との間に人の作業があるので main へは上げない"
     listed = run(["gh", "pr", "list", "--base", "main", "--head", "develop", "--state", "open", "--json", "number"], GIT_TIMEOUT)
@@ -549,7 +572,7 @@ def command_run(args: argparse.Namespace) -> tuple:
             return published_main
     elif (state / "pending.json").exists():
         raise Deferred("公開待ちがあるので試運転しない(公開待ちは通常の回が片付ける)")
-    marks = read_json(state / "marks.json", {})
+    marks = read_state(state / "marks.json", {})
     pending = unmarked(failure_dirs, marks)
     if not pending:
         return "idle", "まだ見ていない失敗は無い"
@@ -642,7 +665,7 @@ def command_run(args: argparse.Namespace) -> tuple:
 def command_pending(args: argparse.Namespace) -> int:
     state = Path(args.state)
     failure_dirs = [Path(d) for d in args.failures if Path(d, "records").exists()]
-    count = len(unmarked(failure_dirs, read_json(state / "marks.json", {}))) + (1 if (state / "pending.json").exists() else 0)
+    count = len(unmarked(failure_dirs, read_state(state / "marks.json", {}))) + (1 if (state / "pending.json").exists() else 0)
     print(count)
     return 0
 
@@ -661,7 +684,11 @@ def main(argv: Optional[list] = None) -> int:
     go.add_argument("--no-merge", action="store_true", help="関門とレビューまでで止める(試運転)")
     args = parser.parse_args(argv)
     if args.command == "pending":
-        return command_pending(args)
+        try:
+            return command_pending(args)
+        except Problem as reason:
+            print(reason, file=sys.stderr)
+            return 1
     BUDGET = Budget(args.budget)
     try:
         # 作品は写しで測る: 直す前と後の間に本人が作品を保存しても、指紋の差に数えない。

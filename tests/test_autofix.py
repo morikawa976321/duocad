@@ -54,10 +54,25 @@ def test_leaked_tokens() -> None:
 
 
 def test_added_text_keeps_removed_lines_and_messages() -> None:
-    log = "fix: 直す\n\nAutofix-Run: 1\n" + _diff("tests/t.py", "+a = 1", "-b = 2", " c = 3")
-    text = autofix.added_text(log)
+    text = autofix.added_text("fix: 直す\n\nAutofix-Run: 1\n", _diff("tests/t.py", "+a = 1", "-b = 2", " c = 3"))
     assert "a = 1" in text and "b = 2" in text and "fix: 直す" in text
     assert "+++ b/tests/t.py" not in text
+
+
+def test_added_text_keeps_added_lines_that_look_like_headers() -> None:
+    """落ちたら、`++ <ID>` や `-- <ID>` と書き足すだけで作品の ID が漏洩検査をすり抜ける。"""
+    patch = _diff("docs/x.md", "+++ entity-secret", "--- entity-other") + _diff("docs/y.md", "+@@ entity-third")
+    text = autofix.added_text("", patch)
+    assert "++ entity-secret" in text and "-- entity-other" in text and "@@ entity-third" in text
+    assert "b/docs/x.md" not in text
+
+
+def test_read_state_stops_on_broken_file(tmp_path) -> None:
+    """落ちたら、壊れた公開待ち・印を無いものとして上書きし、main へのマージと印を取りこぼす。"""
+    assert autofix.read_state(tmp_path / "missing.json", {}) == {}
+    (tmp_path / "pending.json").write_text("{broken", encoding="utf-8")
+    with pytest.raises(autofix.Problem):
+        autofix.read_state(tmp_path / "pending.json", None)
 
 
 def test_forbidden_files() -> None:
