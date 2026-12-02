@@ -209,7 +209,11 @@ def secrets_of(document_text: str) -> set:
     """記録した文書(本人の作品)にしか無い識別子・長い数値・名前。"""
     found = set(re.findall(r"\b(?:entity|sketch|body|param|plane)-[0-9a-f]{8,}\b", document_text))
     found |= set(re.findall(r"-?\d+\.\d{6,}", document_text))
-    for name in re.findall(r'"name"\s*:\s*"([^"]+)"', document_text):
+    for literal in re.findall(r'"name"\s*:\s*("(?:[^"\\]|\\.)*")', document_text):
+        try:
+            name = json.loads(literal)  # 名前はエスケープを解いた形で差分に出る(`\"`・`\uXXXX`)
+        except ValueError:
+            continue
         if re.fullmatch(r"(ボディ|スケッチ|Body|Sketch|body|sketch|XY|YZ|ZX|XZ)\s*\d*", name) or len(name) < 3:
             continue
         found.add(name)
@@ -529,9 +533,12 @@ def settle(state: Path) -> Optional[dict]:
     公開待ちは push の前に書く。その SHA が origin/develop に入っていれば、公開済みの SHA と `fixed` の印を(何度でも同じ結果に)足す。
     入っていなければ push まで届かなかったので公開待ちを消す(記録は印の無いまま残り、翌日やり直す)。
     """
-    pending = read_state(state / "pending.json", None)
-    if not pending:
+    if not (state / "pending.json").exists():
         return None
+    pending = read_state(state / "pending.json", None)
+    if not (isinstance(pending, dict) and isinstance(pending.get("sha"), str) and isinstance(pending.get("shas"), list)
+            and all(isinstance(pending.get(key), str) for key in ("fixed", "run_id", "title", "body"))):
+        raise Problem("公開待ち pending.json の中身が壊れている(直すまで毎回止める)")
     git("fetch", "-q", "origin")
     reached = run(["git", "merge-base", "--is-ancestor", pending["sha"], "origin/develop"], GIT_TIMEOUT).returncode
     if reached == 1:

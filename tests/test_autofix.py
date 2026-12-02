@@ -91,6 +91,20 @@ def test_touched_paths_sees_pure_rename_and_names(tmp_path) -> None:
     assert autofix.leaked_tokens("\n".join(paths), [document]) == ["entity-b9b8d2670462"]
 
 
+def test_leaked_tokens_decodes_escaped_names() -> None:
+    """落ちたら、引用符やエスケープを含む作品名がそのまま差分に書かれても漏洩検査を通る。"""
+    document = '{"name": "proto\\"alpha\\"", "bodies": [{"name": "\\u6b6f\\u30d6\\u30e9\\u30b7"}]}'
+    assert autofix.leaked_tokens('# proto"alpha" と 歯ブラシ', [document]) == ['proto"alpha"', "歯ブラシ"]
+
+
+@pytest.mark.parametrize("content", ["null", "{}", "[]", '{"sha": 1}'])
+def test_settle_stops_on_broken_pending(tmp_path, content: str) -> None:
+    """落ちたら、中身の壊れた公開待ちを無いものとして素通りし、main へのマージが二度と試されない。"""
+    (tmp_path / "pending.json").write_text(content, encoding="utf-8")
+    with pytest.raises(autofix.Problem):
+        autofix.settle(tmp_path)
+
+
 def test_read_state_stops_on_broken_file(tmp_path) -> None:
     """落ちたら、壊れた公開待ち・印を無いものとして上書きし、main へのマージと印を取りこぼす。"""
     assert autofix.read_state(tmp_path / "missing.json", {}) == {}
@@ -178,7 +192,8 @@ def test_settle_keeps_pending_unless_known_absent(tmp_path, monkeypatch, code: i
     """落ちたら、git が判定に失敗しただけで公開待ちを消し、main へのマージと印を取りこぼす。"""
     import subprocess
 
-    autofix.write_json(tmp_path / "pending.json", {"sha": "a" * 40, "shas": ["a" * 40], "fixed": "k", "run_id": "r"})
+    autofix.write_json(tmp_path / "pending.json",
+                       {"sha": "a" * 40, "shas": ["a" * 40], "fixed": "k", "run_id": "r", "title": "t", "body": "b"})
     monkeypatch.setattr(autofix, "git", lambda *args, **kw: "")
     monkeypatch.setattr(autofix, "run", lambda command, timeout, **kw: subprocess.CompletedProcess(command, code, "", ""))
     if code == 128:
