@@ -67,6 +67,30 @@ def test_added_text_keeps_added_lines_that_look_like_headers() -> None:
     assert "b/docs/x.md" not in text
 
 
+def test_touched_paths_sees_pure_rename_and_names(tmp_path) -> None:
+    """落ちたら、守るファイルを内容を変えずに改名する直しや、作品の ID をファイル名に入れる直しが関門を通る。"""
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
+                              capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    git("init", "-q")
+    (tmp_path / "CLAUDE.md").write_text("rules\n" * 20, encoding="utf-8")
+    git("add", "CLAUDE.md")
+    git("commit", "-q", "-m", "base")
+    git("mv", "CLAUDE.md", "PROJECT.md")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_entity-b9b8d2670462.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "tests")
+    git("commit", "-q", "-m", "change")
+    paths = autofix.touched_paths(git("log", "--name-status", "-z", "-M", "--format=", "HEAD~1..HEAD"))
+    assert set(paths) == {"CLAUDE.md", "PROJECT.md", "tests/test_entity-b9b8d2670462.py"}
+    assert autofix.protected_changes("", paths) == ["CLAUDE.md: 守るファイル"]
+    document = '{"id": "entity-b9b8d2670462"}'
+    assert autofix.leaked_tokens("\n".join(paths), [document]) == ["entity-b9b8d2670462"]
+
+
 def test_read_state_stops_on_broken_file(tmp_path) -> None:
     """落ちたら、壊れた公開待ち・印を無いものとして上書きし、main へのマージと印を取りこぼす。"""
     assert autofix.read_state(tmp_path / "missing.json", {}) == {}

@@ -153,16 +153,42 @@ def git(*args: str, check: bool = True) -> str:
 
 # ------------------------------------------------------------------ 判定(テストあり)
 
-def protected_changes(diff: str) -> List[str]:
-    """差分のうち公開しない変更: 守るファイル・許容の定数・判定条件を外す行・既存テストの書き換え・テストを飛ばす印。"""
-    found: List[str] = []
+def _protected(path: str) -> bool:
+    return (any(path == p or (p.endswith("/") and path.startswith(p)) for p in PROTECTED_PATHS)
+            or path.rsplit("/", 1)[-1] in (".gitignore", ".gitattributes", "conftest.py"))
+
+
+def touched_paths(name_status: str) -> List[str]:
+    """`git log --name-status -z --format=` の出力から、足した・変えた・消したファイルと、改名・複写の前後のパス。
+
+    外部の罠: 内容を変えない改名は差分本文に `---`/`+++` が出ないので、差分本文だけでは守るファイルの改名を見落とす。
+    """
+    tokens = [token.strip("\n") for token in name_status.split("\0")]
+    paths: List[str] = []
+    index = 0
+    while index < len(tokens):
+        status = tokens[index]
+        index += 1
+        if not re.fullmatch(r"[ACDMRTUXB]\d*", status):
+            continue
+        width = 2 if status[0] in "RC" else 1
+        paths += [path for path in tokens[index:index + width] if path]
+        index += width
+    return paths
+
+
+def protected_changes(diff: str, paths: Iterable[str] = ()) -> List[str]:
+    """差分のうち公開しない変更: 守るファイル・許容の定数・判定条件を外す行・既存テストの書き換え・テストを飛ばす印。
+
+    `paths` は `touched_paths` の結果(改名の前後を含む)。
+    """
+    found: List[str] = [f"{path}: 守るファイル" for path in paths if _protected(path)]
     current = None
     for line in diff.splitlines():
         if line.startswith(("+++ b/", "--- a/")):
             path = line[6:]
             current = path
-            if (any(path == p or (p.endswith("/") and path.startswith(p)) for p in PROTECTED_PATHS)
-                    or path.rsplit("/", 1)[-1] in (".gitignore", ".gitattributes", "conftest.py")):
+            if _protected(path):
                 found.append(f"{path}: 守るファイル")
             continue
         if line.startswith(("+++", "---")):
@@ -417,7 +443,8 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
             problems.append(f"{sha[:8]} に `{TRAILER}: {run_id}` の行が無い")
         if len(git("rev-list", "--parents", "-1", sha).split()) != 2:
             problems.append(f"{sha[:8]} はマージコミット")
-    problems += [f"守る変更: {item}" for item in protected_changes(git("diff", f"{base}..HEAD"))]
+    paths = touched_paths(git("log", "--name-status", "-z", "-M", "--format=", f"{base}..HEAD"))
+    problems += [f"守る変更: {item}" for item in protected_changes(git("diff", f"{base}..HEAD"), paths)]
     for path in git("diff", "--name-only", "--diff-filter=M", f"{base}..HEAD", "--", "tests/").splitlines():
         added_lines = [line[1:] for line in git("diff", f"{base}..HEAD", "--", path).splitlines()
                        if line.startswith("+") and not line.startswith("+++")]
@@ -425,6 +452,7 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
     added = git("log", "--diff-filter=A", "--name-only", "--format=", f"{base}..HEAD").splitlines()
     problems += forbidden_files(git("log", "--numstat", "--format=", f"{base}..HEAD"), added)
     published = added_text(git("log", "--format=%B", f"{base}..HEAD"), git("log", "-p", "--format=", f"{base}..HEAD")) + "\n" + summary
+    published += "\n" + "\n".join(paths)  # ファイル名も公開される
     problems += [f"作品データが公開されうる: {token}" for token in leaked_tokens(published, documents)]
     if problems:
         return problems
@@ -615,17 +643,20 @@ def command_run(args: argparse.Namespace) -> tuple:
     if not isinstance(result, dict):
         raise Problem(f"エージェントが結果を書かなかった(ログ {work / 'agent-fix.log'})")
     keys = {entry["key"]: (directory, entry) for directory, entry, _ in candidates}
+    fixed = result.get("fixed")
+    if fixed and fixed not in keys:
+        raise Problem(f"エージェントが候補に無い記録を直したと言った: {fixed}")
+    if fixed and any(isinstance(mark, dict) and mark.get("key") == fixed for mark in result.get("marks", []) or []):
+        # 直しが関門で止まっても印が残り、翌日から候補に戻らなくなる
+        raise Problem(f"エージェントが {fixed} を直したと言いつつ印も付けた(ブランチ {branch})")
     for mark in result.get("marks", []) or []:
         if isinstance(mark, dict) and mark.get("status") in ("expected", "wontfix") and mark.get("key") in keys:
             marks[mark["key"]] = {"status": mark["status"], "note": f"autofix {run_id}: {str(mark.get('note', ''))[:200]}", "date": time.strftime("%Y-%m-%d")}
     write_json(state / "marks.json", marks)
-    fixed = result.get("fixed")
     if not fixed:
         if git("rev-list", f"{base}..HEAD"):
             raise Problem(f"エージェントが直さなかったと言いつつコミットを残した(ブランチ {branch})")
         return "idle", "直すものは無かった: " + str(result.get("summary", ""))[:300]
-    if fixed not in keys:
-        raise Problem(f"エージェントが候補に無い記録を直したと言った: {fixed}")
     target = keys[fixed]
     others = [(directory, key) for key, (directory, _) in keys.items() if key != fixed]
 
