@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
 
@@ -419,6 +420,9 @@ def write_json(path: Path, value) -> None:
     temporary.replace(path)
 
 
+_RECORD_TEXTS = ("verb", "kind", "message", "error_type", "document")  # duocad/failure_log.py が書き、tools/failures.py の再生が読む項目
+
+
 def records(failure_dirs: List[Path]) -> List[tuple]:
     """記録を読む。読めない・形の崩れた記録があれば止める(黙って外すと、その記録は数えられず二度と処理されない)。"""
     found, broken = [], []
@@ -426,7 +430,9 @@ def records(failure_dirs: List[Path]) -> List[tuple]:
         for path in sorted((directory / "records").glob("*.json")):
             entry = read_json(path, None)
             if (isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"]
-                    and all(isinstance(entry.get(field), str) for field in ("verb", "kind", "message"))):
+                    and all(isinstance(entry.get(field), str) for field in _RECORD_TEXTS)
+                    and isinstance(entry.get("args"), dict) and isinstance(entry.get("selection"), list)
+                    and isinstance(entry.get("phases"), list) and entry["phases"]):
                 found.append((directory, entry))
             else:
                 broken.append(str(path))
@@ -441,14 +447,18 @@ def unmarked(failure_dirs: List[Path], marks: dict) -> List[tuple]:
 
 
 def all_documents(failure_dirs: List[Path]) -> List[str]:
-    texts = []
+    """漏洩検査の照合元: 記録した文書と、記録そのもの(失敗した操作の引数・選択は文書に無い値でありうる)。
+
+    読めない文書があれば止める(照合元が欠けたまま検査すると、その作品の値を見逃す)。
+    """
+    texts = [json.dumps(entry, ensure_ascii=False) for _, entry in records(failure_dirs)]
     for directory in failure_dirs:
         for path in (directory / "documents").glob("*.json.gz"):
             try:
                 with gzip.open(path, "rt", encoding="utf-8") as handle:
                     texts.append(handle.read())
-            except OSError:
-                continue
+            except (OSError, EOFError, ValueError, zlib.error) as error:
+                raise Problem(f"記録した文書 {path.name} を読めない(漏洩の検査ができない): {error}") from None
     return texts
 
 

@@ -112,6 +112,30 @@ def test_records_stop_on_broken_record(tmp_path, content: str) -> None:
         autofix.records([tmp_path])
 
 
+def _record(**changes) -> dict:
+    entry = {"key": "k", "kind": "kernel", "verb": "fillet", "args": {"radius": 13.1234567891}, "selection": [],
+             "phases": ["apply"], "error_type": "KernelFailure", "message": "m", "document": "d"}
+    entry.update(changes)
+    return entry
+
+
+@pytest.mark.parametrize("missing", ["document", "selection", "phases", "error_type", "args"])
+def test_records_stop_on_missing_field(tmp_path, missing: str) -> None:
+    """落ちたら、再生できない記録を受け付け、印があれば件数 0 で黙って終わる。"""
+    entry = _record()
+    del entry[missing]
+    autofix.write_json(tmp_path / "records" / "k.json", entry)
+    with pytest.raises(autofix.Problem):
+        autofix.records([tmp_path])
+
+
+def test_all_documents_include_record_args(tmp_path) -> None:
+    """落ちたら、文書に無い失敗の引数(作品由来の値)を回帰テストに写しても漏洩検査を通る。"""
+    autofix.write_json(tmp_path / "records" / "k.json", _record())
+    documents = autofix.all_documents([tmp_path])
+    assert autofix.leaked_tokens("radius = 13.1234567891", documents) == ["13.1234567891"]
+
+
 @pytest.mark.parametrize("content", ['{"k": null}', '{"k": {"status": "garbage"}}', '["k"]'])
 def test_read_marks_stops_on_broken_marks(tmp_path, content: str) -> None:
     """落ちたら、崩れた印を「印あり」と数え、その記録が二度と処理されず知らせも出ない。"""
