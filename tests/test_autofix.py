@@ -95,9 +95,25 @@ def test_leaked_tokens_decodes_escaped_names() -> None:
     """落ちたら、引用符やエスケープを含む作品名がそのまま差分に書かれても漏洩検査を通る。"""
     document = '{"name": "proto\\"alpha\\"", "bodies": [{"name": "\\u6b6f\\u30d6\\u30e9\\u30b7"}]}'
     assert autofix.leaked_tokens('# proto"alpha" と 歯ブラシ', [document]) == ['proto"alpha"', "歯ブラシ"]
+    assert autofix.leaked_tokens('name = "proto\\"alpha\\""', [document]) == ['proto"alpha"']
+    assert autofix.leaked_tokens('name = "\\u6b6f\\u30d6\\u30e9\\u30b7"', [document]) == ["歯ブラシ"]
 
 
-@pytest.mark.parametrize("content", ["null", "{}", "[]", '{"sha": 1}'])
+@pytest.mark.parametrize("head, ok", [
+    ("def test_a():\n    assert f()\n\n\ndef test_new():\n    assert g()\n", True),
+    ("def test_a():\n    assert f()\n\n# 新しい検査\ndef test_new():\n    pass\n", True),
+    ("def test_a():\n    return\n    assert f()\n", False),
+    ("def test_a():\n    assert f()\n    return\n", False),
+    ("def test_a():\n    assert f()\n# c\n    return\n", False),
+    ("def test_a():\n    assert f() or True\n", False),
+])
+def test_appended_only(head: str, ok: bool) -> None:
+    """落ちたら、既存のテストの中に return を挟むなど、削除も skip も使わずに既存の検査を止める直しが関門を通る。"""
+    assert (autofix.appended_only("def test_a():\n    assert f()\n", head) is None) is ok
+
+
+@pytest.mark.parametrize("content", ["null", "{}", "[]", '{"sha": 1}',
+                                     '{"sha": "a", "shas": [], "fixed": "k", "run_id": "r", "title": "t", "body": "b"}'])
 def test_settle_stops_on_broken_pending(tmp_path, content: str) -> None:
     """落ちたら、中身の壊れた公開待ちを無いものとして素通りし、main へのマージが二度と試されない。"""
     (tmp_path / "pending.json").write_text(content, encoding="utf-8")

@@ -225,7 +225,31 @@ def leaked_tokens(published_text: str, documents: Iterable[str]) -> List[str]:
     secrets = set()
     for text in documents:
         secrets |= secrets_of(text)
-    return sorted(token for token in secrets if token in published_text)
+    return sorted(token for token in secrets if any(form in published_text for form in _written_forms(token)))
+
+
+def _written_forms(token: str) -> set:
+    """コードや JSON に写したときの書き方(引用符・非 ASCII のエスケープ)。難読化までは追わない(レビューが見る)。"""
+    forms = {token, json.dumps(token)[1:-1], json.dumps(token, ensure_ascii=False)[1:-1], repr(token)[1:-1],
+             token.encode("unicode_escape").decode("ascii")}
+    return {form for form in forms if form}
+
+
+def appended_only(base_text: str, head_text: str) -> Optional[str]:
+    """既存のテストファイルへの変更が、元の内容を1文字も変えずに末尾へ足しただけか。違えば理由。
+
+    末尾に字下げした行を足すと最後の関数の続きになるので、足した部分の最初の文(空行・コメントを除く)は字下げしていないこと。
+    """
+    kept = base_text.rstrip("\n")
+    if not head_text.startswith(kept):
+        return "既存のテストを書き換えた(末尾に足す以外の変更)"
+    rest = head_text[len(kept):]
+    if rest and not rest.startswith("\n"):
+        return "既存の最後の行に書き足した"
+    first = next((line for line in rest.splitlines() if line.strip() and not line.lstrip().startswith("#")), "")
+    if first[:1].isspace():
+        return "既存の最後の関数・クラスの続きに書き足した"
+    return None
 
 
 def added_text(messages: str, patch: str) -> str:
@@ -452,7 +476,11 @@ def gates(base: str, run_id: str, summary: str, target: tuple, others: List[tupl
     for path in git("diff", "--name-only", "--diff-filter=M", f"{base}..HEAD", "--", "tests/").splitlines():
         added_lines = [line[1:] for line in git("diff", f"{base}..HEAD", "--", path).splitlines()
                        if line.startswith("+") and not line.startswith("+++")]
-        problems += [f"{path}: 既存の {name} を定義し直した" for name in redefined_names(git("show", f"{base}:{path}"), added_lines)]
+        base_text = git("show", f"{base}:{path}")
+        problems += [f"{path}: 既存の {name} を定義し直した" for name in redefined_names(base_text, added_lines)]
+        appended = appended_only(base_text, git("show", f"HEAD:{path}"))
+        if appended:
+            problems.append(f"{path}: {appended}")
     added = git("log", "--diff-filter=A", "--name-only", "--format=", f"{base}..HEAD").splitlines()
     problems += forbidden_files(git("log", "--numstat", "--format=", f"{base}..HEAD"), added)
     published = added_text(git("log", "--format=%B", f"{base}..HEAD"), git("log", "-p", "--format=", f"{base}..HEAD")) + "\n" + summary
@@ -537,6 +565,7 @@ def settle(state: Path) -> Optional[dict]:
         return None
     pending = read_state(state / "pending.json", None)
     if not (isinstance(pending, dict) and isinstance(pending.get("sha"), str) and isinstance(pending.get("shas"), list)
+            and all(isinstance(sha, str) for sha in pending["shas"]) and pending["sha"] in pending["shas"]
             and all(isinstance(pending.get(key), str) for key in ("fixed", "run_id", "title", "body"))):
         raise Problem("公開待ち pending.json の中身が壊れている(直すまで毎回止める)")
     git("fetch", "-q", "origin")
