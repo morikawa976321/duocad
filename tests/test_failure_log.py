@@ -92,3 +92,29 @@ def test_volume_bounds(mode: str, after: float, ok: bool) -> None:
     else:
         with pytest.raises(brep_checks.KernelFailure):
             brep_checks._require_volume_bounds(mode, 100.0, 50.0, after, mode)
+
+
+def test_a_failed_preview_is_kept_once_as_a_preview(tmp_path) -> None:
+    """同期のプレビューは中で確定の口を通る。落ちたら、1回のプレビューが確定の失敗としても数えられ、再生が確定の経路を通る。"""
+    session, body = _cube(tmp_path)
+    select(session, [{"body": body.id, "kind": "edge", "index": 1}])
+    with pytest.raises(ValueError):
+        session.preview("fillet", {"radius": SIDE * 5})
+    records = failure_log.load_records(tmp_path / "failures")
+    assert [(r["count"], r["phases"]) for r in records] == [(1, ["preview"])]
+
+
+def test_revolving_a_rational_bspline_ellipse_passes_the_pappus_check() -> None:
+    """有理 B スプラインで表した楕円(半径 5・2、中心が軸から 10)を 360° 回す。落ちたら、既定の積分の誤差(面積・体積とも 0.4%)を
+    パップスの検算が壊れた形と取り違えて、正しい回転体を断っている。"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.Geom import Geom_Ellipse
+    from OCP.GeomConvert import GeomConvert
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    from duocad import kernel_extrude
+
+    curve = GeomConvert.CurveToBSplineCurve_s(Geom_Ellipse(gp_Ax2(gp_Pnt(0, 10, 0), gp_Dir(0, 0, 1)), 5.0, 2.0))
+    wire = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(curve).Edge()).Wire()
+    face = BRepBuilderAPI_MakeFace(wire, True).Face()
+    kernel_extrude.revolve_regions([face], (0, 0, 0), (1, 0, 0), (0, 0, 1), 360.0, "new")

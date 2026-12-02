@@ -431,6 +431,22 @@ def _face_props(face: Any) -> tuple:
     return props.Mass(), (centre.X(), centre.Y(), centre.Z())
 
 
+def _face_props_eps(face: Any) -> tuple:
+    """(面積, 重心)を Eps 付きの適応積分で。既定の積分は有理 B スプラインの楕円で囲んだ面の面積を 0.4% 外す
+    (半径 5・2 の楕円で 31.2803、正しくは 31.4159。実測)。"""
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(TopoDS.Face_s(face), props, _ADAPTIVE_VOLUME_EPS)
+    centre = props.CentreOfMass()
+    return props.Mass(), (centre.X(), centre.Y(), centre.Z())
+
+
+def _volume_eps(shape: Any) -> float:
+    """体積を Eps 付きの適応積分で(`_face_props_eps` と揃えて比べる側)。"""
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props, _ADAPTIVE_VOLUME_EPS)
+    return props.Mass()
+
+
 def _bounding_box(faces: List[dict]) -> dict:
     """三角形の節点から境界箱を作る(カメラ合わせ用)。面が無ければ原点の退化した箱。"""
     lows = [float("inf")] * 3

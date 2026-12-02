@@ -863,9 +863,13 @@ class Session:
                 self.view.return_kept_faces(body_id, original, shape, (deviation, angular), sources)
 
         def recorded() -> dict:
+            # verb が通った後の三角形分割で落ちると写しは verb を掛けた後の文書なので、掛ける前の操作ログと選択へ戻してから残す
+            log, items = twin.log._snapshot(), list(twin.selection.items)
             try:
                 return run()
             except BaseException as error:
+                twin.log._restore(log)
+                twin.selection.items = items
                 failure_log.record(self.failures_dir, phase="preview", verb=verb, args=values, document=twin, error=error)
                 raise
 
@@ -915,7 +919,8 @@ class Session:
         try:
             extra = function(self.document, **(args or {}))
         except BaseException as error:
-            failure_log.record(self.failures_dir, phase="apply", verb=verb, args=args, document=self.document, error=error)
+            if self._suppress_events == 0:  # プレビューの中の確定は `preview` が1回だけ残す
+                failure_log.record(self.failures_dir, phase="apply", verb=verb, args=args, document=self.document, error=error)
             raise
         # プレビューが先に計算した結果を確定が使い回すので、ここは再生の費用より小さく出る(足りない分は、次に開いたときの再生で測り直される)。
         self._build_seconds += time.perf_counter() - started

@@ -31,10 +31,7 @@ VOLUME_BOUNDS_RTOL = 1e-5
 def _require_volume_bounds(
     mode: str, volume_target: float, volume_tool: float, volume_after: float, label: str, context: str = ""
 ) -> None:
-    """和(`union`・`join`・`fuse`)・差(`cut`)・積(`intersect`・`common`)の結果の体積が、入力の体積から決まる範囲に入るか。
-
-    和は「大きい方以上、合計以下」、差は「相手を全部引いた量以上、元以下」、積は「小さい方以下」。外れたら `KernelFailure`。
-    """
+    """和・差・積の結果の体積が、入力の体積から取りうる範囲にあるか(外れたら `KernelFailure`)。"""
     if mode in ("union", "join", "fuse"):
         low, high = max(volume_target, volume_tool), volume_target + volume_tool
     elif mode == "cut":

@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -115,7 +116,7 @@ def _write(directory: Path, *, phase: str, verb: str, args: dict, document: Any,
         documents.mkdir(parents=True, exist_ok=True)
         stored = documents / f"{digest}.json.gz"
         if not stored.exists():
-            temporary = stored.with_suffix(".tmp")
+            temporary = _temporary(stored)
             with gzip.open(temporary, "wt", encoding="utf-8") as handle:
                 handle.write(text)
             temporary.replace(stored)
@@ -146,10 +147,16 @@ def _write(directory: Path, *, phase: str, verb: str, args: dict, document: Any,
                 "last_seen": now,
                 "count": 1,
             }
-        temporary = target.with_suffix(".tmp")
+        temporary = _temporary(target)
         temporary.write_text(json.dumps(entry, ensure_ascii=False, indent=2, default=repr), encoding="utf-8")
         temporary.replace(target)
     return target
+
+
+def _temporary(target: Path) -> Path:
+    """書き換え中の一時ファイル。プロセスとスレッドごとに名前を分ける(同じ置き場を2つのサーバが使っても書き込みが衝突しない。
+    回数の更新はプロセスをまたいで失われうるが、記録そのものは残る)。"""
+    return target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
 def load_records(directory: Path) -> list:

@@ -762,12 +762,13 @@ def revolve_regions(
 def _require_pappus(profile: Any, solid: Any, origin: "gp_Pnt", direction: "gp_Dir", sweep: float, position: int) -> None:
     """回転体の体積が パップスの定理(回した角度 × 面積 × 重心から軸までの距離)と合うか。外れたら `KernelFailure`。
 
-    軸の片側だけの面なので(`_require_one_side_of_axis`)、定理はそのまま成り立つ。
+    軸の片側だけの面なので(`_require_one_side_of_axis`)、定理はそのまま成り立つ。両辺とも Eps 付きの積分で求める: 既定の積分は
+    有理 B スプラインの楕円の面積も、それを回した回転体の体積も 0.4% 外す(半径 5・2 の楕円を 360° 回して 1982.04、正しくは 1973.92。実測)。
     """
-    area, centroid = _brep_geometry._face_props(profile)
+    area, centroid = _brep_geometry._face_props_eps(profile)
     offset = gp_Vec(origin, gp_Pnt(*centroid))
     expected = sweep * area * offset.Crossed(gp_Vec(direction)).Magnitude()
-    actual = _brep_geometry.volume(solid)
+    actual = _brep_geometry._volume_eps(solid)
     if abs(actual - expected) > _brep_checks.VOLUME_BOUNDS_RTOL * expected:
         raise _brep_checks.KernelFailure(
             f"revolving region #{position} returned volume {actual:.6g}, but the theorem of Pappus gives {expected:.6g}"
