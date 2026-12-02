@@ -226,7 +226,22 @@ def leaked_tokens(published_text: str, documents: Iterable[str]) -> List[str]:
     secrets = set()
     for text in documents:
         secrets |= secrets_of(text)
+    published_text += "\n" + "\n".join(_decoded_literals(published_text))
     return sorted(token for token in secrets if any(form in published_text for form in _written_forms(token)))
+
+
+def _decoded_literals(text: str) -> List[str]:
+    """行の中の文字列リテラルを、エスケープ(引用符・`\\uXXXX` の組み合わせを含む)を解いた形にしたもの。"""
+    decoded = []
+    for line in text.splitlines():
+        for match in re.finditer(r"""(['"])((?:\\.|(?!\1).)*)\1""", line):
+            try:
+                value = ast.literal_eval(match.group(0))
+            except (ValueError, SyntaxError):
+                continue
+            if isinstance(value, str) and value != match.group(2):
+                decoded.append(value)
+    return decoded
 
 
 def _written_forms(token: str) -> set:
@@ -405,12 +420,18 @@ def write_json(path: Path, value) -> None:
 
 
 def records(failure_dirs: List[Path]) -> List[tuple]:
-    found = []
+    """記録を読む。読めない・形の崩れた記録があれば止める(黙って外すと、その記録は数えられず二度と処理されない)。"""
+    found, broken = [], []
     for directory in failure_dirs:
         for path in sorted((directory / "records").glob("*.json")):
             entry = read_json(path, None)
-            if isinstance(entry, dict) and entry.get("key"):
+            if (isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"]
+                    and all(isinstance(entry.get(field), str) for field in ("verb", "kind", "message"))):
                 found.append((directory, entry))
+            else:
+                broken.append(str(path))
+    if broken:
+        raise Problem("読めない・形の崩れた失敗の記録がある(直すか消すまで毎回止める): " + ", ".join(broken[:5]))
     return found
 
 

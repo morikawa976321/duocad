@@ -99,6 +99,17 @@ def test_leaked_tokens_decodes_escaped_names() -> None:
     assert autofix.leaked_tokens('name = "\\u6b6f\\u30d6\\u30e9\\u30b7"', [document]) == ["歯ブラシ"]
     owner = '{"name": "owner\'s part"}'
     assert autofix.leaked_tokens("name = 'owner\\'s part'", [owner]) == ["owner's part"]
+    mixed = '{"name": "owner\'s 部品"}'
+    assert autofix.leaked_tokens("name = 'owner\\'s \\u90e8\\u54c1'", [mixed]) == ["owner's 部品"]
+
+
+@pytest.mark.parametrize("content", ["{broken", "[]", '{"key": "k"}', '{"key": "", "verb": "v", "kind": "k", "message": "m"}'])
+def test_records_stop_on_broken_record(tmp_path, content: str) -> None:
+    """落ちたら、壊れた記録を黙って外し、件数 0 で正常に終わって知らせも出ない。"""
+    (tmp_path / "records").mkdir()
+    (tmp_path / "records" / "a.json").write_text(content, encoding="utf-8")
+    with pytest.raises(autofix.Problem):
+        autofix.records([tmp_path])
 
 
 @pytest.mark.parametrize("content", ['{"k": null}', '{"k": {"status": "garbage"}}', '["k"]'])
