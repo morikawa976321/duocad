@@ -69,3 +69,24 @@ Eps 付きの積分で求める(既定の積分は有理 B スプラインの楕
 3. 再現したものから直す候補を選ぶ。直したら最小の図形で回帰テストを1つ足し、`mark --status fixed` を付ける。
    入力の断りが混ざっていたら `expected`、直さないと決めたら `wontfix`。
 4. 印は `--marks`(既定は開発用チェックアウトの `failures/marks.json`)に置く。安定版の `data\` には書かない。
+
+## 無人の修正(2026-12-02 本人決定)
+
+上の定期の確認を、PR のマージまで無人で回す。毎日 04:00 の ops-daily の最後の工程(`C:\Users\tm976\mf\ops\duocad-autofix.ps1`)が、
+専用の clone `C:\Users\tm976\mf\duocad-autofix`(本体のチェックアウトとは別。ワークツリーではない)の中で `tools/autofix.py run` を呼ぶ。
+**判断は AI、合否は機械**: 直すのはエージェント `duocad-autofix`(`~/.claude/agents/duocad-autofix.md`。Sonnet・xhigh は本人指定)で、
+マージするかは下の関門とレビューで決まる。develop → main も自動でマージする(本人決定)。
+
+1. まだ印の無い記録を最新の develop で再生し、通ったものに `fixed` の印を付ける。何も無ければここで終わる(Claude を起動しない)。
+2. 安定版の `data\models` の全作品の形の指紋(`tools/replay_fingerprint.py`)を取る。
+3. エージェントが記録を分け(入力の断りは `expected`、直さないものは `wontfix`)、回数の最も多い1種類だけを直して回帰テストを1つ足す。
+4. 関門(1つでも落ちたら止める): 守るファイル・許容の定数・テストの削除に触れていない / 足した行に記録の文書の ID・長い数値・名前が無い /
+   全テスト / 直した記録の再生が通る / ほかの記録の再生が打ち切り・異常終了にならない / 作品の指紋が一致する / web のビルドと常設の smoke。
+5. レビュー(`cursor-role.cmd review`、composer)。重い指摘があれば、関門の理由と合わせてエージェントに1回だけ直させ、4・5をやり直す。
+6. 最新の develop に載せ直して push する。`origin/main..origin/develop` が全部この仕組みのコミット(`Autofix-Run:` の行を持つ)なら、
+   develop → main の PR を作ってマージする。人の作業が混ざっていたら main へは上げない(develop までで止める)。
+
+印と作業ファイルは `C:\Users\tm976\mf\ops\state\duocad-autofix\`。止めた回は ops が monocore の inbox へ知らせ、直しは `autofix/<時刻>` の
+ブランチに残る。マージした回も inbox へ1行知らせる。安定版には、本人が画面の更新ボタンを押すまで届かない。
+
+試運転は `--no-merge`(関門とレビューまで通して、push もマージもしない)。
