@@ -234,6 +234,9 @@ def _measure_item(session: Any, ref: dict, kind: str) -> tuple[dict, Union[Measu
             # `describe_faces` の `center`(曲面では UV 範囲の中点)ではなく面積重心を渡す。AI が重心の位置決めに読む値。
             "center": query.face_centroid(body.shape, int(ref["index"])),
         }
+        radius = _brep_geometry.face_radius(body.shape, int(ref["index"]))
+        if radius is not None:
+            item["radius"] = radius
         if described["kind"] != "plane":
             return item, (
                 f"面 {ref['index']} は平面ではない({described['kind']})。平面として測れるのは平らな面だけ"
