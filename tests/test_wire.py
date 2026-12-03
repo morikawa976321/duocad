@@ -192,3 +192,22 @@ def test_an_operation_sends_only_the_end_of_the_log() -> None:
     restored = [payload for payload in client.payloads if payload["type"] == "state"]
     assert len(restored[-2]["state"]["log"]) == before + 1
     assert restored[-1]["state"]["log"] == session.state_meta()["log"]
+
+
+def test_triangles_restored_from_a_snapshot_travel_as_the_same_bytes_as_plain_lists() -> None:
+    """スナップショットから戻した三角形(配信の生バイトを添えた `PackedList`)は、ふつうの list と同じフレームになる。
+    添えたバイトが list の中身と合わなくなれば(書き換え)、list から作り直す。"""
+    from duocad import document_snapshot
+
+    faces = [
+        {"index": 1, "kind": "plane", "area": 1.5, "centroid": [1.0, 2.0, 3.0], "normal": [0.0, 0.0, 1.0],
+         "positions": [0.1, 1 / 3, 2 / 3, 1e-9, 5.0, 6.0, 7.0, 8.0, 9.0], "indices": [0, 1, 2]},
+    ]
+    restored = document_snapshot.unpack_faces(document_snapshot.pack_faces(faces))
+    assert getattr(restored[0]["positions"], "wire", None), "生バイトを添えて戻る"
+    plain = [dict(face, positions=list(face["positions"]), indices=list(face["indices"])) for face in restored]
+    assert wire.encode({"faces": restored}) == wire.encode({"faces": plain})
+
+    restored[0]["indices"].append(2)  # 書き換えると添えたバイトの長さが合わない
+    plain[0]["indices"].append(2)
+    assert wire.encode({"faces": restored}) == wire.encode({"faces": plain})

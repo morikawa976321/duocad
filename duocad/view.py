@@ -8,9 +8,11 @@
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import math
+import time
 from array import array
 from collections import OrderedDict
 from typing import Any, Callable, Optional
@@ -128,6 +130,35 @@ class _FaceTessellations:
         #: まだ警告していない取れなかった面と、解消できなかった境界(`seed_faces` で覚えさせた分。配るときに1回だけ出す)
         self.unwarned_failed: set = set()
         self.unwarned_boundary: list = []
+        #: 配った面の並び(面ごとの `serial` の並び)-> 三角形の節点から作った境界箱。同じ面の並びなら測り直さない
+        self._boxes: "OrderedDict[tuple, dict]" = OrderedDict()
+
+    def box_of(self, faces: list) -> dict:
+        """配る面の並びの境界箱(`kernel.bounding_box_of_faces`)。面ごとの `serial` が同じ並びなら測り直さない
+        (面 2.3 万の文書で 0.085 秒。スナップショットから戻した箱は `seed_box`)。"""
+        key = self._box_key(faces)
+        box = self._boxes.get(key) if key is not None else None
+        if box is None:
+            box = kernel.bounding_box_of_faces(faces)
+            if key is not None:
+                self._boxes[key] = box
+                while len(self._boxes) > self.LIMIT:
+                    self._boxes.popitem(last=False)
+        return box
+
+    def peek_box(self, faces: list) -> Optional[dict]:
+        key = self._box_key(faces)
+        return None if key is None else self._boxes.get(key)
+
+    def seed_box(self, faces: list, box: dict) -> None:
+        key = self._box_key(faces)
+        if key is not None:
+            self._boxes[key] = box
+
+    @staticmethod
+    def _box_key(faces: list) -> Optional[tuple]:
+        key = tuple(face.get("serial") for face in faces)
+        return None if None in key else key
 
     def missing(self, wanted: dict) -> dict:
         """`{面の添字: 測り方}` のうち覚えていない面を、測り方ごとにまとめる。"""
@@ -257,6 +288,11 @@ SKETCH_FILLS_PER_SKETCH = 4
 _STRAIGHT_KINDS = frozenset({"point", "line", "rectangle"})
 
 
+def _content_digest(content: str) -> str:
+    """スケッチの描くものの署名(`_sketch_state` の `content`)の SHA-256。スナップショットの控えの鍵。"""
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
 class _SketchFills:
     """1つのスケッチについて、描くもの(姿勢と展開した図形)が同じ間に使い回すもの。すべて描くものだけで決まる。"""
 
@@ -276,12 +312,18 @@ class _SketchFills:
         #: 三角形は `array` に詰めて持つ(実測: 円 384 個の外周を持つ 385 領域・2.8 万三角形で、数の list は 1 段 5.2 MB)。
         self.fills: "OrderedDict[Optional[float], list]" = OrderedDict()
 
-    def lookup(self, deviation: Optional[float]) -> Optional[list]:
+    def peek(self, deviation: Optional[float]) -> Optional[list]:
+        """その粗さの塗り(使った順は動かさない)。"""
         packed = self.fills.get(deviation)
         if packed is None:
             return None
-        self.fills.move_to_end(deviation)
         return [dict(item, positions=item["positions"].tolist(), indices=item["indices"].tolist()) for item in packed]
+
+    def lookup(self, deviation: Optional[float]) -> Optional[list]:
+        regions = self.peek(deviation)
+        if regions is not None:
+            self.fills.move_to_end(deviation)
+        return regions
 
     def keep(self, deviation: Optional[float], regions: list) -> None:
         self.fills[deviation] = [
@@ -342,6 +384,8 @@ class DocumentView:
         self._sketch_fills: dict = {}
         #: (sketch_id, 失敗の種類) -> 最後に知らせた文。同じ失敗を配信のたびに積み直さない(直れば消す)。
         self._sketch_failures: dict = {}
+        #: sketch_id -> スナップショットから戻した領域の控え(`adopt_warm_sketches`)。そのスケッチの `_SketchFills` を作るまでの間だけ使う
+        self._sketch_warm: dict = {}
         #: sketch_id -> (描くものの指紋, 版)。版は画面がスケッチを作り直すかの印(`_sketch_state` の `revision`)。
         #: 番号は文書をまたいで単調に増やす(`reset()` で数え直すと、別の文書の同じ id・同じ番号のスケッチを描き直さない)。
         self._sketch_revisions: dict = {}
@@ -363,6 +407,8 @@ class DocumentView:
         #: 形状最適化の条件の配りもの(`optimize.state_payload`)の増分維持。
         #: 作り直すのは「条件が変わった」か「条件が指しているボディの形が差し替わった」ときだけ。
         self._optimize_cache = optimize.OptimizeStateCache()
+        #: 体積・三角形分割を測るのにかかった時間の合計[秒](境界箱は `document.bbox_cache.seconds`)。`measured_seconds`
+        self._measured_seconds = 0.0
 
     # ---------------------------------------------------------------- 可変解像度(ズーム連動)
     @property
@@ -379,29 +425,37 @@ class DocumentView:
         """`_view_resolution` があればそれ、未着なら表示中のボディの外接対角から決めた値(形が変わるまで覚える)。"""
         if self._view_resolution is not None:
             return self._view_resolution
-        shapes = tuple(
-            id(body.shape) for body in self.document.bodies
-            if body.visible and body.mesh is None and body.shape is not None
-        )
+        shown = [
+            body for body in self.document.bodies if body.visible and body.mesh is None and body.shape is not None
+        ]
+        shapes = tuple(id(body.shape) for body in shown)
         memo = self._document_resolution_memo
         if memo is not None and memo[0] == shapes:
             return memo[1]
+        found = self._resolution_of(shown, measure=True)
+        if found is None:
+            return (self.deviation, kernel.DEFAULT_ANGULAR_DEFLECTION)  # 空の文書は覚えない
+        self._document_resolution_memo = (shapes, found)
+        return found
+
+    def _resolution_of(self, bodies: list, *, measure: bool) -> Optional[tuple]:
+        """B-rep の `bodies` の外接対角から決めた粗さ。空なら None。`measure=False` では、境界箱を覚えていないボディがあれば
+        測らずに None を返す(`document_recipe`)。"""
         lows: list = []
         highs: list = []
-        for body in self.document.bodies:
-            if body.visible and body.mesh is None and body.shape is not None:
-                box = kernel.bounding_box(body.shape, cache=self.document.bbox_cache)
-                lows.append(box["min"])
-                highs.append(box["max"])
+        for body in bodies:
+            if not measure and self.document.bbox_cache.peek(body.shape) is None:
+                return None
+            box = kernel.bounding_box(body.shape, cache=self.document.bbox_cache)
+            lows.append(box["min"])
+            highs.append(box["max"])
         if not lows:
-            return (self.deviation, kernel.DEFAULT_ANGULAR_DEFLECTION)  # 空の文書は覚えない
+            return None
         diagonal = math.dist(
             [min(low[axis] for low in lows) for axis in range(3)],
             [max(high[axis] for high in highs) for axis in range(3)],
         )
-        found = resolution.document_resolution(diagonal)
-        self._document_resolution_memo = (shapes, found)
-        return found
+        return resolution.document_resolution(diagonal)
 
     def _body_focus(self, body_id: str) -> Optional[frozenset]:
         """そのBodyで**細かく測る面**の集合。`None` は全面(指定が無い/そのBodyの指定が無い)。
@@ -573,6 +627,7 @@ class DocumentView:
         self._sketch_cache.clear()
         self._sketch_revisions.clear()
         self._sketch_failures.clear()
+        self._sketch_warm.clear()
         self._optimize_cache.clear()
         self._revision_state.clear()
         self._shape_state.clear()
@@ -585,6 +640,150 @@ class DocumentView:
         self._view_focus = None
         self._focus_basis = {}
         self._focus_remapped.clear()
+        self._measured_seconds = 0.0
+
+    # ---------------------------------------------------------------- 開き直しで測り直さないための控え
+    @property
+    def measured_seconds(self) -> float:
+        """この文書で、境界箱・体積・三角形分割を測るのにかかった時間の合計[秒]。覚えていた値は数えない。"""
+        return self._measured_seconds + self.document.bbox_cache.seconds
+
+    def _timed(self, compute: Callable[[], Any]) -> Callable[[], Any]:
+        def run() -> Any:
+            started = time.perf_counter()
+            try:
+                return compute()
+            finally:
+                self._measured_seconds += time.perf_counter() - started
+
+        return run
+
+    def document_recipe(self) -> Optional[tuple]:
+        """文書を開いた直後の最初の配信が使う粗さ(全ボディが表示で、画面の見え方がまだ届かない間の `_effective_resolution`)。
+        全 B-rep ボディの境界箱を覚えているときだけ求める(測らない)。"""
+        return self._resolution_of(
+            [body for body in self.document.bodies if body.mesh is None and body.shape is not None], measure=False
+        )
+
+    def export_warm(self) -> list:
+        """各ボディ(`document.bodies` の順)について、いま覚えている面数・体積・境界箱・三角形分割を返す(無いボディ・形は None)。
+        三角形分割は、開いた直後の最初の配信が使う粗さ(`document_recipe`)のものだけ。`document_snapshot.capture` が預ける。"""
+        recipe = self.document_recipe()
+        return [self._warm_of(body, recipe) for body in self.document.bodies]
+
+    def _warm_of(self, body: Any, recipe: Optional[tuple]) -> Optional[dict]:
+        shape = body.shape
+        if body.mesh is not None or shape is None:
+            return None
+        record: dict = {}
+        for name, cache in (("face_count", self._face_count_cache), ("volume", self._volume_cache)):
+            held = cache.get(body.id)
+            if held is not None and held[0] is shape and held[1] is None:
+                record[name] = held[2]
+        extents = self.document.bbox_cache.peek(shape)
+        if extents is not None:
+            record["bbox"] = list(extents)
+        held_store = self._face_cache.get(body.id, {}).get(id(shape))
+        if recipe is not None and held_store is not None and held_store[0] is shape:
+            store = held_store[1]
+            failed = store.untriangulated.get(recipe, set())
+            faces = self._stored_faces(store, recipe)
+            if faces or failed:
+                record["faces"] = {
+                    "recipe": recipe, "faces": faces, "failed": sorted(failed), "closed": store.closed,
+                    "box": store.peek_box(faces),  # 配ったことがある面の並びのときだけ(測らない)
+                }
+        return record or None
+
+    @staticmethod
+    def _stored_faces(store: "_FaceTessellations", recipe: tuple) -> list:
+        """その測り方で測れた面を添字の順に(取れなかった面は除く)。"""
+        failed = store.untriangulated.get(recipe, set())
+        return [face for index, face in sorted(store.by_recipe.get(recipe, {}).items()) if index not in failed]
+
+    def adopt_warm(self, records: list) -> list:
+        """`export_warm` が返したものを、スナップショットから開いた文書の控えへ戻す(`reset` の後。`document.bodies` の順)。
+        形は同一性(`is`)で引かれるので、文書の形そのものに結ぶ。三角形は `serial` を持たない(`remember` が新しく振る。別のプロセスの番号と重ならない)。
+        戻り値は、戻した三角形ごとの `(`serial` を振った後の面の並び, 読んだままの塊)`(`document_snapshot.Memo.seed_faces` へ渡す)。"""
+        seeded: list = []
+        for body, record in zip(self.document.bodies, records):
+            if not record or body.mesh is not None or body.shape is None:
+                continue
+            shape = body.shape
+            if "face_count" in record:
+                self._face_count_cache[body.id] = (shape, None, int(record["face_count"]))
+            if "volume" in record:
+                self._volume_cache[body.id] = (shape, None, float(record["volume"]))
+            if "bbox" in record:
+                self.document.bbox_cache.seed(shape, record["bbox"])
+            held = record.get("faces")
+            if held is None:
+                continue
+            recipe = (float(held["recipe"][0]), float(held["recipe"][1]))
+            faces = held["faces"]
+            failed = [int(index) for index in held["failed"]]
+            store = self._face_store(body.id, shape)
+            store.remember(
+                {recipe: [face["index"] for face in faces] + failed},
+                {"faces": {face["index"]: face for face in faces}, "untriangulated": failed, "closed": held["closed"]},
+            )
+            store.unwarned_failed |= set(failed)  # 配るとき1回だけ警告を出す(`seed_faces` と同じ)
+            stored = self._stored_faces(store, recipe)
+            if held.get("box") is not None:
+                store.seed_box(stored, held["box"])
+            if held.get("blob") is not None:
+                seeded.append((stored, held["blob"]))
+        return seeded
+
+    def export_warm_sketches(self) -> list:
+        """各スケッチ(`document.sketches` の順)について、いま覚えている領域(開いた直後の最初の配信が使う粗さのもの)を返す
+        (まだ測っていないスケッチは None)。`{"digest": 描くものの署名の SHA-256, "deviation": 粗さ(直線だけなら None),
+        "regions": [{"index","area","centroid","positions","indices"}], "failures": [(失敗の種類, 文)]}`。"""
+        recipe = self.document_recipe()
+        if recipe is not None:
+            initial = recipe[0]
+        elif not any(body.mesh is None and body.shape is not None for body in self.document.bodies):
+            initial = self.deviation  # B-rep が無い文書の `_effective_resolution`
+        else:
+            initial = None  # 境界箱が揃っていない。曲線のスケッチの粗さは決まらない
+        records: list = []
+        for item in self.document.sketches:
+            records.append(self._warm_sketch_of(item, initial))
+        return records
+
+    def _warm_sketch_of(self, item: Any, initial: Optional[float]) -> Optional[dict]:
+        # 預けるのは、いまの描くものに対応する領域だけ(編集の後、配る前に写すと、前の描くものの塗りを持っている)
+        try:
+            drawn = region.expanded_entities(self.document, item.id)
+        except Exception:  # noqa: BLE001 - 壊れたスケッチの控えは預けない
+            return None
+        content = json.dumps([item.plane, drawn], sort_keys=True, default=str)
+        straight = all(entity["kind"] in _STRAIGHT_KINDS for entity in drawn)
+        deviation = None if straight else initial  # `_sketch_state` の署名と同じ(図形が無いスケッチも直線だけ扱い)
+        if not straight and initial is None:
+            return None
+        failures = [
+            (key[1], message) for key, message in self._sketch_failures.items() if key[0] == item.id and key[1].startswith("region")
+        ]
+        held = self._sketch_fills.get(item.id)
+        if held is not None and held.document is self.document:
+            # 塗りを引く鍵は `held.straight`(図形が無いスケッチは直線と判定されず、粗さの鍵で持つ)
+            regions = held.peek(None if held.straight else initial) if held.content == content else None
+            if regions is None:
+                return None
+            return {"digest": _content_digest(content), "deviation": deviation, "regions": regions, "failures": failures}
+        # まだ配っていない(戻した控えのまま)スケッチ。描くものがいまも同じときだけ、そのまま預け直す
+        warm = self._sketch_warm.get(item.id)
+        if warm is None or warm["deviation"] != deviation or warm["digest"] != _content_digest(content):
+            return None
+        return {**warm, "failures": failures or warm["failures"]}
+
+    def adopt_warm_sketches(self, records: list) -> None:
+        """`export_warm_sketches` が返したものを、スナップショットから開いた文書の控えへ戻す(`reset` の後。`document.sketches` の順)。
+        最初の `sketches_state` が、描くものの署名と粗さが合うスケッチの検出と塗りを省く(`_warm_sketch_payload`)。"""
+        for item, record in zip(self.document.sketches, records):
+            if record:
+                self._sketch_warm[item.id] = record
 
     # ---------------------------------------------------------------- 状態
     def state(self, *, can_undo: bool, applied_count: int, previewing: bool) -> dict:
@@ -657,6 +856,8 @@ class DocumentView:
             self._sketch_fills.pop(sketch_id, None)
         for key in [key for key in self._sketch_failures if key[0] not in alive]:
             self._sketch_failures.pop(key, None)
+        for sketch_id in [key for key in self._sketch_warm if key not in alive]:
+            self._sketch_warm.pop(sketch_id, None)
         return [self._sketch_state(item) for item in self.document.sketches]
 
     def _sketch_state(self, item) -> dict:
@@ -679,8 +880,12 @@ class DocumentView:
         if cached is not None and cached[0] == signature:
             payload = dict(cached[1])
         else:
-            held = self._sketch_drawing(item, drawn, content)
-            payload = {"frame": held.frame, "drawn": drawn, "regions": self._sketch_fill(item, held)}
+            payload = self._warm_sketch_payload(item, drawn, content, signature)
+            if payload is None:
+                started = time.perf_counter()
+                held = self._sketch_drawing(item, drawn, content)
+                payload = {"frame": held.frame, "drawn": drawn, "regions": self._sketch_fill(item, held)}
+                self._measured_seconds += time.perf_counter() - started  # 領域の検出と塗り(控えに載せる値打ち)
             self._sketch_cache[item.id] = (signature, payload)
             payload = dict(payload)
         payload["sketch_id"] = item.id
@@ -723,6 +928,23 @@ class DocumentView:
             self._sketch_revisions[item.id] = known
         payload["revision"] = known[1]
         return payload
+
+    def _warm_sketch_payload(self, item, drawn: list, content: str, signature: tuple) -> Optional[dict]:
+        """スナップショットから戻した領域(`adopt_warm_sketches`)が、いまの描くものと粗さに合うなら、検出も塗りもせずに配りものにする。
+        そのスケッチの `_SketchFills` がもうあれば使わない(そちらが正)。合わなければ None。"""
+        warm = self._sketch_warm.get(item.id)
+        held = self._sketch_fills.get(item.id)
+        if warm is None or (held is not None and held.document is self.document):
+            return None
+        if warm["deviation"] != signature[1] or warm["digest"] != _content_digest(content):
+            return None
+        try:
+            frame = region.plane_frame(self.document, item.id)
+        except Exception:  # noqa: BLE001 - 枠が取れないスケッチは通常の経路で失敗を知らせる
+            return None
+        for kind, message in warm["failures"]:
+            self._warn_sketch_once(item.id, kind, message, by_message=False)
+        return {"frame": frame, "drawn": drawn, "regions": warm["regions"]}
 
     def _warn_sketch_once(self, sketch_id: str, kind: str, message: str, *, by_message: bool = True) -> None:
         """同じ失敗は、直るまで1回だけ警告に積む。`by_message` が偽なら文が変わっても出し直さない(粗さで文が変わる失敗用)。"""
@@ -970,7 +1192,7 @@ class DocumentView:
         groups = self._missing_groups(store, wanted, detailed)
         measured = None
         if groups:
-            measured = kernel.tessellate_faces(body.shape, groups, closed=store.closed is None)
+            measured = self._timed(lambda: kernel.tessellate_faces(body.shape, groups, closed=store.closed is None))()
             store.remember(groups, measured)
         if store.closed is None:
             store.closed = kernel.is_closed_shell(body.shape)  # 全部を借りて測らなかった
@@ -981,7 +1203,7 @@ class DocumentView:
         result = {
             "deviation": detailed[0] if fine_set else coarse[0],
             "face_count": len(faces),
-            "bbox": kernel.bounding_box_of_faces(faces),
+            "bbox": store.box_of(faces),
             "faces": faces,
             "untriangulated": untriangulated,
             "coarse_deviation": coarse[0],
@@ -1293,7 +1515,7 @@ class DocumentView:
         """
         if body.mesh is not None:
             return _memo(self._volume_cache, body.id, body.mesh, None, lambda: meshbody.volume(body.mesh))
-        return _memo(self._volume_cache, body.id, body.shape, None, lambda: query.volume(body.shape))
+        return _memo(self._volume_cache, body.id, body.shape, None, self._timed(lambda: query.volume(body.shape)))
 
     def body_state(self, body) -> dict:
         """1Bodyぶんの状態(stateとdeltaが共有する)。`body_meta` にgeometryを足したもの。"""
