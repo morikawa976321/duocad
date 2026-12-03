@@ -102,17 +102,24 @@ _HINT_DELETE = "周りの面を延ばしても閉じない。穴や丸めは、�
 _HINT_COLLAPSE = "消すと残す面が削られる(形がつぶれる)"
 _HINT_TOO_FAR = "距離が大きすぎて面が消えるか、形のつながりが変わる"
 _HINT_CANNOT_OFFSET = "OCCT がこの距離で面を動かせない。距離の大きさを小さくするか、別の面を動かす(小さくしても、この形では動かす面によらず断ることがある)"
-_HINT_TANGENT = "接線でつながる隣の面が一定半径の丸めでないので、付いてこさせられない"
+_HINT_TANGENT = "接線でつながる隣の面が丸めでない(円錐・球など)ので、付いてこさせられない"
+_HINT_VARIABLE = "接線でつながる隣の面が、一定半径と確かめられない自由曲面か可変半径の丸めなので、付いてこさせられない"
+_HINT_NOT_TWO_SUPPORTS = "接線でつながる隣の丸めが、ちょうど2枚の面に挟まれていない(3枚以上の面に接する・端が行き止まり)ので、付いてこさせられない"
+_HINT_CORNER = "丸めの角の球の半径が、つながる丸めの半径と違うので、付いてこさせられない"
+_HINT_REMOVED = "丸めを外した形が壊れるか、外すと周りの面が分かれるので、付いてこさせられない"
+_HINT_NESTED = "丸めが別の丸めの上に乗る形で、外す・丸め直す順番が決まらないので、付いてこさせられない"
+_NESTED_NOTE = "丸めの上に別の丸めが乗る形で、上の小さい丸めから外し、下の丸めから戻す順でも通らなかった"
 _HINT_CUSP = "内側へずらす距離が面の曲がりの半径に近いか超えていて、面が折り返す"
 
 
 class FaceEditError(ValueError):
-    """関門で断った。`hint` は利用者向けの言い換え(断り文の末尾に付く)。"""
+    """関門で断った。`hint` は利用者向けの言い換え(断り文の末尾に付く)。`nested` は、丸めの上に丸めが乗る形で外す・丸め直すを試して断ったこと。"""
 
-    def __init__(self, cause: str, hint: str = ""):
+    def __init__(self, cause: str, hint: str = "", *, nested: bool = False):
         super().__init__(cause)
         self.cause = cause
         self.hint = hint
+        self.nested = nested
 
 
 # --------------------------------------------------------------------------------------
@@ -250,10 +257,9 @@ def compute(verb: str, shape: Any, arguments: dict) -> dict:
                 provenance["stretch"] = True
             else:
                 try:
-                    final, table, regenerated = _offset_following_blends(shape, faces, distance)
-                    if arguments.get("check_crossing"):
-                        moved = sorted({position for index in indices for position in table[index]} | set(regenerated))
-                        _require_no_crossing(final, moved)
+                    final, table, stretched = _offset_or_stretch_the_cap(shape, faces, indices, distance, arguments)
+                    if stretched:
+                        provenance["stretch"] = True
                 except FaceEditError as error:
                     if arguments.get("stretch") is None:
                         wider = kernel_face_stretch.suggestion(shape, indices)
@@ -495,6 +501,31 @@ def _point_on_face(face: Any):
 # --------------------------------------------------------------------------------------
 # オフセット
 # --------------------------------------------------------------------------------------
+def _offset_or_stretch_the_cap(shape: Any, faces: List[Any], indices: List[int], distance: float, arguments: dict):
+    """丸めを付いてこさせて動かす。丸めの上に丸めが乗る形で断られ、選んだ面が端面で先に端に付いた面だけがあるなら
+    (`kernel_face_stretch.capped`)、端ごと引き伸ばして動かす(どちらも関門を通った結果だけを返す。引き伸ばしも断れば元の断りを投げる)。
+    戻り値は (形, 対応表, 引き伸ばしか)。
+
+    外す・丸め直すに限るのは、ほかの断り(可変半径・丸めでない接線の隣)は引き伸ばしで作れても、その断りが決めた契約だから。"""
+    from . import kernel_face_stretch
+
+    try:
+        final, table, regenerated = _offset_following_blends(shape, faces, distance)
+    except FaceEditError as refused:
+        if refused.nested and arguments.get("stretch") is None and kernel_face_stretch.capped(shape, indices) is not None:
+            try:
+                final, table = kernel_face_stretch.stretch(shape, indices, distance)
+            except FaceEditError:
+                pass
+            else:
+                return final, table, True
+        raise refused
+    if arguments.get("check_crossing"):
+        moved = sorted({position for index in indices for position in table[index]} | set(regenerated))
+        _require_no_crossing(final, moved)
+    return final, table, False
+
+
 def _offset_following_blends(shape: Any, faces: List[Any], distance: float):
     edge_faces = _brep_topology._face_edit_edge_faces(shape)
     if any(_blend_signature(face, edge_faces) is not None for face in faces):
@@ -656,10 +687,11 @@ def _require_volume_follows(shape: Any, result: Any, distance: float) -> None:
 # 丸めが付いてくる(構造で認識した一定半径の丸めだけ)
 # --------------------------------------------------------------------------------------
 def _structural_blends(shape: Any, faces: List[Any]):
-    """選んだ面に接線でつながる丸めの連なり(角の球を含む)と、各丸めの (半径, 支えの面2枚)。
+    """選んだ面に接線でつながる丸めの連なり(角の球を含む)と、各丸めの (半径, 支えの面2枚, 丸めの面)。
 
     丸めの認識は構造で、半径の大小では決めない(意匠の大きな丸めも丸めとして扱う。設計者がフィレットとして作ったことの証明ではない)。
-    丸めと認めない接線の隣があれば断る(MakeOffset の接線伝播へは切り替えない)。
+    丸めと認めない接線の隣があれば断る(MakeOffset の接線伝播へは切り替えない)。連なりの丸めが別の連なりの丸めの上に乗っていてもよい
+    (段の分け方は `_blend_levels`)。
     """
     edge_faces = _brep_topology._face_edit_edge_faces(shape)
     blends: List[Any] = []
@@ -679,7 +711,7 @@ def _structural_blends(shape: Any, faces: List[Any]):
             if kind == "sphere" and any(current.IsSame(b) for b in blends):
                 current_radius = radius_of.get(id(current))
                 if current_radius is None or abs(_describe(other)[2] - current_radius) > LINEAR_TOL:
-                    raise FaceEditError("a sphere next to a blend has a different radius", _HINT_TANGENT)
+                    raise FaceEditError("a sphere next to a blend has a different radius", _HINT_CORNER)
                 radius_of[id(other)] = current_radius
                 seen.append(other)
                 blends.append(other)
@@ -688,11 +720,12 @@ def _structural_blends(shape: Any, faces: List[Any]):
             signature = _blend_signature(other, edge_faces)
             if signature is None:
                 if any(current.IsSame(face) for face in faces) or kind != "plane":
-                    raise FaceEditError(f"a tangent neighbour ({kind}) is not a constant-radius blend", _HINT_TANGENT)
+                    cause, hint = _tangent_refusal(other, kind, edge_faces)
+                    raise FaceEditError(cause, hint)
                 continue  # 丸めの反対側の支えの平面(選んでいない)。たどらない
             seen.append(other)
             blends.append(other)
-            supports.append(signature)
+            supports.append((*signature, other))
             own_supports[id(other)] = signature[1:]
             radius_of[id(other)] = signature[0]
             frontier.append(other)
@@ -704,11 +737,21 @@ def _structural_blends(shape: Any, faces: List[Any]):
                 continue
             signature = _blend_signature(other, edge_faces)
             if signature is None or abs(signature[0] - radius) > LINEAR_TOL:
-                raise FaceEditError("a sphere next to a blend has a different radius", _HINT_TANGENT)
-    for _, first, second in supports:
-        if any(first.IsSame(b) or second.IsSame(b) for b in blends):
-            raise FaceEditError("a blend rests on another blend", _HINT_TANGENT)
+                raise FaceEditError("a sphere next to a blend has a different radius", _HINT_CORNER)
     return blends, supports
+
+
+def _tangent_refusal(face: Any, kind: str, edge_faces: Any) -> Tuple[str, str]:
+    """選んだ面か丸めに接線でつながる面 `face` を丸めと認められない理由(断り文の原因と言い換え)。
+
+    曲面が一定半径の丸めの形(`_blend_radius`)なのに長手の辺が2枚の面に接していなければ、挟む面の数が合わない。B-spline・ベジエは
+    一定半径と確かめられなかった(可変半径の丸めか自由曲面。主曲率は半径の変わり目で乱れるので、この2つは見分けない)。
+    それ以外(円錐・球など)は丸めとして扱わない。"""
+    if _blend_radius(face) is not None:
+        return f"a tangent neighbour ({kind}) does not rest on exactly two faces", _HINT_NOT_TWO_SUPPORTS
+    if kind in ("bspline", "bezier"):
+        return f"a tangent neighbour ({kind}) is not a constant-radius blend", _HINT_VARIABLE
+    return f"a tangent neighbour ({kind}) is not a constant-radius blend", _HINT_TANGENT
 
 
 def blend_chain(shape: Any, face_index: int) -> List[int]:
@@ -996,16 +1039,90 @@ def _springs(face: Any, edge_faces: Any) -> List[tuple]:
     return found
 
 
+def _blend_levels(shape: Any, blends: List[Any], supports: List[tuple]) -> List[tuple]:
+    """連なりの丸めを、乗り方の段ごとの `(その段の丸めの面, その段の (半径, 支え2枚, 丸め))` に分ける。段 0 は連なりの別の丸めの支えに
+    なっていない丸め(外側の小さい丸め)、段 k は段 k-1 の丸めのどれかの支えになっている丸め。外すのは段 0 から、丸め直すのは逆から
+    (下の大きい丸めが先で、小さい丸めはその新しい面の上に乗る)。角の球は、つながる丸めと同じ段。乗り方が輪なら断る。
+    乗っていなければ1段で、連なり全部を一度に外す。"""
+    under = [
+        [j for j, other in enumerate(supports) if first.IsSame(other[3]) or second.IsSame(other[3])] for _, first, second, _ in supports
+    ]
+    depth = [0] * len(supports)
+    for _ in range(len(supports) + 1):
+        changed = False
+        for i, below in enumerate(under):
+            for j in below:
+                if depth[j] <= depth[i]:
+                    depth[j], changed = depth[i] + 1, True
+        if not changed:
+            break
+    else:
+        raise FaceEditError("blends rest on each other in a loop", _HINT_NESTED, nested=True)
+    if not any(depth):
+        return [(blends, supports)]
+    edge_faces = _brep_topology._face_edit_edge_faces(shape)
+
+    def entry_of(face: Any) -> Optional[int]:
+        return next((k for k, entry in enumerate(supports) if entry[3].IsSame(face)), None)
+
+    faces: List[List[Any]] = [[] for _ in range(max(depth) + 1)]
+    for blend in blends:
+        k = entry_of(blend)
+        if k is not None:
+            faces[depth[k]].append(blend)
+            continue
+        around = set()
+        for edge in _brep_topology._face_edit_edges(blend):
+            other = _other_face(edge_faces, edge, blend)
+            if other is not None and (j := entry_of(other)) is not None:
+                around.add(depth[j])
+        if len(around) > 1:
+            raise FaceEditError("a corner sphere joins blends of different levels", _HINT_NESTED)
+        faces[around.pop() if around else 0].append(blend)
+    return [(group, [entry for entry, d in zip(supports, depth) if d == level]) for level, group in enumerate(faces)]
+
+
+def _remove_in_turn(shape: Any, groups: List[List[Any]], supports: List[tuple]):
+    """`groups`(`shape` の面の組)を順に外した形と、`shape` の面の添字 → 外した形での位置の表(外した面は空)。
+    2組目からの面は、前の組を外した形での像(延ばされた面で、1枚)を外す。"""
+    original_map = _brep_topology._face_map(shape)
+    current, table = shape, None
+    for group in groups:
+        members = group
+        if table is not None:
+            current_map = _brep_topology._face_map(current)
+            members = []
+            for face in group:
+                positions = table[original_map.FindIndex(face)]
+                if len(positions) != 1:
+                    raise FaceEditError("a blend split while removing the blends on it", _HINT_REMOVED)
+                members.append(TopoDS.Face_s(current_map.FindKey(positions[0])))
+        try:
+            current, step, _ = _delete(current, members)
+        except FaceEditError as error:
+            raise FaceEditError(error.cause, _removal_hint(shape, supports)) from error
+        table = step if table is None else {i: [q for p in positions for q in step[p]] for i, positions in table.items()}
+    return current, table
+
+
 def _offset_with_blends(shape: Any, faces: List[Any], distance: float, blends: List[Any], supports: List[tuple]):
     """丸めを外す → 尖った形で動かす → 支えの面の共有辺を元の半径で丸め直す → 半径・接線・対応を確かめる。
 
+    丸めが別の丸めの上に乗っているときは、外すのは上の小さい丸めから、丸め直すのは下の丸めから(`_blend_levels`)。
     由来: 旧丸めは deleted、丸め直した面は new_faces(旧丸めと新丸めを対応させる根拠を持たない)。
     """
-    # 削除と同じ経路で外す(支えが押し出し面などの延ばせない曲面でも閉じ、削除の関門も通る)
+    levels = _blend_levels(shape, blends, supports)
     try:
-        sharp, removal_table, _ = _delete(shape, blends)
+        return _offset_in_levels(shape, faces, distance, blends, supports, levels)
     except FaceEditError as error:
-        raise FaceEditError(error.cause, _removal_hint(shape, supports)) from error
+        if len(levels) == 1 or error.nested:
+            raise
+        raise FaceEditError(error.cause, f"{error.hint}。{_NESTED_NOTE}" if error.hint else _NESTED_NOTE, nested=True) from error
+
+
+def _offset_in_levels(shape: Any, faces: List[Any], distance: float, blends: List[Any], supports: List[tuple], levels: List[tuple]):
+    # 削除と同じ経路で外す(支えが押し出し面などの延ばせない曲面でも閉じ、削除の関門も通る)
+    sharp, removal_table = _remove_in_turn(shape, [group for group, _ in levels], supports)
     original_map, removed_map = _brep_topology._face_map(shape), _brep_topology._face_map(sharp)
     # 外した丸めの境目の頂点が支えの辺に残る。同じ半径で丸め直すとその頂点をわずかに跨ぎ、無効な形になる(楕円柱の上縁 r2 を外すと
     # 壁の継ぎ目が z=28 で2本に分かれ、丸め直しの半径 2.00001 で壁の輪郭が UV で閉じなかった。2.0・1.99999 は有効。実測)。辺をつなぐ
@@ -1013,16 +1130,16 @@ def _offset_with_blends(shape: Any, faces: List[Any], distance: float, blends: L
     unifier.Build()
     _brep_geometry.forget_volume(sharp)
     unified, unify_history = unifier.Shape(), unifier.History()
-    _structural_gate(unified, hint=_HINT_TANGENT)
+    _structural_gate(unified, hint=_HINT_REMOVED)
 
     def through_removal(face: Any) -> Any:
         positions = removal_table[original_map.FindIndex(face)]
         if len(positions) != 1:
-            raise FaceEditError("a face split while removing the blends", _HINT_TANGENT)
+            raise FaceEditError("a face split while removing the blends", _HINT_REMOVED)
         removed = TopoDS.Face_s(removed_map.FindKey(positions[0]))
         images = [TopoDS.Face_s(x) for x in _brep_topology.listed(unify_history.Modified(removed))] or [removed]
         if len(images) != 1:
-            raise FaceEditError("a face split while joining edges", _HINT_TANGENT)
+            raise FaceEditError("a face split while joining edges", _HINT_REMOVED)
         return _as_in(unified, images[0])
 
     sharp = unified
@@ -1039,46 +1156,73 @@ def _offset_with_blends(shape: Any, faces: List[Any], distance: float, blends: L
     def to_moved(face: Any) -> Any:
         return TopoDS.Face_s(moved_map.FindKey(sharp_table[sharp_map.FindIndex(through_removal(face))][0]))
 
-    edge_faces = _brep_topology._face_edit_edge_faces(moved)
-    rebuilt = []
-    for radius, first, second in supports:
-        a, b = to_moved(first), to_moved(second)
-        common = [
-            edge
-            for edge in _brep_topology._face_edit_edges(a)
-            if (other := _other_face(edge_faces, edge, a)) is not None
-            and other.IsSame(b)
-            and not any(edge.IsSame(e) for e, *_ in rebuilt)
-        ]
-        if len(common) != 1:
-            raise FaceEditError(f"supports of a blend share {len(common)} edges after the move", _HINT_TOO_FAR)
-        rebuilt.append((common[0], radius, a, b))
-    maker = BRepFilletAPI_MakeFillet(moved)
-    for edge, radius, _, _ in rebuilt:
-        maker.Add(radius, edge)
-    maker.Build()
-    if not maker.IsDone():
-        raise FaceEditError("re-blending failed", _HINT_TOO_FAR)
-    final = maker.Shape()
-    _structural_gate(final, hint=_HINT_TOO_FAR)
-    final_map = _brep_topology._face_map(final)
-    regenerated = _check_reblended(maker, final, final_map, rebuilt)
-
     before = _brep_topology._face_map(shape)
+    blend_positions = {before.FindIndex(blend) for blend in blends}
+    # 元の面の添字 → 丸め直している途中の形での面(動かした面・残した面と、丸め直し済みの丸め)
+    current = {i: to_moved(TopoDS.Face_s(before.FindKey(i))) for i in range(1, before.Extent() + 1) if i not in blend_positions}
+
+    def image_of(face: Any) -> Any:
+        found = current.get(before.FindIndex(face))
+        if found is None:
+            raise FaceEditError("a blend rests on a blend that is not re-blended yet", _HINT_NESTED)
+        return found
+
+    stage, regenerated = moved, []
+    for _, rests in reversed(levels):
+        edge_faces = _brep_topology._face_edit_edge_faces(stage)
+        rebuilt = []
+        for radius, first, second, _ in rests:
+            a, b = image_of(first), image_of(second)
+            common = [
+                edge
+                for edge in _brep_topology._face_edit_edges(a)
+                if (other := _other_face(edge_faces, edge, a)) is not None
+                and other.IsSame(b)
+                and not any(edge.IsSame(e) for e, *_ in rebuilt)
+            ]
+            if len(common) != 1:
+                raise FaceEditError(f"supports of a blend share {len(common)} edges after the move", _HINT_TOO_FAR)
+            rebuilt.append((common[0], radius, a, b))
+        maker = BRepFilletAPI_MakeFillet(stage)
+        for edge, radius, _, _ in rebuilt:
+            maker.Add(radius, edge)
+        maker.Build()
+        if not maker.IsDone():
+            raise FaceEditError("re-blending failed", _HINT_TOO_FAR)
+        final = maker.Shape()
+        _structural_gate(final, hint=_HINT_TOO_FAR)
+        final_map = _brep_topology._face_map(final)
+        made = _check_reblended(maker, final, final_map, rebuilt)
+
+        def forward(face: Any) -> List[int]:
+            return _brep_history.positions_in(final_map, [TopoDS.Face_s(x) for x in _brep_topology.listed(maker.Modified(face))] or [face])
+
+        for i in list(current):
+            positions = forward(current[i])
+            if len(positions) != 1:
+                raise FaceEditError(f"face {i} does not map to exactly one final face", _HINT_TOO_FAR)
+            current[i] = TopoDS.Face_s(final_map.FindKey(positions[0]))
+        positions = {p for face in regenerated for p in forward(face)} | set(made)
+        regenerated = [TopoDS.Face_s(final_map.FindKey(p)) for p in sorted(positions)]
+        for (edge, *_), (_, _, _, blend) in zip(rebuilt, rests):
+            produced = sorted({final_map.FindIndex(x) for x in _brep_topology.listed(maker.Generated(edge))} - {0})
+            if len(produced) == 1:
+                current[before.FindIndex(blend)] = TopoDS.Face_s(final_map.FindKey(produced[0]))
+        stage = final
+
+    final, final_map = stage, _brep_topology._face_map(stage)
     table = {}
     for i in range(1, before.Extent() + 1):
-        old = TopoDS.Face_s(before.FindKey(i))
-        if any(old.IsSame(b) for b in blends):
+        if i in blend_positions:
             table[i] = []
             continue
-        in_moved = to_moved(old)
-        positions = _brep_history.positions_in(final_map, [TopoDS.Face_s(x) for x in _brep_topology.listed(maker.Modified(in_moved))] or [in_moved])
-        if len(positions) != 1:
-            raise FaceEditError(f"face {i} does not map to exactly one final face", _HINT_TOO_FAR)
+        old = TopoDS.Face_s(before.FindKey(i))
+        positions = _brep_history.positions_in(final_map, [current[i]])
         selected = any(old.IsSame(face) for face in faces)
         if not _lies_on(TopoDS.Face_s(final_map.FindKey(positions[0])), old, distance if selected else 0.0):
             raise FaceEditError(f"face {i} is not where it should be after re-blending", _HINT_TOO_FAR)
         table[i] = positions
+    regenerated = sorted(final_map.FindIndex(face) for face in regenerated)
     covered = [p for positions in table.values() for p in positions]
     if len(set(covered)) != len(covered):
         raise FaceEditError("two old faces map to the same final face", _HINT_TOO_FAR)
@@ -1095,7 +1239,7 @@ def _removal_hint(shape: Any, supports: List[tuple]) -> str:
     """動かす面に付いてくる丸めを外せなかった理由の言い換え。支えの面が平行な平面の組(長穴の側面と、その間の半円)は、外しても周りの面が
     交わらず閉じない(docs/FACE_EDIT.md「Fusion の STEP の丸めが消えない」の未対応)。"""
     face_map = _brep_topology._face_map(shape)
-    for _, first, second in supports:
+    for _, first, second, _ in supports:
         a, b = _describe(first), _describe(second)
         if a is not None and b is not None and a[0] == b[0] == "plane" and _parallel(a[2], b[2]):
             return (
@@ -1148,7 +1292,7 @@ def _as_in(shape: Any, face: Any) -> Any:
     for occurrence in _brep_topology.subshapes(shape, TopAbs_ShapeEnum.TopAbs_FACE):
         if occurrence.IsSame(face):
             return TopoDS.Face_s(occurrence)
-    raise FaceEditError("a face is not in the shape after removing the blends", _HINT_TANGENT)
+    raise FaceEditError("a face is not in the shape after removing the blends", _HINT_REMOVED)
 
 
 # --------------------------------------------------------------------------------------

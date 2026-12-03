@@ -322,8 +322,8 @@ def test_faces_that_cannot_be_stretched_are_refused_by_the_kernel():
     top = _plane(doc, body_id, 2, 20.0, 1.0)
     with pytest.raises(kernel_face_edit.FaceEditError, match="no prismatic span"):
         kernel_face_stretch.stretch(shape, [outer, top], 5.0)
-    with pytest.raises(kernel_face_edit.FaceEditError, match="does not close an end wall"):
-        kernel_face_stretch.stretch(shape, [outer], 5.0)
+    with pytest.raises(kernel_face_edit.FaceEditError, match=r"beyond the cut .* not selected"):
+        kernel_face_stretch.stretch(shape, [inner], 5.0)
     rounded, rounded_id = _document(_wall_ends_low())
     rounded_outer, rounded_inner = _wall(rounded, rounded_id)
     with pytest.raises(kernel_face_edit.FaceEditError, match=rf"faces \[{rounded_inner}\] beyond the cut .* not selected"):

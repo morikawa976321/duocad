@@ -177,6 +177,8 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
   オフセットでなく引き伸ばし(`duocad/kernel_face_stretch.py`。切り口より先を平行移動して柱で埋める。distance は外面が外へ出る量)。
   振り分けは子が決め、引き伸ばしたときはログの args に `"stretch": true` を残す。再生(`_do_offset_faces`)は args の印に従い、印が無ければ今のオフセット
   (この変更の前のログの形を変えない)。今のオフセットで断った選択に、足せば引き伸ばせる面があれば断り文に添える。決定と実測は docs/FACE_EDIT.md「端ごと引き伸ばす」。
+  外面と内面を選ばなくても、丸めの上の丸めが外せず断られた端面(切り口より先が選んだ面とそれに接線の辺でつながる面だけ)は、子が同じ引き伸ばしで動かし、同じ印を残す。
+  丸めの上の丸めは、上の小さい丸めから外し下の大きい丸めから丸め直して付いてこさせる(FACE_EDIT.md「丸めの上の丸め」)。
 - 画面の口は `OFFSET_FACES` / `DELETE_FACES`(`commands/features.ts`)。面の削除は丸めの面を1クリックでつながった丸め全体へ広げて選ぶ(`App.svelte` の `faceChainCommand`)。
 
 ## envelope_regions(スケッチの包絡)
