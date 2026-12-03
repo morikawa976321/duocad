@@ -78,8 +78,8 @@ class Plan:
     is_end_with_missing: bool
     #: 各面(添字順)の s の範囲
     spans: Tuple[Tuple[float, float], ...]
-    #: 選んだ面がどれも外向き(+n)で、切り口より先の面が、選んだ面から辺をたどってすべてつながる(端に付いた面だけがある。端の丸め・角)。
-    #: 先に別の穴・段があれば偽(それらまで一緒に動いてしまう)
+    #: 選んだ面がどれも外向き(+n)で、切り口より先の面が、選んだ面から接線(G1)の辺をたどってすべてつながる(端に付いた面だけがある。端の丸め・角)。
+    #: 先に別の穴・段があれば偽(それらまで一緒に動いてしまう)。丸めに鋭い辺で接する穴も偽
     is_cap: bool = False
 
     @property
@@ -134,7 +134,8 @@ def plans(shape: Any, face_indices: Sequence[int]) -> List[Plan]:
 
 
 def _hangs_off(shape: Any, face_map: Any, beyond: List[int], selected: List[int]) -> bool:
-    """`beyond` の面(添字)が、選んだ面から、`beyond` の面だけを辺で渡ってすべてつながるか。"""
+    """`beyond` の面(添字)が、選んだ面から、`beyond` の面だけを G1(接線)の辺で渡ってすべてつながるか。
+    鋭い辺で渡らない: 端の丸めの面に鋭い辺で接する穴・段の面まで端に付いた面と数えると、それらも一緒に動いてしまう。"""
     edge_faces = _brep_topology._face_edit_edge_faces(shape)
     members = set(beyond)
     reached, frontier = set(selected), list(selected)
@@ -143,7 +144,7 @@ def _hangs_off(shape: Any, face_map: Any, beyond: List[int], selected: List[int]
         for edge in _brep_topology._face_edit_edges(face):
             other = _edit._other_face(edge_faces, edge, face)
             index = 0 if other is None else face_map.FindIndex(other)
-            if index in members and index not in reached:
+            if index in members and index not in reached and _edit._tangent(edge, face, other):
                 reached.add(index)
                 frontier.append(index)
     return reached == members

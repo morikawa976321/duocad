@@ -204,6 +204,22 @@ def test_a_face_with_another_feature_beyond_the_cut_is_not_stretched_in_place_of
     assert kernel_face_stretch.capped(drilled, [_end_face(drilled, -73.0)]) is None
 
 
+def test_a_hole_that_only_touches_the_end_blends_is_not_moved_with_the_end():
+    """落ちたら、端の丸めの面に鋭い辺で接する穴(端面とは辺を共有しない)まで、端ごと引き伸ばして一緒に動かす。"""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir
+
+    from duocad import kernel_face_stretch
+
+    shape = _channel(-73.0)
+    pinhole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-72.8, 30.0, -5.0), gp_Dir(0, 0, 1)), 0.1, 10.0).Shape()
+    drilled = BRepAlgoAPI_Cut(shape, pinhole).Shape()
+    end = _end_face(drilled, -73.0)
+    assert kernel_face_stretch.capped(drilled, [end]) is None
+    with pytest.raises(ValueError, match="丸めの上に別の丸めが乗る"):
+        kernel_face_edit.offset_faces(drilled, [end], 0.5)
+
+
 # ---------------------------------------------------------------- 断り文は理由ごとに違う
 def test_refusal_reasons_for_a_tangent_neighbour_are_told_apart():
     """落ちたら、丸めと認められない接線の隣の断り文が、理由によらず同じ定型文になる(円錐・可変半径・挟む面が2枚でない)。"""
