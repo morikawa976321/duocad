@@ -1188,6 +1188,22 @@ def test_absorbing_up_to_a_leaning_end_face_matches_occt(build):
     assert apart == pytest.approx(0.0, abs=1e-3)
 
 
+@pytest.mark.parametrize("length, radius", [(0.05, 2.0), (5.0, 12.0)])
+def test_the_two_leaning_ends_of_a_short_edge_do_not_undo_each_other(length, radius):
+    """落ちたら: 片方の端で足す三角柱が、反対の端で切った分を埋め戻し、端の面の外へ肉が出る。"""
+    from duocad import kernel_overflow
+
+    section = [(0, 0), (20, 0), (20, 3), (3, 3), (3, 15), (0, 15)]  # 面積 96。両端の面は平行なので、体積は断面積 × length
+    shape = _prism([(x, 2.0 * (x + z - 6), z) for x, z in section], (0, length, 0))
+    index = _line_edge_at(shape, 3.0, 3.0)
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: radius}).shape
+
+    area = 96.0 + radius * radius * (1.0 - math.pi / 4.0)
+    assert _brep_geometry.volume(absorbed) == pytest.approx(area * length, abs=1e-4)
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+
+
 def _end_lines_of(shape, index: int) -> list:
     """辺 `index` の両側の支える面の、端の辺。"""
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE

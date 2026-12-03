@@ -13,12 +13,12 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
 from OCP.BRepClass import BRepClass_FaceClassifier
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeHalfSpace, BRepPrimAPI_MakePrism
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_VERTEX
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
-from OCP.gp import gp_Pnt, gp_Vec
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 
 from .kernel_overflow_faces import coplanar, coplanar_region, joined, outward_plane
 
@@ -67,6 +67,13 @@ class EndLine(NamedTuple):
         return 0.0 < offset.Dot(self.outward) <= limit and offset.Dot(self.along) <= self.length
 
 
+class EndLimit(NamedTuple):
+    """丸める辺の端の区切り: 端の頂点と、そこを通る平面の外向き(辺の無い側)の単位法線。"""
+
+    point: gp_Pnt
+    beyond: gp_Vec
+
+
 def chain_ends(shape: TopoDS_Shape, edge_map, indices) -> List[ChainEnd]:
     """`indices`(丸める辺すべて)の端: 選んだ辺が1本だけ集まる頂点。閉じた連なりには端が無い。"""
     vertex_map = _brep_topology.indexed_map(shape, TopAbs_VERTEX)
@@ -106,12 +113,29 @@ def end_lines(face: TopoDS_Shape, supports, ends: List[ChainEnd], edge_faces) ->
     return found
 
 
+def end_limits(supports, ends: List[ChainEnd], edge_faces) -> List[EndLimit]:
+    """各端の `EndLimit`。平面は端の面。引き受けない端は、頂点を通る辺に直角な面。"""
+    found = []
+    for end in ends:
+        into = _into_edge(end)
+        beyond = into.Reversed()
+        end_face = _end_face(end, supports, edge_faces)
+        if end_face is not None:
+            normal = outward_plane(end_face)[0]
+            if _slant(into.Dot(normal)) <= _STEEPEST:
+                beyond = normal.Reversed() if into.Dot(normal) > 0.0 else normal
+        found.append(EndLimit(BRep_Tool.Pnt_s(TopoDS.Vertex_s(end.vertex)), beyond))
+    return found
+
+
 def overreach(lines: list, depth: float) -> float:
     """辺から `depth` までの肉が、端の面の倒れで辺の端より先へ出る長さの上限(`lines` は面ごとの `EndLine` の列)。"""
     return depth * max((line.slant for found in lines for line in found), default=0.0)
 
 
-def fit_to_ends(column: TopoDS_Shape, lines: List[EndLine], height: float, concave: bool) -> TopoDS_Shape:
+def fit_to_ends(
+    column: TopoDS_Shape, lines: List[EndLine], limits: List[EndLimit], height: float, concave: bool
+) -> TopoDS_Shape:
     """支える面の柱 `column`(厚み `height`)の端の側面を、端の面に合わせた立体。
 
     端の面と柱の側面の間の三角柱を、端の面が外へ倒れていれば足し、内へ倒れていれば引く。
@@ -129,11 +153,32 @@ def fit_to_ends(column: TopoDS_Shape, lines: List[EndLine], height: float, conca
         wedge = BRepPrimAPI_MakePrism(triangle, line.along.Multiplied(height + line.length)).Shape()
         if _brep_geometry._overflow_volume(wedge) < 0.0:
             wedge.Reverse()
-        builder = _brep_operations.build_boolean("fuse" if lean > 0.0 else "cut", column, wedge)
-        if not builder.IsDone():
-            raise ValueError("could not fit a supporting face to the face at the end of the edge")
-        column = builder.Shape()
+        if lean > 0.0:
+            # 辺が短いと、足す三角柱がもう一方の端を越え、そこで切った分を埋め戻すか端の面の外へ足す。
+            for limit in limits:
+                if gp_Vec(limit.point, line.start).Dot(limit.beyond) < -_SQUARE:  # この端が、もう一方の端の手前にある
+                    wedge = _combined("cut", wedge, _half_space(limit))
+        column = _combined("fuse" if lean > 0.0 else "cut", column, wedge)
     return column
+
+
+def _combined(operation: str, first: TopoDS_Shape, second: TopoDS_Shape) -> TopoDS_Shape:
+    builder = _brep_operations.build_boolean(operation, first, second)
+    if not builder.IsDone():
+        raise ValueError("could not fit a supporting face to the face at the end of the edge")
+    return builder.Shape()
+
+
+def _half_space(limit: EndLimit) -> TopoDS_Shape:
+    """`limit` の平面の外側すべて。"""
+    face = BRepBuilderAPI_MakeFace(gp_Pln(limit.point, gp_Dir(limit.beyond))).Face()
+    return BRepPrimAPI_MakeHalfSpace(face, limit.point.Translated(limit.beyond)).Solid()
+
+
+def _slant(cosine: float) -> float:
+    """単位ベクトルの内積が `cosine` の2方向がなす鋭角の tan。"""
+    cosine = min(1.0, abs(cosine))
+    return math.inf if cosine == 0.0 else math.sqrt(1.0 - cosine * cosine) / cosine
 
 
 def _end_face(end: ChainEnd, supports, edge_faces) -> Optional[TopoDS_Shape]:
@@ -196,16 +241,15 @@ def _end_line(end: ChainEnd, region: list, end_face: TopoDS_Shape, edge_faces) -
         return None
     end_normal = outward_plane(end_face)[0]
     # 倒れは丸める辺に対して測る: 縁(`along`)が辺と平行に近いと、縁の直角方向の `lean` が小さくても肉は辺の先へ長く出る。
-    cosine = min(1.0, abs(into.Dot(end_normal)))
-    sine = math.sqrt(1.0 - cosine * cosine)
-    if sine > _STEEPEST * cosine:
+    slant = _slant(into.Dot(end_normal))
+    if slant > _STEEPEST:
         return None
     # 端の面の中で縁に直角な向き。支える面の法線の側へ取る。
     trace = along.Crossed(end_normal)
     if trace.Dot(normal) < 0.0:
         trace.Reverse()
     lean = trace.Dot(outward) / trace.Dot(normal)
-    return EndLine(start, along, length, outward, normal, lean, sine / cosine, run, into.Dot(along) > _SQUARE)
+    return EndLine(start, along, length, outward, normal, lean, slant, run, into.Dot(along) > _SQUARE)
 
 
 def _side_inside(region: list, edge, across: gp_Vec) -> Optional[int]:

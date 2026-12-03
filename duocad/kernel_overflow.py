@@ -69,7 +69,7 @@ from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_Lis
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 
 from .kernel_chains import BlendChains
-from .kernel_overflow_ends import chain_ends, end_lines, fit_to_ends, overreach
+from .kernel_overflow_ends import chain_ends, end_limits, end_lines, fit_to_ends, overreach
 from .kernel_overflow_faces import EXTENDABLE, coplanar_region, joined, original_face, outward_plane, pockets, rising
 
 from . import (
@@ -279,8 +279,9 @@ def _material(
         toward = normal if concave else normal.Reversed()
         room = _room_inside(face, point.Translated(toward.Multiplied(1.0e-3 * radius)))
         heights.append(margin if room is None else min(margin, 0.9 * room))
+    limits = end_limits((first, second), ends, columns.edge_faces)
     walls = [
-        fit_to_ends(columns.of(face, height, concave), found, height, concave)
+        fit_to_ends(columns.of(face, height, concave), found, limits, height, concave)
         for face, height, found in zip((first, second), heights, lines)
     ]
     # 縁を越える凹の辺は、縁に乗って転がる球で作る(越えない・作れないときだけ、くさびの `MakeFillet` へ)。
