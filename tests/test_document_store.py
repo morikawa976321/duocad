@@ -184,3 +184,39 @@ def test_an_unreadable_document_file_is_reported_with_its_name(store, content, m
 
     with pytest.raises(ValueError, match=f"broken.json.*{message}"):
         store.read_document_file(broken)
+
+
+def test_the_list_does_not_read_an_unchanged_file_again_and_reads_a_changed_one(store, monkeypatch):
+    """一覧は、更新日時とバイト数が変わらないファイルを読み直さない(自動保存のたびに全文書を読むと、実データ 105 MB で 0.36 秒)。"""
+    first = store.resolve_writable_name("a.json")
+    second = store.resolve_writable_name("b.json")
+    store.write_document_file(first, OpLog().to_json(created=1.0))
+    store.write_document_file(second, OpLog().to_json(created=2.0))
+    assert [item["created"] for item in store.list_documents()["files"]] == [1.0, 2.0]
+
+    parsed: list = []
+    real = OpLog.from_payload
+    monkeypatch.setattr(OpLog, "from_payload", classmethod(lambda cls, payload: parsed.append(payload) or real(payload)))
+    assert [item["created"] for item in store.list_documents()["files"]] == [1.0, 2.0]
+    assert not parsed
+
+    stamp = first.stat().st_mtime_ns
+    store.write_document_file(first, OpLog().to_json(created=3.0))
+    os.utime(first, ns=(stamp, stamp))  # 更新日時が粗くて同じになっても、バイト数が同じでも、自分の書き込みの後は読み直す
+    assert [item["created"] for item in store.list_documents()["files"]] == [3.0, 2.0]
+    assert len(parsed) == 1
+
+
+def test_the_known_digest_follows_only_the_file_this_process_read_or_wrote(store):
+    """スナップショットを結ぶ鍵は、このプロセスが最後に読んだ(書いた直後に読み返した)ファイルのものだけ。外から変わったファイルには無い。"""
+    from duocad import document_snapshot
+
+    target = store.resolve_writable_name("a.json")
+    store.write_document_file(target, OpLog().to_json(created=1.0))
+    assert store.known_digest(target) is None, "書いただけでは(読み返していないので)鍵は無い"
+    _, digest = store.read_document_file_with_digest(target)
+    assert store.known_digest(target) == digest == document_snapshot.file_digest(target.read_bytes())
+    stamp = target.stat().st_mtime_ns
+    target.write_bytes(target.read_bytes() + b" ")  #外から変える
+    os.utime(target, ns=(stamp + 1, stamp + 1))
+    assert store.known_digest(target) is None

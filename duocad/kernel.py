@@ -21,6 +21,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -422,10 +423,12 @@ class BoundingBoxCache:
     `AddOptimal` は使えない。**
     """
 
-    __slots__ = ("_extents",)
+    __slots__ = ("_extents", "seconds")
 
     def __init__(self) -> None:
         self._extents: Dict[_ShapeKey, Tuple[float, float, float, float, float, float]] = {}
+        #: 測るのにかかった時間の合計[秒](`Session` が、スナップショットを預ける価値の見積もりに使う)。覚えていた値は数えない。
+        self.seconds = 0.0
 
     def __len__(self) -> int:
         return len(self._extents)
@@ -435,9 +438,19 @@ class BoundingBoxCache:
         key = _ShapeKey(shape)
         found = self._extents.get(key)
         if found is None:
+            started = time.perf_counter()
             found = _brep_geometry._bounding_box_extents(shape)
+            self.seconds += time.perf_counter() - started
             self._extents[key] = found
         return found
+
+    def peek(self, shape: "TopoDS_Shape") -> Optional[Tuple[float, float, float, float, float, float]]:
+        """覚えていれば `extents` と同じ値、無ければ None(測らない)。"""
+        return self._extents.get(_ShapeKey(shape))
+
+    def seed(self, shape: "TopoDS_Shape", extents: Sequence[float]) -> None:
+        """別のプロセスで測った値を覚えさせる(スナップショットから開くとき。`DocumentView.adopt_warm`)。"""
+        self._extents[_ShapeKey(shape)] = tuple(float(value) for value in extents)  # type: ignore[assignment]
 
 
 def bounding_box(

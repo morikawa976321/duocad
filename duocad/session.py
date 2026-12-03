@@ -182,8 +182,15 @@ class Session:
         self._generation = 0
         self.autosaver = Autosave(self.store)
         #: 今の文書を作るのにかかった時間の見積もり[秒](ログの再生・読んだスナップショットが持っていた値・以後の `apply` の合計)。
-        #: `document_snapshot.MIN_BUILD_SECONDS` 以上なら、自動保存のたびに再生結果も預ける(小さな文書には作らない)。
+        #: 再生・開いた後に測った控え(`snapshot_cost`)が `document_snapshot.MIN_BUILD_SECONDS` 以上なら、自動保存のたびに再生結果も預ける
+        #: (小さな文書には作らない)。
         self._build_seconds = 0.0
+        #: 読んだスナップショットが持っていた「測った控え」を測るのにかかった時間[秒]と、いまスナップショットに載っている控えの量
+        #: (`document_snapshot.capture` の `richness`)。後者は文書を離れるとき、控えが増えていなければ預け直さない目印。
+        self._warm_seconds = 0.0
+        self._warm_written = 0
+        #: 開いたとき読んだファイルの鍵(`prepare_warm` が、開いた後に書き換わったファイルの鍵で預けないために使う)。
+        self._opened_digest: Optional[str] = None
         self._snapshot_memo = document_snapshot.Memo()
         #: 起動後に最近の文書のスナップショットを先に作る係(`snapshot_prebuild.Prebuilder`。サーバ(`mcp_server.main`)だけが付ける)。
         #: 開こうとした文書をその係が再生している最中なら、終わるのを待つ。
@@ -1404,8 +1411,19 @@ class Session:
             document, current_name=source.name, created=OpLog.created_of(payload)
         )
         self._build_seconds = build_seconds
+        self._opened_digest = digest
         if restored is not None:
             self._register_history_hydrator(document, len(log.entries))
+            try:
+                for faces, blob in self.view.adopt_warm(restored.warm):  # 開いた直後の配信が、境界箱・体積・三角形を測り直さない
+                    self._snapshot_memo.seed_faces(faces, blob)
+                self.view.adopt_warm_sketches(restored.warm_sketches)  # スケッチの領域も
+                for obj, data in restored.seeds:
+                    self._snapshot_memo.seed(obj, data)
+            except Exception:  # noqa: BLE001 - 控えは派生物。戻せなかった分は開いた後に測る(戻せた分は、それぞれ文書の形に結んである)
+                self.store.snapshot_failures += 1
+            self._warm_seconds = restored.warm_seconds
+            self._warm_written = restored.warm_richness
         elif build_seconds >= document_snapshot.MIN_BUILD_SECONDS:
             self._write_snapshot_after_replay(source, digest)
         return self._emit({
@@ -1449,15 +1467,69 @@ class Session:
 
         HYDRATORS[document] = hydrate
 
-    def _capture_snapshot(self) -> Optional["document_snapshot.Captured"]:
-        """自動保存と一緒に預ける再生結果の写し(再生に時間がかかる文書だけ。無ければ None)。写せなくても保存は成功のまま。"""
-        if not self._open or self._build_seconds < document_snapshot.MIN_BUILD_SECONDS:
+    def snapshot_cost(self) -> float:
+        """今の文書を開き直さずに済ませる値打ち[秒]: 再生にかかった時間 + 境界箱・体積・三角形分割を測った時間。"""
+        return self._build_seconds + self._warm_seconds + self.view.measured_seconds
+
+    def _capture_snapshot(self, *, only_if_richer: bool = False) -> Optional["document_snapshot.Captured"]:
+        """自動保存と一緒に預ける再生結果と測った控えの写し(値打ちのある文書だけ。無ければ None)。写せなくても保存は成功のまま。
+        `only_if_richer` は、いま載っているより控えが増えていないとき None(文書を離れるとき。`_write_warm_snapshot`)。"""
+        if not self._open or self.snapshot_cost() < document_snapshot.MIN_BUILD_SECONDS:
             return None
         try:
-            return document_snapshot.capture(self.document, memo=self._snapshot_memo, build_seconds=self._build_seconds)
+            captured = document_snapshot.capture(
+                self.document,
+                memo=self._snapshot_memo,
+                build_seconds=self._build_seconds,
+                warm=self.view.export_warm(),
+                warm_sketches=self.view.export_warm_sketches(),
+                warm_seconds=self._warm_seconds + self.view.measured_seconds,
+            )
         except Exception:  # noqa: BLE001 - 派生物。写せない文書は次も再生で開く
             self.store.snapshot_failures += 1
             return None
+        richness = captured.header["warm"]["richness"]
+        if only_if_richer and richness <= self._warm_written:
+            return None
+        self._warm_written = richness
+        return captured
+
+    def _write_warm_snapshot(self, *, only_if_richer: bool, file_sha256: Optional[str] = None) -> bool:
+        """開いている文書の再生結果と測った控えを、スナップショットへ預け直す。ファイルが今の文書と同じと分かっているとき
+        (書き込み待ちが無く `saved`)だけ書く。文書を離れるとき(`_save_before_leaving`)と先読みの子(`prepare_warm`)が呼ぶ。
+        鍵 `file_sha256` を省くと、このプロセスが最後に読んだ・書いたファイルの鍵(`DocumentStore.known_digest`)を使う。
+        ファイルがそれから外で書き換えられていれば書かない(開いていた文書の状態を、別の中身のファイルの鍵に結ばない)。"""
+        if self._current_name is None or not self.saved or self.optimizing:
+            return False
+        path = self.store.resolve_document_name(self._current_name)
+        with self.autosaver.locked():
+            file_sha256 = file_sha256 or self.store.known_digest(path)
+        if file_sha256 is None:
+            return False
+        captured = self._capture_snapshot(only_if_richer=only_if_richer)
+        if captured is None:
+            return False
+        with self.autosaver.locked():
+            if self.store.known_digest(path) != file_sha256:
+                return False  # 写しを作っている間にファイルが替わった
+            return self.store.write_snapshot(path, captured, file_sha256=file_sha256)
+
+    def prepare_warm(self) -> str:
+        """画面が最初に受け取るもの(`state_meta` と `delta`)を今のうちに測り、測った控えをスナップショットへ預ける(先読みの子が、
+        開いたばかりの文書に対して呼ぶ。配るものは捨てる)。再生も測定も速かった文書には「速い」の印を預ける。戻り値は預けた状態
+        (`document_snapshot.header_status` と同じ語)。"""
+        digest = self._opened_digest
+        path = self.store.resolve_document_name(self._current_name)
+        self.state_meta()
+        self.delta({})
+        self.take_warnings()
+        if digest is None:
+            return "missing"
+        if self.snapshot_cost() < document_snapshot.MIN_BUILD_SECONDS:
+            self.store.write_snapshot(path, document_snapshot.light_marker(), file_sha256=digest)
+            return "light"
+        self._write_warm_snapshot(only_if_richer=False, file_sha256=digest)
+        return self.store.snapshot_status(path, digest)
 
     def _write_snapshot_after_replay(self, source: Path, file_sha256: str) -> None:
         """再生で開いた文書(開いた時点の状態はファイルと同じ)の再生結果を預ける。次に開くときは再生しない。"""
@@ -1521,7 +1593,10 @@ class Session:
         (本人判断 2026-11-05、issue #279。確認ダイアログは挟まず、書けた文書は今どおり黙って切り替える)。
         """
         self.autosaver.drain()
-        if not self._open or self.saved:
+        if not self._open:
+            return
+        if self.saved:
+            self._write_warm_snapshot(only_if_richer=True)  # 開いた後に測った控えを預ける。次に開くとき測り直さない
             return
         # `autosave()` は画面の操作では書き手スレッドへ回すので、書けたかをここで知れない。同期で書く。
         try:
@@ -1550,6 +1625,9 @@ class Session:
         self._created = created
         self.autosaver.mark_saved()  # 開いた/空にした文書に、書けなかった変更は無い
         self._build_seconds = 0.0  # 開く側(`open_document`)が、再生にかかった時間で上書きする
+        self._warm_seconds = 0.0
+        self._warm_written = 0
+        self._opened_digest = None
         self._snapshot_memo = document_snapshot.Memo()
         # キャッシュの破棄は `view` の1呼び出し(とくに版の数え上げを消さない理由は `DocumentView.reset` の docstring)。
         self.view.reset(document)

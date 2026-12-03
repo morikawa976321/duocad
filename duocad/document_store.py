@@ -46,6 +46,11 @@ class DocumentStore:
         self.warnings = warnings if warnings is not None else []
         #: スナップショットを書けなかった・消せなかった回数(派生物なので警告にしない。テストと診断が見る)。
         self.snapshot_failures = 0
+        #: ファイル名 -> ((更新日時 ns, バイト数), 作成日時)。一覧が読めると確かめたファイルを、変わるまで読み直さない(`list_documents`)。
+        self._listed: dict[str, tuple] = {}
+        #: ファイル名 -> ((更新日時 ns, バイト数), 鍵)。このプロセスが最後に読んだ・スナップショットのために読み返した文書のファイルの鍵
+        #: (`known_digest`)。外から書き換えられたファイルに、開いていた文書の状態を結ばないための印。
+        self._known: dict[str, tuple] = {}
 
     def ensure_models_dir(self) -> None:
         self.models_dir.mkdir(parents=True, exist_ok=True)
@@ -58,8 +63,11 @@ class DocumentStore:
         if not source.exists():
             raise FileNotFoundError(f"開けるファイルが無い: {source}")
         try:
+            stamp = self._stamp(source)
             raw = source.read_bytes()
-            return json.loads(raw.decode("utf-8")), document_snapshot.file_digest(raw)
+            digest = document_snapshot.file_digest(raw)
+            self._remember(source, stamp, digest)
+            return json.loads(raw.decode("utf-8")), digest
         except json.JSONDecodeError as error:
             where = "空のファイル" if not source.stat().st_size else f"{error.lineno}行{error.colno}列で読めなくなった"
             raise ValueError(
@@ -72,11 +80,40 @@ class DocumentStore:
                 "別のファイルを開く"
             ) from error
 
+    @staticmethod
+    def _stamp(path: Path) -> tuple | None:
+        try:
+            info = path.stat()
+        except OSError:
+            return None
+        return (info.st_mtime_ns, info.st_size)
+
+    def _remember(self, path: Path, stamp: tuple | None, digest: str) -> None:
+        """読む前に取った印が読んだ後も同じなら(読んでいる間に書き換えられていない)、その鍵を覚える。"""
+        if stamp is not None and stamp == self._stamp(path):
+            self._known[path.name] = (stamp, digest)
+        else:
+            self._known.pop(path.name, None)
+
+    def known_digest(self, document: Path) -> str | None:
+        """このプロセスが最後に読んだ・書いた直後に読み返した文書のファイルの鍵。ファイルがそれから変わっていれば(更新日時かバイト数が違う)
+        None。スナップショットを文書の状態に結ぶ鍵として、ファイルを読み直さずに使う(外から差し替えられたファイルに結ばない)。"""
+        known = self._known.get(document.name)
+        if known is None or known[0] != self._stamp(document):
+            return None
+        return known[1]
+
     def rename_document_file(self, source: Path, target: Path, log: OpLog, created: float | None) -> None:
         """検査済みのパス間で改名する。元ファイルが外で消されていればログから作り直す。"""
         respelling = self.is_respelling(source.name, target)
+        known = self._known.pop(source.name, None)
+        self._known.pop(target.name, None)
+        self._listed.pop(source.name, None)
+        self._listed.pop(target.name, None)
         if source.exists():
             os.replace(source, target)
+            if known is not None:  # 同じバイト列のまま移っただけ(更新日時も保たれる)
+                self._known[target.name] = known
         else:
             target.write_text(log.to_json(created=created), encoding="utf-8")
         if not respelling:  # 綴りだけの改名では、移す前のサムネイルが target と同じファイル
@@ -100,6 +137,8 @@ class DocumentStore:
         if not target.exists():
             raise FileNotFoundError(f"削除するファイルが無い: {target.name}")
         target.unlink()
+        self._known.pop(target.name, None)
+        self._listed.pop(target.name, None)
 
     def resolve_document_name(self, name: Any) -> Path:
         """ファイル名だけを受け取り、`models_dir` 配下に閉じたパスへ解決する(`models_dir` が無ければ作る)。
@@ -161,8 +200,7 @@ class DocumentStore:
         check_writable_length(target.name)
         return target
 
-    @staticmethod
-    def write_document_file(target: Path, payload: Any) -> None:
+    def write_document_file(self, target: Path, payload: Any) -> None:
         """一時ファイルへ書いてから差し替える(呼び手が書き込みの錠を持つ)。素の上書きは既存の中身を先に切り詰めるので、
         途中で落ちると唯一の永続形式である前回の保存が半端なJSONで潰れる。`os.replace` は同じディレクトリ内なら不可分。
         `payload` は文字列か、`OpLog.to_file_chunks` の断片の並び(同じ中身。文字列の改行は書き込みで `os.linesep` になる)。
@@ -174,6 +212,9 @@ class DocumentStore:
         else:
             staging.write_text(payload, encoding="utf-8")
         os.replace(staging, target)
+        # 同じ更新日時(Windows の更新日時は粗い)・同じバイト数のまま中身が替わっても、一覧と鍵の覚えを使い回さない
+        self._listed.pop(target.name, None)
+        self._known.pop(target.name, None)
 
     def unused_untitled_name(self) -> str:
         """`untitled-1.json` から順に、`models_dir` にまだ無い最初の名前。"""
@@ -187,7 +228,8 @@ class DocumentStore:
         """`models_dir` の中身を一覧にする(名前/更新日時/作成日時/サムネイルの版)。verbではない。
 
         読めるファイルだけを載せる判定は `OpLog.from_payload` のパースだけで行う(形状の再生はしない)。
-        実測でファイルあたり約30ms(4.8MBのPCケースを3件で0.09s)。壊れたファイル(手で触られた・書き込み途中の `.writing` 等)は
+        実測でファイルあたり約30ms(4.8MBのPCケースを3件で0.09s。実データ 9 件 105 MB で 0.36 秒)なので、読めると確かめたファイルは
+        更新日時とバイト数が変わるまで読み直さない(一覧は自動保存のたびに取り直される)。壊れたファイル(手で触られた・書き込み途中の `.writing` 等)は
         省く。旧形式(version 1)のファイルも `from_payload` が ValueError にするため黙って省かれる(次に版を上げるときは
         「一覧に出ないだけで理由が分からない」になる)。
         `created` は入れ物の作成日時(無いファイルは None)。`thumb` はサムネイルの更新日時で、画像そのものは載せない
@@ -200,15 +242,23 @@ class DocumentStore:
         for path in sorted(self.models_dir.glob("*.json")):
             try:
                 with read_lock if read_lock is not None else nullcontext():
-                    mtime = path.stat().st_mtime
-                    payload = json.loads(path.read_text(encoding="utf-8"))
-                OpLog.from_payload(payload)
+                    info = path.stat()
+                    stamp = (info.st_mtime_ns, info.st_size)
+                    known = self._listed.get(path.name)
+                    if known is not None and known[0] == stamp:
+                        created = known[1]
+                    else:
+                        payload = json.loads(path.read_text(encoding="utf-8"))
+                        OpLog.from_payload(payload)
+                        created = OpLog.created_of(payload)
+                        self._listed[path.name] = (stamp, created)
             except (OSError, ValueError, KeyError, TypeError):
+                self._listed.pop(path.name, None)
                 continue
             files.append({
                 "name": path.name,
-                "mtime": mtime,
-                "created": OpLog.created_of(payload),
+                "mtime": info.st_mtime,
+                "created": created,
                 "thumb": _mtime_or_none(self._thumbnail_path(path)),
             })
         return {"action": "list", "path": str(self.models_dir), "files": files}
@@ -320,7 +370,11 @@ class DocumentStore:
         (自動保存が文書のファイルを書いた直後の同じ錠の中だけ。ファイルと写しが同じ状態だと分かっている)。
         """
         try:
-            data = captured.pack(file_sha256 or document_snapshot.file_digest(document.read_bytes()))
+            if file_sha256 is None:
+                stamp = self._stamp(document)
+                file_sha256 = document_snapshot.file_digest(document.read_bytes())
+                self._remember(document, stamp, file_sha256)
+            data = captured.pack(file_sha256)
             target = self._snapshot_path(document)
             target.parent.mkdir(exist_ok=True)
             # 先読みの子とサーバが同じ文書を同時に書いても、一時ファイルが重ならない。
@@ -340,12 +394,40 @@ class DocumentStore:
         except OSError:
             return None
         try:
-            return document_snapshot.restore(data, file_sha256=file_sha256, operation_count=operation_count)
+            restored = document_snapshot.restore(data, file_sha256=file_sha256, operation_count=operation_count)
         except document_snapshot.SnapshotLight:
+            self._mark_used(path)
             return None  # 再生が速い文書の印。再生で開くのが正しいので残す
         except document_snapshot.SnapshotError:
             self.drop_snapshot(document)
             return None
+        self._mark_used(path)
+        return restored
+
+    @staticmethod
+    def _mark_used(snapshot: Path) -> None:
+        """開いた時刻を、スナップショットの更新日時に残す(`last_used`。docs/PERFORMANCE.md「起動後の先読み」)。"""
+        try:
+            os.utime(snapshot)
+        except OSError:
+            pass  # 書き手が置き換え中など。順の目安が古いままになるだけ
+
+    def set_last_used(self, document: Path, stamp: float) -> None:
+        """スナップショットの更新日時を `stamp` に戻す(先読みが作り直しても、人が最後に使った順を変えない)。"""
+        try:
+            os.utime(self._snapshot_path(document), (stamp, stamp))
+        except OSError:
+            pass
+
+    def last_used(self, document: Path) -> float:
+        """文書を最後に使った時刻の目安(ファイルとスナップショットの更新日時の新しい方)。"""
+        newest = 0.0
+        for path in (document, self._snapshot_path(document)):
+            try:
+                newest = max(newest, path.stat().st_mtime)
+            except OSError:
+                pass
+        return newest
 
     def snapshot_status(self, document: Path, file_sha256: str) -> str:
         """鍵の合うスナップショットがあるか。"ready" / "light"(再生が速い印) / "missing"(`document_snapshot.header_status`)。"""
