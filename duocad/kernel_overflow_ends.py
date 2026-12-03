@@ -1,8 +1,8 @@
 """はみ出しの吸収(`kernel_overflow`)の、丸める辺の端: 平面の支える面の縁のうち、端で出会う平面(端の面)との境の直線。
 
 端の辺は崖ではない: 丸めはそこを越えて続き、端の面で切れる。丸める辺が端の面に直角でないと、柱の端と縁に乗って転がる球が
-そこを取り違える(docs/FILLET_OVERFLOW.md「辺の端の面が斜めのとき」)。引き受けるのは、支える面が平面で、端の頂点のまわりの
-支える面以外の面が1つの平面に載るときだけ(ほかの端はそのまま)。
+そこを取り違える(docs/FILLET_OVERFLOW.md「辺の端の面が斜めのとき」)。引き受けるのは、支える面が2面とも平面で、端の頂点の
+まわりの支える面以外の面が1つの平面に載るときだけ(ほかの端はそのまま)。
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from . import (
     brep_topology as _brep_topology,
 )
 
-#: 端の面が支える面の法線の向きからこの角度より倒れている端は引き受けない(張り出しが厚みの何倍にもなる)。
+#: 端の面が、丸める辺に直角な面からこの角度より倒れている端は引き受けない(辺の端より先へ出る長さが肉の幅の何倍にもなる)。
 _STEEPEST = math.tan(math.radians(75.0))
 #: これより小さい傾き(tan・cos)は直角とする。
 _SQUARE = 1.0e-9
@@ -47,7 +47,8 @@ class EndLine(NamedTuple):
 
     `start` は丸める辺の端の頂点、`along` はそこから縁に沿う単位ベクトル、`length` は直線の長さ、`outward` は面の中で
     縁を越える向き、`normal` は支える面の外向き法線。`lean` は端の面が `normal` へ進むごとに `outward` へ倒れる量、
-    `edges` は直線をなす辺、`acute` は丸める辺と鋭角(面が端へ向けて後退する)か。
+    `slant` は端の面が丸める辺に直角な面から倒れる角の tan、`edges` は直線をなす辺、`acute` は丸める辺と鋭角
+    (面が端へ向けて後退する)か。
     """
 
     start: gp_Pnt
@@ -56,6 +57,7 @@ class EndLine(NamedTuple):
     outward: gp_Vec
     normal: gp_Vec
     lean: float
+    slant: float
     edges: list
     acute: bool
 
@@ -89,8 +91,8 @@ def chain_ends(shape: TopoDS_Shape, edge_map, indices) -> List[ChainEnd]:
 
 
 def end_lines(face: TopoDS_Shape, supports, ends: List[ChainEnd], edge_faces) -> List[EndLine]:
-    """支える面 `face` の、各端の `EndLine`。"""
-    if outward_plane(face) is None:
+    """支える面 `face` の、各端の `EndLine`。支える面のどちらかが曲面なら無し(片側の柱だけ合わせない)。"""
+    if any(outward_plane(support) is None for support in supports):
         return []
     region = coplanar_region(face, edge_faces)
     found = []
@@ -105,8 +107,8 @@ def end_lines(face: TopoDS_Shape, supports, ends: List[ChainEnd], edge_faces) ->
 
 
 def overreach(lines: list, depth: float) -> float:
-    """支える面から `depth` までの肉が、端の面の倒れで辺の端より先へ出る長さの上限(`lines` は面ごとの `EndLine` の列)。"""
-    return depth * max((abs(line.lean) for found in lines for line in found), default=0.0)
+    """辺から `depth` までの肉が、端の面の倒れで辺の端より先へ出る長さの上限(`lines` は面ごとの `EndLine` の列)。"""
+    return depth * max((line.slant for found in lines for line in found), default=0.0)
 
 
 def fit_to_ends(column: TopoDS_Shape, lines: List[EndLine], height: float, concave: bool) -> TopoDS_Shape:
@@ -192,14 +194,18 @@ def _end_line(end: ChainEnd, region: list, end_face: TopoDS_Shape, edge_faces) -
     into = _into_edge(end)
     if into.Dot(outward) >= 0.0:
         return None
+    end_normal = outward_plane(end_face)[0]
+    # 倒れは丸める辺に対して測る: 縁(`along`)が辺と平行に近いと、縁の直角方向の `lean` が小さくても肉は辺の先へ長く出る。
+    cosine = min(1.0, abs(into.Dot(end_normal)))
+    sine = math.sqrt(1.0 - cosine * cosine)
+    if sine > _STEEPEST * cosine:
+        return None
     # 端の面の中で縁に直角な向き。支える面の法線の側へ取る。
-    trace = along.Crossed(outward_plane(end_face)[0])
+    trace = along.Crossed(end_normal)
     if trace.Dot(normal) < 0.0:
         trace.Reverse()
-    if trace.Dot(normal) <= 0.0 or abs(trace.Dot(outward)) > _STEEPEST * trace.Dot(normal):
-        return None
     lean = trace.Dot(outward) / trace.Dot(normal)
-    return EndLine(start, along, length, outward, normal, lean, run, into.Dot(along) > _SQUARE)
+    return EndLine(start, along, length, outward, normal, lean, sine / cosine, run, into.Dot(along) > _SQUARE)
 
 
 def _side_inside(region: list, edge, across: gp_Vec) -> Optional[int]:

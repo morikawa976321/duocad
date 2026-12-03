@@ -1188,6 +1188,56 @@ def test_absorbing_up_to_a_leaning_end_face_matches_occt(build):
     assert apart == pytest.approx(0.0, abs=1e-3)
 
 
+def _end_lines_of(shape, index: int) -> list:
+    """辺 `index` の両側の支える面の、端の辺。"""
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    from duocad import kernel_overflow_ends
+
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+    edge_map = _brep_topology._edge_map(shape)
+    supports = _brep_topology.listed(edge_faces.FindFromKey(edge_map.FindKey(index)))
+    ends = kernel_overflow_ends.chain_ends(shape, edge_map, [index])
+    return [line for face in supports for line in kernel_overflow_ends.end_lines(face, supports, ends, edge_faces)]
+
+
+def _skewed_bracket(slope: float):
+    """L 字の凹の辺(Y 方向)の両端を、平面 y = ±… + slope·(x+z−6) で切った形。slope が大きいほど端の面が辺と平行に近い。"""
+    section = [(0, 0), (20, 0), (20, 3), (3, 3), (3, 15), (0, 15)]
+    shape = _prism([(x, 10 + slope * (x + z - 6), z) for x, z in section], (0, -40 - 20 * slope, 0))
+    return shape, _line_edge_at(shape, 3.0, 3.0)
+
+
+def test_an_end_face_nearly_along_the_edge_is_left_alone_instead_of_refused():
+    """落ちたら: 端の面の倒れを縁の直角方向で測り、肉が辺の先へ長く出る端で、返せていた形を「遠くまで出た」と断る。"""
+    from duocad import kernel_overflow
+
+    shape, index = _skewed_bracket(10.0)
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 1.0}).shape
+
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+    assert _end_lines_of(shape, index) == []
+    assert _end_lines_of(*_skewed_bracket(1.0)), "前提: 倒れの小さい端は合わせる"
+
+
+def test_an_end_is_not_fitted_when_one_support_is_curved():
+    """落ちたら: 片方の支えが曲面の端で平面の側の柱だけを合わせ、曲面の支えの形が変わる。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    half = _boolean(
+        BRepAlgoAPI_Common, BRepPrimAPI_MakeCylinder(5, 30).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(0, -6, -1), 6, 12, 32).Shape()
+    )
+    k = math.tan(math.radians(30.0))
+    shape = _boolean(BRepAlgoAPI_Common, half, _prism([(-1, -6, 0), (6, -6, 0), (6, -6, 20 + 6 * k), (-1, -6, 20 - k)], (0, 12, 0)))
+    index = _edge_between(shape, (0, 5, 0), (0, 5, 20))
+
+    assert _end_lines_of(shape, index) == []
+
+
 def test_a_split_end_face_is_followed_along_its_whole_boundary():
     """落ちたら: 端の面が割れていると、割れ目の先の端の辺を合わせず、そこに板が残る。"""
     from duocad import kernel_overflow
