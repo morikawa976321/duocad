@@ -478,6 +478,8 @@ export type MeasureItem =
       area: number
       normal: number[]
       center: number[]
+      /** 円筒・球・トーラスの面だけ(トーラスは断面の円の半径)。 */
+      radius?: number
     }
   | {
       kind: 'edge'

@@ -101,6 +101,7 @@ export function selectionInfoRows(item: MeasureItem): InfoRow[] {
     case 'face':
       return [
         { label: '種類', value: SURFACE_NAMES[item.surface_kind] ?? item.surface_kind },
+        ...(item.radius !== undefined ? [{ label: '半径', value: mm(item.radius) }] : []),
         { label: '面積', value: mm(item.area, 'mm²') },
         // 曲面の `normal` は面の中央の1点での向きでしかない(`query.describe_faces`)ので、平面だけ出す。
         ...(item.surface_kind === 'plane' ? [{ label: '法線', value: unitVector(item.normal) }] : []),

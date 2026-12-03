@@ -5,9 +5,11 @@ import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 
 from duocad import query
-from duocad.document import Body
+from duocad.document import Body, Document
 from duocad.server import Session
 from duocad.sketch import add_line, base_plane, sketch_create
+from duocad.verbs import fillet
+from document_support import all_edges, edges_of_kind, new_box, new_box_with_hole
 from session_support import browser
 
 
@@ -53,6 +55,37 @@ def test_measure_reports_surface_kind_circle_radius_and_sketch_line_length(sessi
     entity = add_line(session.document, sketch_id, (0.0, 0.0), (3.0, 4.0))
     select(session, [{"sketch": sketch_id, "entity": entity, "point": None}])
     assert session.inspect_selection()["length"] == pytest.approx(5.0)
+
+
+def test_a_filleted_face_reports_the_fillet_radius_and_a_flat_face_reports_none(session: Session):
+    """落ちたら、フィレット面(円筒・球・トーラス)の半径が選択情報へ届かない、または半径の無い面にまで出ている。"""
+    # 同じ文書に2つ作ると、2つ目の押し出し(join)が1つ目へ融合するので、別々の文書で作って渡す。
+    scratch, other = Document(), Document()
+    box = new_box(scratch, 20.0)
+    fillet(scratch, all_edges(scratch, box), 3.0, body_id=box)
+    ring = new_box_with_hole(other, 20.0, 4.0)
+    fillet(other, edges_of_kind(other, ring, "circle"), 1.5, body_id=ring)
+    shapes = {"rounded": scratch.get_body(box).shape, "ring": other.get_body(ring).shape}
+    for name, shape in shapes.items():
+        session.document.add_body(Body(id=name, name=name, kind="solid", shape=shape))
+
+    radii: dict[tuple[str, str], set] = {}
+    for name, shape in shapes.items():
+        for face in query.describe_faces(shape):
+            select(session, [{"body": name, "kind": "face", "index": face["index"]}])
+            item = session.inspect_selection()
+            radii.setdefault((name, item["surface_kind"]), set()).add(
+                None if "radius" not in item else round(item["radius"], 9)
+            )
+
+    assert radii == {
+        ("rounded", "plane"): {None},
+        ("rounded", "cylinder_partial"): {3.0},
+        ("rounded", "other"): {3.0},  # 角の球
+        ("ring", "plane"): {None},
+        ("ring", "cylinder_full"): {4.0},  # 穴そのもの
+        ("ring", "torus"): {1.5},  # 断面の円の半径。輪の半径(穴の縁 4.0 + 1.5)ではない
+    }
 
 
 def test_the_websocket_answers_the_asker_and_returns_failures_in_the_payload(session: Session, monkeypatch):
