@@ -1204,6 +1204,33 @@ def test_the_two_leaning_ends_of_a_short_edge_do_not_undo_each_other(length, rad
     assert BRepCheck_Analyzer(absorbed).IsValid()
 
 
+def test_the_two_edges_an_oblique_slot_splits_are_rounded_like_the_whole_edge():
+    """落ちたら: 切り欠きの片側の端で引く分が、向かいの端で足した分を削り、丸めの肉が欠ける(端を処理する順で結果が変わる)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    from duocad import kernel_overflow
+
+    section = [(0, 0), (20, 0), (20, 3), (3, 3), (3, 15), (0, 15)]
+    plain = _prism([(x, -15.0, z) for x, z in section], (0, 30, 0))
+    slot = _prism([(x, x + z - 6.05, z) for x, z in [(-1, -1), (6, -1), (6, 6), (-1, 6)]], (0, 0.1, 0))  # 辺を斜めに横切る厚さ 0.1
+    if _brep_geometry.volume(slot) < 0.0:
+        slot.Reverse()
+    expected = _boolean(BRepAlgoAPI_Cut, _native(plain, _line_edge_at(plain, 3.0, 3.0), 1.5), slot)
+    shape = _boolean(BRepAlgoAPI_Cut, plain, slot)
+    halves = [
+        edge["index"] for edge in query.describe_edges(shape)
+        if edge["kind"] == "line" and all(abs(p[0] - 3.0) < 1e-6 and abs(p[2] - 3.0) < 1e-6 for p in (edge["start"], edge["end"]))
+    ]
+    assert len(halves) == 2
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 1.5 for index in halves}).shape
+
+    apart = _brep_geometry.volume(_boolean(BRepAlgoAPI_Cut, absorbed, expected)) + _brep_geometry.volume(
+        _boolean(BRepAlgoAPI_Cut, expected, absorbed)
+    )
+    assert apart == pytest.approx(0.0, abs=1e-4)
+
+
 def _end_lines_of(shape, index: int) -> list:
     """辺 `index` の両側の支える面の、端の辺。"""
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE

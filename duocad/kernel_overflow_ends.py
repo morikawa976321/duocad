@@ -68,10 +68,12 @@ class EndLine(NamedTuple):
 
 
 class EndLimit(NamedTuple):
-    """丸める辺の端の区切り: 端の頂点と、そこを通る平面の外向き(辺の無い側)の単位法線。"""
+    """丸める辺の端の区切り: 端の頂点と、そこを通る2つの平面の外向き(辺の無い側)の単位法線。
+    `beyond` は端の面(引き受けない端は辺に直角な面)、`square` は辺に直角な面。"""
 
     point: gp_Pnt
     beyond: gp_Vec
+    square: gp_Vec
 
 
 def chain_ends(shape: TopoDS_Shape, edge_map, indices) -> List[ChainEnd]:
@@ -114,17 +116,18 @@ def end_lines(face: TopoDS_Shape, supports, ends: List[ChainEnd], edge_faces) ->
 
 
 def end_limits(supports, ends: List[ChainEnd], edge_faces) -> List[EndLimit]:
-    """各端の `EndLimit`。平面は端の面。引き受けない端は、頂点を通る辺に直角な面。"""
+    """各端の `EndLimit`。"""
     found = []
     for end in ends:
         into = _into_edge(end)
-        beyond = into.Reversed()
+        square = into.Reversed()
+        beyond = square
         end_face = _end_face(end, supports, edge_faces)
         if end_face is not None:
             normal = outward_plane(end_face)[0]
             if _slant(into.Dot(normal)) <= _STEEPEST:
                 beyond = normal.Reversed() if into.Dot(normal) > 0.0 else normal
-        found.append(EndLimit(BRep_Tool.Pnt_s(TopoDS.Vertex_s(end.vertex)), beyond))
+        found.append(EndLimit(BRep_Tool.Pnt_s(TopoDS.Vertex_s(end.vertex)), beyond, square))
     return found
 
 
@@ -138,8 +141,12 @@ def fit_to_ends(
 ) -> TopoDS_Shape:
     """支える面の柱 `column`(厚み `height`)の端の側面を、端の面に合わせた立体。
 
-    端の面と柱の側面の間の三角柱を、端の面が外へ倒れていれば足し、内へ倒れていれば引く。
+    端の面と柱の側面の間の三角柱を、端の面が外へ倒れていれば足し、内へ倒れていれば引く。三角柱は、もう一方の端を越えない:
+    足す分はその端の面まで(越えると、引いた分を埋め戻すか端の外へ足す)。引く分は、その端の面と頂点を通る辺に直角な面の
+    両方を越えた所に掛けない(越えると、切り欠きの先にある同じ直線の別の辺の柱を削る。片方の面だけで切ると、もう一方の端が
+    外へ倒れる側か、2つの端の面が交わる先に削り残しが出る)。
     """
+    wedges = []
     for line in lines:
         depth = line.normal if concave else line.normal.Reversed()
         lean = line.lean if concave else -line.lean
@@ -153,12 +160,18 @@ def fit_to_ends(
         wedge = BRepPrimAPI_MakePrism(triangle, line.along.Multiplied(height + line.length)).Shape()
         if _brep_geometry._overflow_volume(wedge) < 0.0:
             wedge.Reverse()
-        if lean > 0.0:
-            # 辺が短いと、足す三角柱がもう一方の端を越え、そこで切った分を埋め戻すか端の面の外へ足す。
-            for limit in limits:
-                if gp_Vec(limit.point, line.start).Dot(limit.beyond) < -_SQUARE:  # この端が、もう一方の端の手前にある
-                    wedge = _combined("cut", wedge, _half_space(limit))
-        column = _combined("fuse" if lean > 0.0 else "cut", column, wedge)
+        adds = lean > 0.0
+        for limit in limits:
+            if gp_Vec(limit.point, line.start).Dot(limit.square) >= -_SQUARE:  # もう一方の端の手前にない
+                continue
+            kept = _combined("cut", wedge, _half_space(limit.point, limit.beyond))
+            if not adds:
+                kept = _combined("fuse", kept, _combined("cut", wedge, _half_space(limit.point, limit.square)))
+            wedge = kept
+        wedges.append((adds, wedge))
+    # 引き終えてから足す: 混ざると、後の端で引く分が、切り欠きの向かいの端で足した分を削る。
+    for adds, wedge in sorted(wedges, key=lambda item: item[0]):
+        column = _combined("fuse" if adds else "cut", column, wedge)
     return column
 
 
@@ -169,10 +182,10 @@ def _combined(operation: str, first: TopoDS_Shape, second: TopoDS_Shape) -> Topo
     return builder.Shape()
 
 
-def _half_space(limit: EndLimit) -> TopoDS_Shape:
-    """`limit` の平面の外側すべて。"""
-    face = BRepBuilderAPI_MakeFace(gp_Pln(limit.point, gp_Dir(limit.beyond))).Face()
-    return BRepPrimAPI_MakeHalfSpace(face, limit.point.Translated(limit.beyond)).Solid()
+def _half_space(point: gp_Pnt, normal: gp_Vec) -> TopoDS_Shape:
+    """`point` を通り法線 `normal` の平面の、`normal` の側すべて。"""
+    face = BRepBuilderAPI_MakeFace(gp_Pln(point, gp_Dir(normal))).Face()
+    return BRepPrimAPI_MakeHalfSpace(face, point.Translated(normal)).Solid()
 
 
 def _slant(cosine: float) -> float:
