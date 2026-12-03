@@ -2,6 +2,8 @@
 
 選んだ面がどれも平面で法線が ±n にそろい、n に沿って一番手前が内向き(−n)・一番先が外向き(+n)の面(端の壁の内面と外面)のとき、
 `offset_faces` はこれで作る(溝の両壁は手前が外向きなので当たらない)。
+丸めを付いてこさせる手順(`kernel_face_edit` の D)が断った端面1枚(すべて外向き)でも、切り口より先が端面とそこに付いた面だけなら
+(`Plan.is_cap`。`capped`)、同じ形になるのでこれで作る。
 n に垂直な切り口 P を、選んだ面に一番近い**柱の区間**(そこを横切る面と辺が、どれも n 方向へ並進しても変わらない区間)に置き、
 P より先を d·n 並進して、間を P での断面の柱(区間の中から切り出した板の写し)で埋める。区間の中なら P をどこに置いても同じ形になる。
 縮める(d < 0)ときは、同じ区間の中から厚さ |d| の板を抜いて詰める。
@@ -76,10 +78,13 @@ class Plan:
     is_end_with_missing: bool
     #: 各面(添字順)の s の範囲
     spans: Tuple[Tuple[float, float], ...]
+    #: 選んだ面がどれも外向き(+n)で、切り口より先の面が、選んだ面から辺をたどってすべてつながる(端に付いた面だけがある。端の丸め・角)。
+    #: 先に別の穴・段があれば偽(それらまで一緒に動いてしまう)
+    is_cap: bool = False
 
     @property
     def applies(self) -> bool:
-        return self.is_end and not self.missing
+        return (self.is_end or self.is_cap) and not self.missing
 
 
 def plans(shape: Any, face_indices: Sequence[int]) -> List[Plan]:
@@ -108,6 +113,7 @@ def plans(shape: Any, face_indices: Sequence[int]) -> List[Plan]:
         beyond = [index for index, (a, _) in enumerate(along, 1) if a >= high]
         missing = tuple(index for index in beyond if facing[index - 1] and index not in selected)
         outward = {index: _edit._dot(normal, direction) > 0 for index, normal in zip(selected, normals)}
+        is_cap = not missing and all(outward.values()) and _hangs_off(shape, face_map, beyond, selected)
         with_missing = dict(outward)
         for index in missing:
             normal = _brep_geometry._face_edit_face_normal(_brep_topology._face_at(face_map, index))
@@ -121,9 +127,26 @@ def plans(shape: Any, face_indices: Sequence[int]) -> List[Plan]:
                 is_end=_closes_an_end(outward, along),
                 is_end_with_missing=_closes_an_end(with_missing, along),
                 spans=tuple(along),
+                is_cap=is_cap,
             )
         )
     return found
+
+
+def _hangs_off(shape: Any, face_map: Any, beyond: List[int], selected: List[int]) -> bool:
+    """`beyond` の面(添字)が、選んだ面から、`beyond` の面だけを辺で渡ってすべてつながるか。"""
+    edge_faces = _brep_topology._face_edit_edge_faces(shape)
+    members = set(beyond)
+    reached, frontier = set(selected), list(selected)
+    while frontier:
+        face = _brep_topology._face_at(face_map, frontier.pop())
+        for edge in _brep_topology._face_edit_edges(face):
+            other = _edit._other_face(edge_faces, edge, face)
+            index = 0 if other is None else face_map.FindIndex(other)
+            if index in members and index not in reached:
+                reached.add(index)
+                frontier.append(index)
+    return reached == members
 
 
 def _closes_an_end(outward: dict, along: list) -> bool:
@@ -139,6 +162,14 @@ def applicable(shape: Any, face_indices: Sequence[int]) -> Optional[Plan]:
     if normals is None or len({_edit._dot(normal, normals[0]) > 0 for normal in normals}) != 2:
         return None
     found = [plan for plan in plans(shape, face_indices) if plan.applies]
+    return found[0] if len(found) == 1 else None
+
+
+def capped(shape: Any, face_indices: Sequence[int]) -> Optional[Plan]:
+    """端面(すべて外向きの平面)を、端ごと引き伸ばして動かす計画(`Plan.is_cap`)。`offset_faces` が丸めを付いてこさせる手順で
+    断られたときの代わり: 端面の丸め・角は切り口より先として並進し、間は断面の柱で埋めるので、端面とその丸めだけを動かした形になる。
+    ちょうど1つの向きで成り立つときだけ、それ以外は None。"""
+    found = [plan for plan in plans(shape, face_indices) if plan.is_cap and not plan.missing]
     return found[0] if len(found) == 1 else None
 
 
