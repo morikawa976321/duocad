@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 
 import pytest
 
@@ -360,7 +361,7 @@ def test_an_edit_after_an_observation_is_detected_across_model_rounds(box_sessio
     assert not box_session.document.log.entries
     assert "fillet" not in [outcome.name for outcome in run.tool_calls]
     results = [turn for turn in provider.requests[-1]["turns"] if isinstance(turn, ToolResultTurn)]
-    assert '"exception": "NotExecuted"' in results[-1].results[0].content
+    assert json.loads(results[-1].results[0].content)["error"]["exception"] == "NotExecuted"
 
 
 def test_first_look_discards_observations_from_different_versions(box_session):

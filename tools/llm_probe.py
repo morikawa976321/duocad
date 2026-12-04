@@ -35,6 +35,7 @@ from time import monotonic, sleep
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duocad import catalog
+from duocad.net import wire
 from duocad.agent import AgentLoop, Limits, OpenAICompatProvider
 from duocad.agent.providers import (
     AssistantTurn,
@@ -190,7 +191,7 @@ class CannedTools:
 def run_turns(index: int, state: str = "") -> list:
     body_id = f"body-{index:04d}"
     call = ToolCall(id=f"call_{index}", name="describe_shape", arguments={"body_id": body_id})
-    result = json.dumps(canned("describe_shape", {"body_id": body_id}), ensure_ascii=False)
+    result = wire.ai_text(canned("describe_shape", {"body_id": body_id}))
     return [
         UserTurn(f"{body_id} の面数を調べて。{state}"),
         AssistantTurn(text="", tool_calls=(call,)),

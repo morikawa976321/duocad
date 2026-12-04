@@ -23,7 +23,6 @@ OCP / build123d をimportしない。
 """
 from __future__ import annotations
 
-import json
 import logging
 import math
 import re
@@ -34,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Protocol, Sequence
 
 from .. import catalog
+from ..net import wire
 from .providers import (
     AssistantTurn,
     Provider,
@@ -89,7 +89,7 @@ PREPARE_TIMEOUT = 1800.0
 FIRST_LOOK = ("describe_document", "get_selection")
 
 #: 先に呼んだ結果がこれより大きいときは、一覧を件数に畳む(文字)。**自分で置いた値**
-#: (実測: 2ボディ+2スケッチで約1,300文字、40ボディ+8スケッチで約7,800文字)。
+#: (実測は区切りに空白を入れ、パラメータ表を載せた書き方で: 2ボディ+2スケッチで約1,300文字、40ボディ+8スケッチで約7,800文字)。
 FIRST_LOOK_MAX_CHARS = 4000
 
 #: 進捗の口。`(ツール名, 引数, 結果, 成否)`。Gがこれを購読して画面に出す。
@@ -425,7 +425,7 @@ class AgentLoop:
                     ToolResult(
                         call_id=call.id,
                         name=call.name,
-                        content=json.dumps(payload, ensure_ascii=False),
+                        content=wire.ai_text(payload),
                         ok=ok,
                     )
                 )
@@ -480,7 +480,7 @@ class AgentLoop:
                     return error.seq
                 if error is not None:
                     raise error
-                content = json.dumps(_condensed(payload), ensure_ascii=False)
+                content = wire.ai_text(_condensed(payload))
                 calls.append(ToolCall(id=f"{FIRST_LOOK_ID}{index}", name=name, arguments={}))
                 results.append(ToolResult(call_id=calls[-1].id, name=name, content=content, ok=True))
         except Exception:
@@ -595,7 +595,7 @@ class AgentLoop:
             ToolResult(
                 call_id=call.id,
                 name=call.name,
-                content=json.dumps(_failure(call.name, "internal", why, "NotExecuted"), ensure_ascii=False),
+                content=wire.ai_text(_failure(call.name, "internal", why, "NotExecuted")),
                 ok=False,
             )
             for call in calls
@@ -680,7 +680,7 @@ FIRST_LOOK_ID = "first_look_"
 
 def _condensed(payload: Any) -> Any:
     """先に呼んだ結果が大きすぎるとき、一覧を件数に畳む(要るときにモデルが同じツールを呼び直すほうが、依頼のたびに読ませるより安い)。"""
-    if len(json.dumps(payload, ensure_ascii=False)) <= FIRST_LOOK_MAX_CHARS:
+    if len(wire.ai_text(payload)) <= FIRST_LOOK_MAX_CHARS:
         return payload
 
     def counted(value: Any) -> Any:
