@@ -13,7 +13,7 @@ from OCP.TopoDS import TopoDS
 from duocad import interference, selection
 from duocad.document import Body
 from duocad.interference_worker import WorkerProcess
-from duocad.mcp_server import DocumentTools, McpServer
+from duocad.mcp_server import DocumentTools, McpServer, _for_ai
 
 from duocad.server import Server, Session
 from interference_support import InProcessWorker, box
@@ -72,7 +72,8 @@ def test_an_mcp_call_returns_the_same_pairs_as_the_session():
     over_mcp = call(server, "check_interference", {"clearance": 0.2})
     direct = session.check_interference(0.2)
     for key in ("pairs", "counts", "target", "clearance"):
-        assert over_mcp[key] == direct[key]
+        # MCP は AI への応答の数を小数9桁に丸める(MCP.md「実装のメモ」)。
+        assert over_mcp[key] == _for_ai(direct[key])
     assert all("render" not in pair for pair in over_mcp["pairs"])
     assert over_mcp["thresholds"] == interference.THRESHOLDS and over_mcp["units"] == "mm"
     assert call(server, "check_interference")["clearance"] == 0.0

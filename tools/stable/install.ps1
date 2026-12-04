@@ -124,13 +124,15 @@ $claude = Get-Command claude -ErrorAction SilentlyContinue
 if ($claude) {
     # 初回は登録が無いので remove は失敗する。それは無視する。
     Run 'claude' @('mcp', 'remove', '--scope', 'local', 'duocad') $StableRoot -AllowFailure
-    Run 'claude' @('mcp', 'add', '--scope', 'local', '--transport', 'http', 'duocad', $mcpUrl) $StableRoot
+    # alwaysLoad: ツールの定義を最初から渡し、使う前にツールを探す往復(ToolSearch)を省く(docs/AI_INTEGRATION.md)。
+    $mcpJson = [ordered]@{ type = 'http'; url = $mcpUrl; alwaysLoad = $true } | ConvertTo-Json -Compress
+    Run 'claude' @('mcp', 'add-json', '--scope', 'local', 'duocad', $mcpJson) $StableRoot
     # **登録が効いていないと、このフォルダのセッションは .mcp.json の 8766(開発版)へ繋ぐ。** 確かめて止める。
     Push-Location $StableRoot
     try { $got = (& claude mcp get duocad 2>&1 | Out-String) } finally { Pop-Location }
     if ($got -notmatch [regex]::Escape($mcpUrl)) { throw "MCPの登録を確かめられなかった(claude mcp get duocad):`n$got" }
 } else {
-    throw "claude が見つからない。安定版のフォルダで次を実行してから install をやり直すこと: claude mcp add --scope local --transport http duocad $mcpUrl"
+    throw "claude が見つからない。安定版のフォルダで次を実行してから install をやり直すこと: claude mcp add-json --scope local duocad '{`"type`":`"http`",`"url`":`"$mcpUrl`",`"alwaysLoad`":true}'"
 }
 
 # ---- 6. 安定版のフォルダで開いたセッション向けの指示 ----

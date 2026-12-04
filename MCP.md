@@ -157,6 +157,10 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
 - **stdoutに出してよいのはJSON-RPCの行だけ**。起動メッセージ・警告はすべてstderrへ出す。OCCTのSTEP書き出しがC++からstdoutへ統計を吐く
   ため、stdioの待ち受けを始める時点で fd 1 を stderr へ振り替える（ツール実行中だけ囲む形では、人がブラウザから書き出す経路を取り逃す。
   `_claim_stdout`）。
+- **ツールの応答は字下げなしの JSON で、数は小数9桁に丸める**（`mcp_server._for_ai`。`2.0` は `2`）。保存と計算の値は丸めない。
+  AI が丸めた座標を写し返しても誤差は 5e-10 mm 以下で、図形の端点を同じ点とみなす幅（1e-7 mm）に収まる。
+- **`.mcp.json` と安定版の登録（`tools/stable/install.ps1`）は `alwaysLoad: true`**。ツールの定義を最初から渡し、使う前にツールを探す往復
+  （ToolSearch）を省く（実測は docs/AI_INTEGRATION.md「Claude Code（MCP）経由の待ち時間の内訳」）。
 - **AIへ渡す手順の文（`initialize` の `instructions`）は `catalog.agent_instructions()` の1本**で、アプリ内AIエージェント
   （`duocad/agent/`・docs/DEVELOPMENT.md §4）と共有する。ツール数も宣言から数えるので、verbを足しても古くならない。
 - **verb の成功封筒**は `verb`・`seq`・`changed_bodies`・`bodies`・`can_undo`・`can_redo` に、入口が返したもの（作ったものの ID・解決後の数値など）を足す。

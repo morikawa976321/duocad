@@ -51,6 +51,7 @@ import argparse
 import asyncio
 import functools
 import json
+import math
 import os
 import sys
 import webbrowser
@@ -899,10 +900,30 @@ class McpServer:
             }
         return {
             "content": [
-                {"type": "text", "text": wire.dumps(payload, separators=(",", ":"))}
+                {"type": "text", "text": wire.dumps(_for_ai(payload), separators=(",", ":"))}
             ],
             "isError": False,
         }
+
+
+#: AI に返す数の小数の桁(長さは mm)。計算の残差(`11.013129846467688`・`1.4e-14`)を落として応答を約1割縮める。
+#: AI が丸めた座標を写し返しても誤差は 5e-10 mm 以下で、OCC が同じ点とみなす幅(Precision::Confusion = 1e-7)に収まる。
+#: 6桁まで粗くするとこの幅を超える。
+_AI_DECIMALS = 9
+
+
+def _for_ai(value: Any) -> Any:
+    """AI への応答の数を `_AI_DECIMALS` 桁に丸め、整数になった数は整数で書く(`2.0` → `2`)。保存と計算の値は変えない。"""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        rounded = round(value, _AI_DECIMALS)
+        return int(rounded) if rounded.is_integer() and abs(rounded) < 2 ** 53 else rounded
+    if isinstance(value, dict):
+        return {key: _for_ai(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_for_ai(item) for item in value]
+    return value
 
 
 class _RpcError(Exception):

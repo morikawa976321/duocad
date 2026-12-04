@@ -766,6 +766,17 @@ def test_describe_document_lists_sketches_and_their_entities(empty_session: Sess
     assert "parameters" not in entities[0] and "parameters" not in payload
 
 
+def test_numbers_returned_to_ai_are_rounded(empty_session: Session):
+    """AI への応答の数は小数9桁。落ちたら、計算の残差(`0.30000000000000004`)がそのまま応答の字数を増やしている。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    call(server, "add_circle", {"sketch_id": sketch_id, "center": [0.1 + 0.2, 1 / 3], "diameter": 2.0})
+
+    params = call(server, "describe_document")["sketches"][0]["entities"][0]["params"]
+
+    assert params == {"cx": 0.3, "cy": 0.333333333, "diameter": 2}
+
+
 def test_region_counts_are_opt_in(empty_session: Session):
     """領域の数え上げは**計算**(splitter)なので既定では出さない。要るときだけ true。"""
     server = McpServer(DocumentTools(empty_session))
