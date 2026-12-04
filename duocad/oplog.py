@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class Operation:
-    """1件の操作記録(`provenance` は当面 None でよい空スロット)。
+    """1件の操作記録。`provenance` は形を変える verb が kernel の結果から埋める由来(面の対応など。中身は verb ごと)で、他の verb では None。
 
     **実行主体(人かAIか)は持たない。** UI が「自分がやった操作」に印を付けられるのは同じ接続の
     応答待ちで `client_op` を突き合わせているから(ログに主体を足すなら `net/ws.py` の配信側も変わる)。
