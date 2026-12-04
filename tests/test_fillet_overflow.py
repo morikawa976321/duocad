@@ -11,13 +11,14 @@ import pytest
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Fuse
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
 from OCP.Bnd import Bnd_Box
 from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
 from OCP.TopoDS import TopoDS
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
 
 from duocad import kernel, query
 from duocad.document import Document
@@ -1066,3 +1067,228 @@ def test_a_cup_floor_with_a_hole_split_into_two_faces_is_still_kept_empty():
     rounded = kernel.fillet_edges(split, {_cup_root(split, "A"): 7.0})["shape"]
 
     assert _filled_cavities(rounded)["B"] == pytest.approx(0.0, abs=1e-6)
+
+
+# --------------------------------------------------------------------------------------
+# 丸める辺の端の面が、辺に直角でない(docs/FILLET_OVERFLOW.md「辺の端の面が斜めのとき」)
+# --------------------------------------------------------------------------------------
+def _prism(points, along):
+    polygon = BRepBuilderAPI_MakePolygon()
+    for point in points:
+        polygon.Add(gp_Pnt(*point))
+    polygon.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire(), True).Face(), gp_Vec(*along)).Shape()
+
+
+def _edge_between(shape, start, end) -> int:
+    (found,) = [
+        edge["index"] for edge in query.describe_edges(shape)
+        if edge["kind"] == "line"
+        and all(any(math.dist(point, other) < 1e-6 for other in (edge["start"], edge["end"])) for point in (start, end))
+    ]
+    return found
+
+
+def _leaning_wall(degrees: float):
+    """水平な天板の端に、Y 軸まわりに傾いた厚さ 4 の壁。丸める辺は壁の外面と y=15 の面の間(天面にも底面にも直角でない)。"""
+    k = math.tan(math.radians(degrees))
+    shift, under = 4.0 / math.cos(math.radians(degrees)), 17.6
+    profile = [(0, 0, 0), (20 * k, 0, 20), (30, 0, 20), (30, 0, under), (under * k + shift, 0, under), (shift, 0, 0)]
+    shape = _prism(profile, (0, 15, 0))
+    return shape, _edge_between(shape, (0, 15, 0), (20 * k, 15, 20))
+
+
+def _corner_cut_off(shape, degrees: float, radius: float):
+    """`_leaning_wall` の辺に沿う断面「角の正方形 − 四分円」の長い柱を引いた形(端の外と壁の裏は空気なので、これが丸めた形)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+    from OCP.GC import GC_MakeArcOfCircle
+
+    along = gp_Vec(math.sin(math.radians(degrees)), 0.0, math.cos(math.radians(degrees)))
+    into_end = gp_Vec(along.Z(), 0.0, -along.X())  # 壁の厚みの向き
+    into_side = gp_Vec(0.0, -1.0, 0.0)
+    corner = gp_Pnt(0.0, 15.0, 0.0).Translated(along.Multiplied(-10.0))
+    one, two = corner.Translated(into_end.Multiplied(radius)), corner.Translated(into_side.Multiplied(radius))
+    centre = one.Translated(into_side.Multiplied(radius))
+    middle = centre.Translated((into_end + into_side).Multiplied(-radius / math.sqrt(2.0)))
+    wire = BRepBuilderAPI_MakeWire(
+        BRepBuilderAPI_MakeEdge(corner, one).Edge(),
+        BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(one, middle, two).Value()).Edge(),
+        BRepBuilderAPI_MakeEdge(two, corner).Edge(),
+    ).Wire()
+    tool = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire, True).Face(), along.Multiplied(40.0)).Shape()
+    if _brep_geometry.volume(tool) < 0:
+        tool.Reverse()
+    return _boolean(BRepAlgoAPI_Cut, shape, tool)
+
+
+@pytest.mark.parametrize("radius", [4.0, 4.5])
+def test_a_wall_leaning_under_a_flat_top_leaves_no_sheet_at_the_end(radius):
+    """落ちたら: 半径が面の幅(4)以上のとき、丸めの肉が端の面まで届かず、天面の下に厚さ 0〜R·tan(傾き) のくさび形の板が残る。"""
+    shape, index = _leaning_wall(1.5)
+
+    rounded = kernel.fillet_edges(shape, {index: radius})["shape"]
+
+    expected = _corner_cut_off(shape, 1.5, radius)
+    assert _brep_geometry.volume(rounded) == pytest.approx(_brep_geometry.volume(expected), abs=1e-4)
+    assert _brep_topology.face_count(rounded) == _brep_topology.face_count(expected)
+    assert BRepCheck_Analyzer(rounded).IsValid()
+
+
+def _bracket_with_leaning_ends(degrees: float):
+    """L 字の凹の辺(Y 方向。床の上面 z=3・壁の内面 x=3)の両端を、X 軸まわりに傾いた平面で切った形。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    body = _prism([(0, -30, 0), (20, -30, 0), (20, -30, 3), (3, -30, 3), (3, -30, 15), (0, -30, 15)], (0, 60, 0))
+    k = math.tan(math.radians(degrees))
+    low, high = 10.0 + 4.0 * k, 10.0 - 13.0 * k  # z=-1 と z=16 での端の |y|(z=3 で 10)
+    clip = _prism([(-1, -low, -1), (-1, low, -1), (-1, high, 16), (-1, -high, 16)], (22, 0, 0))
+    shape = _boolean(BRepAlgoAPI_Common, body, clip)
+    return shape, _line_edge_at(shape, 3.0, 3.0)
+
+
+def _steep_block(degrees: float):
+    """縦の辺の上端の面が大きく倒れた箱(肉が辺の外接箱よりずっと上まである)。"""
+    shape = _prism([(0, 0, 0), (20, 0, 0), (20, 0, 20 + 20 * math.tan(math.radians(degrees))), (0, 0, 20)], (0, 20, 0))
+    return shape, _edge_between(shape, (0, 0, 0), (0, 0, 20))
+
+
+def _wall_with_split_top():
+    """端の面(天面)が丸めの幅の中で2面に割れた傾いた壁。"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+
+    shape, _ = _leaning_wall(5.0)
+    top = _floor_near(shape, 15.0, 7.5, 20.0)
+    start = 20 * math.tan(math.radians(5.0))
+    split = _split_face(shape, top, [BRepBuilderAPI_MakeEdge(gp_Pnt(start, 14, 20), gp_Pnt(30, 14, 20)).Edge()])
+    return split, _edge_between(split, (0, 15, 0), (start, 15, 20))
+
+
+@pytest.mark.parametrize("build", [
+    lambda: _leaning_wall(-20.0),  # 端の面が支える面の外へ/内へ倒れる(両端で逆向き)
+    lambda: _steep_block(74.0),
+    lambda: _bracket_with_leaning_ends(30.0),  # 凹の辺。端の辺が丸める辺と鋭角(球の足が端の辺を越える)
+    lambda: _bracket_with_leaning_ends(-30.0),
+], ids=["leaning-wall", "steep-end", "concave-receding", "concave-widening"])
+def test_absorbing_up_to_a_leaning_end_face_matches_occt(build):
+    """落ちたら: 吸収の肉が斜めの端の面の手前で切れるか越える(OCCT が丸められる半径で、OCCT の形とずれる)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    from duocad import kernel_overflow
+
+    shape, index = build()
+    native = _native(shape, index, 2.0)
+    assert native is not None, "前提: OCCT はこの半径を丸める"
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 2.0}).shape
+
+    apart = _brep_geometry.volume(_boolean(BRepAlgoAPI_Cut, absorbed, native)) + _brep_geometry.volume(
+        _boolean(BRepAlgoAPI_Cut, native, absorbed)
+    )
+    assert apart == pytest.approx(0.0, abs=1e-3)
+
+
+@pytest.mark.parametrize("length, radius", [(0.05, 2.0), (5.0, 12.0)])
+def test_the_two_leaning_ends_of_a_short_edge_do_not_undo_each_other(length, radius):
+    """落ちたら: 片方の端で足す三角柱が、反対の端で切った分を埋め戻し、端の面の外へ肉が出る。"""
+    from duocad import kernel_overflow
+
+    section = [(0, 0), (20, 0), (20, 3), (3, 3), (3, 15), (0, 15)]  # 面積 96。両端の面は平行なので、体積は断面積 × length
+    shape = _prism([(x, 2.0 * (x + z - 6), z) for x, z in section], (0, length, 0))
+    index = _line_edge_at(shape, 3.0, 3.0)
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: radius}).shape
+
+    area = 96.0 + radius * radius * (1.0 - math.pi / 4.0)
+    assert _brep_geometry.volume(absorbed) == pytest.approx(area * length, abs=1e-4)
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+
+
+def test_the_two_edges_an_oblique_slot_splits_are_rounded_like_the_whole_edge():
+    """落ちたら: 切り欠きの片側の端で引く分が、向かいの端で足した分を削り、丸めの肉が欠ける(端を処理する順で結果が変わる)。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    from duocad import kernel_overflow
+
+    section = [(0, 0), (20, 0), (20, 3), (3, 3), (3, 15), (0, 15)]
+    plain = _prism([(x, -15.0, z) for x, z in section], (0, 30, 0))
+    slot = _prism([(x, x + z - 6.05, z) for x, z in [(-1, -1), (6, -1), (6, 6), (-1, 6)]], (0, 0.1, 0))  # 辺を斜めに横切る厚さ 0.1
+    if _brep_geometry.volume(slot) < 0.0:
+        slot.Reverse()
+    expected = _boolean(BRepAlgoAPI_Cut, _native(plain, _line_edge_at(plain, 3.0, 3.0), 1.5), slot)
+    shape = _boolean(BRepAlgoAPI_Cut, plain, slot)
+    halves = [
+        edge["index"] for edge in query.describe_edges(shape)
+        if edge["kind"] == "line" and all(abs(p[0] - 3.0) < 1e-6 and abs(p[2] - 3.0) < 1e-6 for p in (edge["start"], edge["end"]))
+    ]
+    assert len(halves) == 2
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 1.5 for index in halves}).shape
+
+    apart = _brep_geometry.volume(_boolean(BRepAlgoAPI_Cut, absorbed, expected)) + _brep_geometry.volume(
+        _boolean(BRepAlgoAPI_Cut, expected, absorbed)
+    )
+    assert apart == pytest.approx(0.0, abs=1e-4)
+
+
+def _end_lines_of(shape, index: int) -> list:
+    """辺 `index` の両側の支える面の、端の辺。"""
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    from duocad import kernel_overflow_ends
+
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+    edge_map = _brep_topology._edge_map(shape)
+    supports = _brep_topology.listed(edge_faces.FindFromKey(edge_map.FindKey(index)))
+    ends = kernel_overflow_ends.chain_ends(shape, edge_map, [index])
+    return [line for face in supports for line in kernel_overflow_ends.end_lines(face, supports, ends, edge_faces)]
+
+
+def _skewed_bracket(slope: float):
+    """L 字の凹の辺(Y 方向)の両端を、平面 y = ±… + slope·(x+z−6) で切った形。slope が大きいほど端の面が辺と平行に近い。"""
+    section = [(0, 0), (20, 0), (20, 3), (3, 3), (3, 15), (0, 15)]
+    shape = _prism([(x, 10 + slope * (x + z - 6), z) for x, z in section], (0, -40 - 20 * slope, 0))
+    return shape, _line_edge_at(shape, 3.0, 3.0)
+
+
+def test_an_end_face_nearly_along_the_edge_is_left_alone_instead_of_refused():
+    """落ちたら: 端の面の倒れを縁の直角方向で測り、肉が辺の先へ長く出る端で、返せていた形を「遠くまで出た」と断る。"""
+    from duocad import kernel_overflow
+
+    shape, index = _skewed_bracket(10.0)
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 1.0}).shape
+
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+    assert _end_lines_of(shape, index) == []
+    assert _end_lines_of(*_skewed_bracket(1.0)), "前提: 倒れの小さい端は合わせる"
+
+
+def test_an_end_is_not_fitted_when_one_support_is_curved():
+    """落ちたら: 片方の支えが曲面の端で平面の側の柱だけを合わせ、曲面の支えの形が変わる。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    half = _boolean(
+        BRepAlgoAPI_Common, BRepPrimAPI_MakeCylinder(5, 30).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(0, -6, -1), 6, 12, 32).Shape()
+    )
+    k = math.tan(math.radians(30.0))
+    shape = _boolean(BRepAlgoAPI_Common, half, _prism([(-1, -6, 0), (6, -6, 0), (6, -6, 20 + 6 * k), (-1, -6, 20 - k)], (0, 12, 0)))
+    index = _edge_between(shape, (0, 5, 0), (0, 5, 20))
+
+    assert _end_lines_of(shape, index) == []
+
+
+def test_a_split_end_face_is_followed_along_its_whole_boundary():
+    """落ちたら: 端の面が割れていると、割れ目の先の端の辺を合わせず、そこに板が残る。"""
+    from duocad import kernel_overflow
+
+    shape, index = _wall_with_split_top()
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 2.0}).shape
+
+    expected = _corner_cut_off(shape, 5.0, 2.0)
+    assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(expected), abs=1e-4)
+

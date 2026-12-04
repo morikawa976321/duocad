@@ -326,6 +326,23 @@ def edge_circle(shape: "TopoDS_Shape", edge_index: int) -> tuple:
     return ([float(center.X()), float(center.Y()), float(center.Z())], float(circle.Radius()))
 
 
+def face_radius(shape: "TopoDS_Shape", face_index: int) -> Optional[float]:
+    """円筒・球・トーラスの面の半径[mm]。ほかの面(平面・円錐・自由曲面)は None。
+
+    トーラスは**断面の円の半径**(`MinorRadius`)で、輪の半径ではない: 穴の縁や輪の角を丸めたフィレット面がこれで、
+    フィレットの半径として読めるのは断面の側。
+    """
+    adaptor = BRepAdaptor_Surface(face_of(shape, face_index))
+    surface_type = adaptor.GetType()
+    if surface_type == GeomAbs_SurfaceType.GeomAbs_Cylinder:
+        return float(adaptor.Cylinder().Radius())
+    if surface_type == GeomAbs_SurfaceType.GeomAbs_Sphere:
+        return float(adaptor.Sphere().Radius())
+    if surface_type == GeomAbs_SurfaceType.GeomAbs_Torus:
+        return float(adaptor.Torus().MinorRadius())
+    return None
+
+
 def face_plane(shape: "TopoDS_Shape", face_index: int) -> tuple:
     """**平らな面**を「面積重心と外向き単位法線」`([x, y, z], [nx, ny, nz])` にする(測定用)。
 

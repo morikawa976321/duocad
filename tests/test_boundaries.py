@@ -37,6 +37,7 @@ OCP_ALLOWED = frozenset(
         "kernel_extrude.py",
         "kernel_chains.py",
         "kernel_overflow.py",
+        "kernel_overflow_ends.py",
         "kernel_overflow_faces.py",
         "kernel_tight.py",
         "kernel_tight_surface.py",

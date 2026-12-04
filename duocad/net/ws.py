@@ -75,7 +75,9 @@ from __future__ import annotations
 import asyncio
 import collections
 import concurrent.futures
+import contextlib
 import functools
+import gc
 import json
 import re
 import threading
@@ -199,6 +201,19 @@ def _pick_data(body_id: str, fetch: Callable[[], dict]) -> dict:
         return {"body_id": body_id, "hidden": True}
     except MissingBody:
         return {"body_id": body_id, "gone": True}
+
+
+@contextlib.contextmanager
+def _collection_paused():
+    """文書を開いて最初の状態を配り終えるまで、循環ごみの回収を止める。数万の面(辞書と list)を一度に作るので、回収が走るたびに
+    全世代を辿ってしまう(実測: 面 2.3 万の文書の切り替えで 2.3 秒のうち 0.4〜0.6 秒)。ごみは終わったあとの通常の回収で片づく。"""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 async def _send(connection: Any, payload: dict) -> None:
@@ -696,9 +711,10 @@ class Server:
                         f"{name} は既に別のタブで開いている"
                         "(そちらのタブを使うか、閉じてから開き直す)"
                     )
-                applied = self._apply(self.session.open_document, name)
-                self._stop_ai_on_switch()
-                await self._push_applied(connection, applied, message)
+                with _collection_paused():
+                    applied = self._apply(self.session.open_document, name)
+                    self._stop_ai_on_switch()
+                    await self._push_applied(connection, applied, message)
                 await self._announce_optimization()
             # **新規も文書ごと差し替える**ので開くと同じ扱い(全接続へ配る)。引数は無い。
             elif command == "new_document":

@@ -50,23 +50,32 @@ def encode(payload: dict) -> bytes:
 
     def pack(values: list, code: str, marker: str) -> dict:
         nonlocal size
-        packed = array(code, values)
-        if sys.byteorder != "little":
-            packed.byteswap()
-        data = packed.tobytes()
+        data = getattr(values, "wire", None)  # スナップショットから戻した三角形は、配信の生バイトを添えて持つ(`PackedList`)
+        if data is None or len(data) != 4 * len(values):
+            packed = array(code, values)
+            if sys.byteorder != "little":
+                packed.byteswap()
+            data = packed.tobytes()
         chunks.append(data)
         at, size = size, size + len(data)
-        return {marker: [at, len(packed)]}
+        return {marker: [at, len(data) // 4]}
 
     def walk(value: Any) -> Any:
         if isinstance(value, dict):
             if isinstance(value.get("positions"), list) and isinstance(value.get("indices"), list):
-                return {
-                    key: pack(item, "f", "$f32") if key == "positions"
-                    else pack(item, "I", "$u32") if key == "indices"
-                    else walk(item)
-                    for key, item in value.items()
-                }
+                packed: dict = {}
+                for key, item in value.items():  # 面は数が多い(2 万面で 0.5 秒)ので、数の項目を `walk` へ戻さない
+                    if key == "positions":
+                        packed[key] = pack(item, "f", "$f32")
+                    elif key == "indices":
+                        packed[key] = pack(item, "I", "$u32")
+                    elif isinstance(item, dict) or (
+                        isinstance(item, (list, tuple)) and item and isinstance(item[0], (dict, list, tuple))
+                    ):
+                        packed[key] = walk(item)
+                    else:
+                        packed[key] = item
+                return packed
             return {key: walk(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)) and value and isinstance(value[0], (dict, list, tuple)):
             return [walk(item) for item in value]

@@ -9,6 +9,7 @@ Fusion 360 はどちらも、支える2面だけで丸めた面をはみ出し�
 2. 肉 M = W − fillet(W)。辺の端・はみ出した先は、F1・F2(別の形が立つ足元を塞いだもの)を法線方向に厚くした柱の外に出る。
 3. 柱の外に出た部分のうち、辺の内側の点に触れないものを捨てる。はみ出して崖の先に出た肉、辺の端の先へ伸びた肉がこれに当たる。
    辺に触れる部分は捨てない(曲面の支えや傾いた壁では、柱の境界が辺の上から斜めに出て正しい肉を切る)。
+   辺の端の辺は崖にしない: 平面の支える面の柱の側面は端の面に合わせて切る(`kernel_overflow_ends`)。
    貫通する別の柱の足元は塞いだ柱の内側に入り、その上の肉は捨てない(和で本体に埋もれる)。本当の穴は塞がず、穴の上の肉は捨てる。
 4. 凹の肉のうち、隣の形の中の空き(カップの内側)に入った分を引く。前の丸めの面に接する辺は、その丸めが切った元の面の辺として
    2 の面に数える(`kernel_overflow_faces`)。
@@ -68,6 +69,7 @@ from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_Lis
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 
 from .kernel_chains import BlendChains
+from .kernel_overflow_ends import chain_ends, end_limits, end_lines, fit_to_ends, overreach
 from .kernel_overflow_faces import EXTENDABLE, coplanar_region, joined, original_face, outward_plane, pockets, rising
 
 from . import (
@@ -112,7 +114,8 @@ def absorb(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Absorbed:
         for first, second, radius, members in _face_pairs(edge_map, edge_faces, radius_of, chains)
     ]
     columns = _Columns(shape, edge_faces)
-    pieces = [_material(probe, edges, first, second, radius, columns) for probe, edges, first, second, radius in groups]
+    ends = chain_ends(shape, edge_map, radius_of)
+    pieces = [_material(probe, edges, first, second, radius, columns, ends) for probe, edges, first, second, radius in groups]
 
     added = [material for material, concave in pieces if concave]
     removed = [material for material, concave in pieces if not concave]
@@ -228,7 +231,7 @@ def _probe(edges: list, first: TopoDS_Shape, second: TopoDS_Shape, radius: float
 
 
 def _material(
-    probe: _Probe, edges: list, first: TopoDS_Shape, second: TopoDS_Shape, radius: float, columns: "_Columns"
+    probe: _Probe, edges: list, first: TopoDS_Shape, second: TopoDS_Shape, radius: float, columns: "_Columns", ends: list
 ):
     """2面の間の辺(群)を半径 `radius` で丸める肉と、それが凹(足す)か。"""
     point, normals, concave, inside = probe
@@ -237,7 +240,10 @@ def _material(
     # 箱はそれより十分広くとる: 箱の壁で肉が切れると、柱の外に出た部分として捨てられずに残る。
     cosine = max(-1.0, min(1.0, normals[0].Dot(normals[1])))
     reach = radius * math.tan(min(math.acos(cosine), math.pi - 0.05) / 2.0)
-    margin = 2.0 * (reach + radius)
+    ends = [end for end in ends if any(end.edge.IsSame(edge) for edge in edges)]
+    lines = [end_lines(face, (first, second), ends, columns.edge_faces) for face in (first, second)]
+    stretch = overreach(lines, reach + radius)  # 端の面が倒れた端では、肉がそのぶん辺の端より先まである
+    margin = 2.0 * (reach + radius) + stretch
     box = Bnd_Box()
     for member in edges:
         BRepBndLib.Add_s(member, box)
@@ -273,9 +279,14 @@ def _material(
         toward = normal if concave else normal.Reversed()
         room = _room_inside(face, point.Translated(toward.Multiplied(1.0e-3 * radius)))
         heights.append(margin if room is None else min(margin, 0.9 * room))
+    limits = end_limits((first, second), ends, columns.edge_faces)
+    walls = [
+        fit_to_ends(columns.of(face, height, concave), found, limits, height, concave)
+        for face, height, found in zip((first, second), heights, lines)
+    ]
     # 縁を越える凹の辺は、縁に乗って転がる球で作る(越えない・作れないときだけ、くさびの `MakeFillet` へ)。
     if concave:
-        rolled = _rolled_over_rims(wedge, edges, (first, second), heights, radius, columns, 1.5 * (reach + radius))
+        rolled = _rolled_over_rims(wedge, edges, (first, second), walls, lines, radius, columns, 1.5 * (reach + radius))
         if rolled is not None:
             return _out_of_pockets(rolled, edges, columns), concave
 
@@ -289,8 +300,8 @@ def _material(
     if not maker.IsDone():
         raise Unsupported("the wedge could not be rounded")
     material = _carved(wedge, maker.Shape())
-    trimmed = _trim(material, edges, (first, second), heights, concave, columns)
-    _require_plausible(trimmed, edges, 1.5 * (reach + radius))
+    trimmed = _trim(material, edges, walls)
+    _require_plausible(trimmed, edges, 1.5 * (reach + radius), stretch)
     return (_out_of_pockets(trimmed, edges, columns) if concave else trimmed), concave
 
 
@@ -352,7 +363,7 @@ _SHORT_STRETCH_SAMPLES = 8
 _ROLL_SWELLS = (1.0e-5, 1.0e-3)
 
 
-def _rolled_over_rims(wedge, edges: list, faces, heights, radius: float, columns: "_Columns", spread: float):
+def _rolled_over_rims(wedge, edges: list, faces, walls, lines, radius: float, columns: "_Columns", spread: float):
     """球が支える面の縁を越える組を、縁の辺に乗って転がる球で丸め直した肉。越えなければ None(今の肉のまま)。
 
     ふつうの丸めは延長した面に接する球で作るので、縁の先では縁の側面が肉の高さまで伸びる(円板 r30 の上の柱 r9 を
@@ -364,11 +375,11 @@ def _rolled_over_rims(wedge, edges: list, faces, heights, radius: float, columns
     壊れる形は None を返し、呼び出し側はふつうの丸め(縁の側面が伸びる形)を使う。
     """
     try:
-        supports = [_Support(face, edges, columns) for face in faces]
+        supports = [_Support(face, edges, columns, found, spread) for face, found in zip(faces, lines)]
         paths = [_RollingPath(wire, supports, radius) for wire in _smooth_wires(edges)]
         if not any(path.crossed for path in paths):
             return None
-        first_column, second_column = (columns.of(face, height, True) for face, height in zip(faces, heights))
+        first_column, second_column = walls
         corner = _boolean("common", _boolean("common", wedge, first_column).Shape(), second_column).Shape()
         # 傾いた壁の柱は境界が辺から斜めに出て、辺に沿う薄い層を2面の柱の共通部分から外す(円板の上の先細りの柱で、
         # 管の下の角が辺に触れなくなり、肉が丸ごと捨てられた)。片方の柱の中だけにあって辺に触れる部分を角に戻す
@@ -393,7 +404,7 @@ def _rolled_over_rims(wedge, edges: list, faces, heights, radius: float, columns
         try:
             material = _rolled_material(corner, paths, radius, swell, edges)
             if material is not None:
-                _require_plausible(material, edges, spread)
+                _require_plausible(material, edges, spread, overreach(lines, spread))
                 return material
         except Exception:  # noqa: BLE001  同上。次の膨らませ方を試す
             continue
@@ -473,10 +484,12 @@ _BEYOND = 1.01
 
 class _Support:
     """支える面の片側: 延長した曲面への符号つきの距離(空気側が正)、足が面(同じ平面の続き・足元を塞いだもの)の上か、
-    面の縁(丸める辺を除く境界)までの距離。"""
+    面の縁(丸める辺を除く境界)までの距離。丸める辺と鋭角の端の辺(`lines`)は縁にせず、`spread` まで越えた足も面の上とする。"""
 
-    def __init__(self, face: TopoDS_Shape, rounded: list, columns: "_Columns") -> None:
+    def __init__(self, face: TopoDS_Shape, rounded: list, columns: "_Columns", lines=(), spread: float = 0.0) -> None:
         self.face = face
+        self.ends, self.spread = [line for line in lines if line.acute], spread
+        passed = [*rounded, *(edge for line in self.ends for edge in line.edges)]
         surface = BRep_Tool.Surface_s(TopoDS.Face_s(face))
         self.surface = surface.BasisSurface() if isinstance(surface, Geom_RectangularTrimmedSurface) else surface
         self.flip = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
@@ -497,7 +510,7 @@ class _Support:
         self.has_boundary = False
         for found in seen.values():
             # 同じ平面の面どうしの継ぎ目は2回現れる(境界ではない)。丸める辺そのものも境界に数えない。
-            if len(found) != 1 or any(found[0].IsSame(edge) for edge in rounded):
+            if len(found) != 1 or any(found[0].IsSame(edge) for edge in passed):
                 continue
             builder.Add(self.boundary, found[0])
             self.has_boundary = True
@@ -529,7 +542,7 @@ class _Support:
         return any(
             BRepClass_FaceClassifier(TopoDS.Face_s(member), foot, 1.0e-7).State() in (TopAbs_IN, TopAbs_ON)
             for member in self.filled
-        )
+        ) or any(line.passes(foot, self.spread) for line in self.ends)
 
     def to_boundary(self, point: gp_Pnt) -> float:
         return self._nearest_on_boundary(point).Value()
@@ -1112,22 +1125,22 @@ def _ball_chain(curve, first: float, last: float, radius: float) -> list:
     return spheres
 
 
-def _require_plausible(material: TopoDS_Shape, edges: list, spread: float) -> None:
-    """肉が辺のまわりの管(半径 `spread` = 接点までの距離 + 半径)に収まる大きさと場所かを確かめる。
+def _require_plausible(material: TopoDS_Shape, edges: list, spread: float, stretch: float = 0.0) -> None:
+    """肉が辺のまわりの管(半径 `spread` = 接点までの距離 + 半径。端は `stretch` だけ長い)に収まる大きさと場所かを確かめる。
 
     外部の罠: くさびの延長面が箱を割り切れなかったり、くさびのフィレットが変な面を作ったりすると、OCCT は
     エラーを出さずに見当違いの肉を返す。そのまま本体と合わせると、統合(UnifySameDomain)が仮想メモリを使い尽くし、
     PC ごと落ちた(PC ケースの部品で 84GB。2026-10-22)。肉の各点は辺から `spread` より離れないので、
     体積は辺の長さ × 管の断面積を超えず、外接箱は辺の外接箱を `spread` 広げた箱に収まる。
     """
-    length = sum(_brep_geometry._overflow_edge_length(edge) for edge in edges)
+    length = sum(_brep_geometry._overflow_edge_length(edge) for edge in edges) + 2.0 * stretch
     volume = _brep_geometry._overflow_volume(material)
     if volume > 1.5 * math.pi * spread * spread * length:
         raise Unsupported(f"the rounding material ({volume:.4g} mm3) is larger than any fillet along {length:.4g} mm")
     reach_box = Bnd_Box()
     for edge in edges:
         BRepBndLib.Add_s(edge, reach_box)
-    reach_box.Enlarge(1.1 * spread)
+    reach_box.Enlarge(1.1 * spread + stretch)
     found = Bnd_Box()
     BRepBndLib.AddOptimal_s(material, found, False, False)
     if found.IsVoid():
@@ -1189,7 +1202,7 @@ def _require_partition(whole: float, outside: TopoDS_Shape, inside: TopoDS_Shape
         )
 
 
-def _trim(material, edges, faces, heights, concave: bool, columns: "_Columns"):
+def _trim(material, edges, walls):
     """肉のうち、支える面(何かが立っている足元を塞いだもの)の柱の外にあり、辺の内側の点に触れない部分を捨てる。
 
     支える面の内側の輪のうち、別の形が立っている足元(凹の辺の輪)は塞ぐ: その上の肉は、和で本体に埋もれるか、
@@ -1204,8 +1217,7 @@ def _trim(material, edges, faces, heights, concave: bool, columns: "_Columns"):
     """
     scale = max(_brep_geometry._overflow_volume(material), 1.0e-12)
     dropped = []
-    for face, height in zip(faces, heights):
-        column = columns.of(face, height, concave)
+    for column in walls:
         outside = _boolean("cut", material, column, _TRIM_FUZZY).Shape()
         _require_partition(scale, outside, _boolean("common", material, column, _TRIM_FUZZY).Shape())
         for part in _brep_topology._overflow_solids(outside):
