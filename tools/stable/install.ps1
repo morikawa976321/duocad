@@ -56,8 +56,8 @@ function Run([string]$exe, [string[]]$arguments, [string]$cwd, [switch]$AllowFai
 }
 
 # ---- 5. MCP(local スコープ = このフォルダで開いたセッションだけ) ----
+$mcpUrl = "http://127.0.0.1:$HttpPort/mcp"
 function Register-Mcp {
-    $mcpUrl = "http://127.0.0.1:$HttpPort/mcp"
     $claude = Get-Command claude -ErrorAction SilentlyContinue
     if ($claude) {
         # 初回は登録が無いので remove は失敗する。それは無視する。
