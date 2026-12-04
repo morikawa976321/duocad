@@ -21,10 +21,11 @@
 `install.ps1` は登録の後に `claude mcp get duocad` で 8776 を指すことを確かめ、違えば止まる。
 逆向き(開発版のセッションが安定版を操作する)は起きない。
 どちらの登録も `alwaysLoad: true` で、ツールの定義を最初から渡す(使う前にツールを探す往復が消える。MCP.md「実装のメモ」)。
-この設定より前に導入した安定版は、安定版のフォルダで登録だけやり直す(install をやり直すとビルドまで走る):
+この設定より前に導入した安定版は、開発用のチェックアウトで登録だけやり直す(`-McpOnly` を付けないとビルドまで走る。
+`install.ps1` は PowerShell 7.3 以上が要る —— 5.1 では JSON の引用符が落ちて登録に失敗するので、`#Requires` で始める前に止める):
 
 ```powershell
-claude mcp remove --scope local duocad; claude mcp add-json --scope local duocad '{"type":"http","url":"http://127.0.0.1:8776/mcp","alwaysLoad":true}'
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\stable\install.ps1 -McpOnly
 ```
 
 安定版のフォルダには `install.ps1` が `CLAUDE.local.md`(未追跡)を置き、そこで開いたセッションに

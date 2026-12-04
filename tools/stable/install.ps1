@@ -1,6 +1,6 @@
 ﻿# 安定版の導入(やり直しても壊れない)。docs/STABLE.md
 #
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\stable\install.ps1 [-ImportModelsFrom <dir>] [-Commit <sha>]
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File tools\stable\install.ps1 [-ImportModelsFrom <dir>] [-Commit <sha>] [-McpOnly]
 #
 # 1. 安定版のcloneを作る(既にあれば触らない。更新は画面のボタンか update.ps1)。
 #    -Commit を渡すと、mainではなくこの開発用チェックアウトにあるそのコミットから始める
@@ -13,7 +13,13 @@
 # 5. 安定版のフォルダで開いた Claude Code だけが安定版のMCP(8776)へ繋ぐよう、local スコープで登録する
 # 6. 安定版のフォルダに CLAUDE.local.md を置く(そこで開いたセッションにコードを触らせない)
 #
+# -McpOnly は 5 だけをやり直す(cloneもビルドもしない)。
+#
 # **このファイルはUTF-8(BOM付き)で保つ**(update.ps1 と同じ理由)。
+
+# 5 の登録は JSON を claude.exe の引数に渡す。Windows PowerShell 5.1 と Legacy の受け渡しでは引用符が落ち、
+# 登録を消した後の add-json が失敗する(実測)。7.3 以降の Windows 方式は保つ。
+#Requires -Version 7.3
 
 param(
     [string]$StableRoot = (Join-Path $env:USERPROFILE 'mf\duocad-stable'),
@@ -23,10 +29,12 @@ param(
     [string]$ImportModelsFrom = '',
     [string]$Commit = '',
     [int]$Port = 8775,
-    [int]$HttpPort = 8776
+    [int]$HttpPort = 8776,
+    [switch]$McpOnly
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = 'Windows'
 $devRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $Remote) { $Remote = (& git -C $devRoot remote get-url origin).Trim() }
 
@@ -46,6 +54,27 @@ function Run([string]$exe, [string[]]$arguments, [string]$cwd, [switch]$AllowFai
     }
     if ($code -ne 0 -and -not $AllowFailure) { throw "$exe failed (exit $code)" }
 }
+
+# ---- 5. MCP(local スコープ = このフォルダで開いたセッションだけ) ----
+function Register-Mcp {
+    $mcpUrl = "http://127.0.0.1:$HttpPort/mcp"
+    $claude = Get-Command claude -ErrorAction SilentlyContinue
+    if ($claude) {
+        # 初回は登録が無いので remove は失敗する。それは無視する。
+        Run 'claude' @('mcp', 'remove', '--scope', 'local', 'duocad') $StableRoot -AllowFailure
+        # alwaysLoad: ツールの定義を最初から渡し、使う前にツールを探す往復(ToolSearch)を省く(docs/AI_INTEGRATION.md)。
+        $mcpJson = [ordered]@{ type = 'http'; url = $mcpUrl; alwaysLoad = $true } | ConvertTo-Json -Compress
+        Run 'claude' @('mcp', 'add-json', '--scope', 'local', 'duocad', $mcpJson) $StableRoot
+        # **登録が効いていないと、このフォルダのセッションは .mcp.json の 8766(開発版)へ繋ぐ。** 確かめて止める。
+        Push-Location $StableRoot
+        try { $got = (& claude mcp get duocad 2>&1 | Out-String) } finally { Pop-Location }
+        if ($got -notmatch [regex]::Escape($mcpUrl)) { throw "MCPの登録を確かめられなかった(claude mcp get duocad):`n$got" }
+    } else {
+        throw "claude が見つからない。Claude Code を入れてから install.ps1 -McpOnly で登録だけやり直すこと"
+    }
+}
+
+if ($McpOnly) { Register-Mcp; return }
 
 # ---- 1. clone ----
 if (Test-Path (Join-Path $StableRoot '.git')) {
@@ -118,22 +147,8 @@ $shortcut.Description = 'duocad (安定版)'
 $shortcut.Save()
 Write-Host "スタートメニューに登録: $lnk"
 
-# ---- 5. MCP(local スコープ = このフォルダで開いたセッションだけ) ----
-$mcpUrl = "http://127.0.0.1:$HttpPort/mcp"
-$claude = Get-Command claude -ErrorAction SilentlyContinue
-if ($claude) {
-    # 初回は登録が無いので remove は失敗する。それは無視する。
-    Run 'claude' @('mcp', 'remove', '--scope', 'local', 'duocad') $StableRoot -AllowFailure
-    # alwaysLoad: ツールの定義を最初から渡し、使う前にツールを探す往復(ToolSearch)を省く(docs/AI_INTEGRATION.md)。
-    $mcpJson = [ordered]@{ type = 'http'; url = $mcpUrl; alwaysLoad = $true } | ConvertTo-Json -Compress
-    Run 'claude' @('mcp', 'add-json', '--scope', 'local', 'duocad', $mcpJson) $StableRoot
-    # **登録が効いていないと、このフォルダのセッションは .mcp.json の 8766(開発版)へ繋ぐ。** 確かめて止める。
-    Push-Location $StableRoot
-    try { $got = (& claude mcp get duocad 2>&1 | Out-String) } finally { Pop-Location }
-    if ($got -notmatch [regex]::Escape($mcpUrl)) { throw "MCPの登録を確かめられなかった(claude mcp get duocad):`n$got" }
-} else {
-    throw "claude が見つからない。安定版のフォルダで次を実行してから install をやり直すこと: claude mcp add-json --scope local duocad '{`"type`":`"http`",`"url`":`"$mcpUrl`",`"alwaysLoad`":true}'"
-}
+# ---- 5. MCP ----
+Register-Mcp
 
 # ---- 6. 安定版のフォルダで開いたセッション向けの指示 ----
 # 未追跡のファイルなので、更新の「未コミットの変更」検査(--untracked-files=no)には掛からない。

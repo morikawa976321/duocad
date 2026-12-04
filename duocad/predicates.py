@@ -63,6 +63,11 @@ AXES = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 #: (小数2桁でも 1.4e-5)。その約5倍を置いた。傾き 1度の辺は 1.5e-4 なので外れる。
 PARALLEL_TOLERANCE = 1e-6
 
+#: `*_gt` / `*_lt` で、境界との差がこれ以下の値は境界の上とみなし、満たさない。AI への応答の数は小数9桁に丸めてあり
+#: (`mcp_server._for_ai`。ずれは 5e-10 以下)、応答の値を境界に写し返したときに、その値を持つ面・辺がどちら側に入るかを
+#: 丸めの向きで変えないため(層をまたぐ契約)。
+BOUNDARY_TOLERANCE = 1e-9
+
 _OPS_BY_KIND = {"face": FACE_OPS, "edge": EDGE_OPS}
 
 
@@ -131,12 +136,12 @@ def describe_ops() -> dict:
             {
                 "op": "normal_dot_gt",
                 "args": {"axis": "X|Y|Z|[x,y,z]", "value": "number"},
-                "doc": "面の外向き法線と軸の内積が value より大きい(曲面は面の中央での法線。平面だけにしたいときは kind_is plane と併用)",
+                "doc": "面の外向き法線と軸の内積が value より大きい(曲面は面の中央での法線。平面だけにしたいときは kind_is plane と併用。value との差が 1e-9 以下は満たさない)",
             },
             {
                 "op": "area_gt",
                 "args": {"value": "number"},
-                "doc": "面積が value より大きい(厳密な不等号)",
+                "doc": "面積が value より大きい(境界は含まない。value との差が 1e-9 以下は境界とみなす。応答の値をそのまま境界にしてよい)",
             },
             {
                 "op": "kind_is",
@@ -153,12 +158,12 @@ def describe_ops() -> dict:
             {
                 "op": "length_gt",
                 "args": {"value": "number"},
-                "doc": "長さが value より大きい(厳密な不等号。境界は含まない)",
+                "doc": "長さが value より大きい(境界は含まない。value との差が 1e-9 以下は境界とみなす。応答の値をそのまま境界にしてよい)",
             },
             {
                 "op": "length_lt",
                 "args": {"value": "number"},
-                "doc": "長さが value より小さい(厳密な不等号。境界は含まない)",
+                "doc": "長さが value より小さい(境界は含まない。value との差が 1e-9 以下は境界とみなす。応答の値をそのまま境界にしてよい)",
             },
             {
                 "op": "kind_is",
@@ -354,10 +359,10 @@ def _face_matches(face: dict, condition: dict) -> bool:
         normal = face["normal"]
         return (
             normal[0] * axis[0] + normal[1] * axis[1] + normal[2] * axis[2]
-            > condition["value"]
+            > condition["value"] + BOUNDARY_TOLERANCE
         )
     if op == "area_gt":
-        return face["area"] > condition["value"]
+        return face["area"] > condition["value"] + BOUNDARY_TOLERANCE
     if op == "kind_is":
         return face["kind"] == condition["value"]
     raise ValueError(f"unhandled face op: {op!r}")
@@ -368,9 +373,9 @@ def _edge_matches(edge: dict, condition: dict, boundary_sets: dict) -> bool:
     if op == "parallel_to":
         return _is_parallel(edge, condition["axis"])
     if op == "length_gt":
-        return edge["length"] > condition["value"]
+        return edge["length"] > condition["value"] + BOUNDARY_TOLERANCE
     if op == "length_lt":
-        return edge["length"] < condition["value"]
+        return edge["length"] < condition["value"] - BOUNDARY_TOLERANCE
     if op == "kind_is":
         return edge["kind"] == condition["value"]
     if op == "on_boundary_of_face":
