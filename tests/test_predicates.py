@@ -66,7 +66,7 @@ def test_face_predicates_can_combine_conditions(doc: Document):
 
 
 def test_a_length_copied_from_a_rounded_reply_keeps_its_edge_on_the_bound():
-    """AI への応答の数は小数9桁に丸めてある(`mcp_server._for_ai`)。落ちたら、応答の長さを境界に写すと、丸めの向きしだいで
+    """AI への応答の数は小数9桁に丸めてある(`net/wire.for_ai`)。落ちたら、応答の長さを境界に写すと、丸めの向きしだいで
     元の辺自身が「それより短い/長い辺」に入る。"""
     document = Document()
     sketch_id = sketch_create(document, base_plane("XY"))

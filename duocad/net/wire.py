@@ -23,6 +23,9 @@ JSON テキストのままだと PC ケース(27 部品)の初回配信が 6.1 M
   (操作は末尾に足すか、undo で末尾を削るので、ふつうは数件)
 - スケッチ: 前回と同じなら `{"sketch_id", "unchanged": true}` だけにする(同 78 KB)
 
+**AI への応答の本文**(`ai_text`)もここに置く。MCP(`mcp_server._call_tool`)とアプリ内AI(`agent/loop.py`)が同じ文字列を
+モデルへ渡す(アプリ内AIの方針「道具の定義を第二の場所に書かない」の、書き出しの側)。
+
 **層をまたぐ契約**: 読む側は `web/src/wire.ts`(画面。省かれたものを前回の写しで埋め戻す)と `tests/session_support.py`
 (テストの接続)。省くのは「この接続へ送り届けたと記録したもの」だけで、記録は送信が成功してから(`Server._push`)。
 接続が切れたら両側とも忘れる。
@@ -114,6 +117,31 @@ def dumps(payload: Any, **options: Any) -> str:
         # `\uXXXX` の書き方なら JSON として有効で、送る段(`.encode` / WebSocket)で落ちない。
         text = json.dumps(payload, ensure_ascii=True, allow_nan=False, **options)
     return text
+
+
+#: AI に返す数の小数の桁(長さは mm)。計算の残差(`11.013129846467688`・`1.4e-14`)を落として応答を約1割縮める。
+#: AI が丸めた座標を写し返しても誤差は 5e-10 mm 以下で、OCC が同じ点とみなす幅(Precision::Confusion = 1e-7)に収まる。
+#: 6桁まで粗くするとこの幅を超える。述語の境界は丸めの幅を境界上とみなす(`predicates.BOUNDARY_TOLERANCE`)。
+AI_DECIMALS = 9
+
+
+def for_ai(value: Any) -> Any:
+    """AI への応答の数を `AI_DECIMALS` 桁に丸め、整数になった数は整数で書く(`2.0` → `2`)。保存と計算の値は変えない。"""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        rounded = round(value, AI_DECIMALS)
+        return int(rounded) if rounded.is_integer() and abs(rounded) < 2 ** 53 else rounded
+    if isinstance(value, dict):
+        return {key: for_ai(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [for_ai(item) for item in value]
+    return value
+
+
+def ai_text(payload: Any) -> str:
+    """ツールの応答と失敗の封筒を、AI へ渡す本文にする。区切りに空白を入れず、数は `for_ai` で丸める。非有限の数は `null`(`dumps`)。"""
+    return dumps(for_ai(payload), separators=(",", ":"))
 
 
 def decode(frame: bytes) -> dict:

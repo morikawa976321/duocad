@@ -110,7 +110,8 @@ def test_the_loop_looks_at_the_document_before_the_model_has_to():
     asked, looked, found = provider.requests[0]["turns"]
     assert asked == UserTurn("調べて"), "人の言葉に何かを書き足している"
     assert [call.name for call in looked.tool_calls] == ["describe_document", "get_selection"]
-    assert '"body_count": 0' in found.results[0].content and '"count": 0' in found.results[1].content
+    assert json.loads(found.results[0].content)["body_count"] == 0
+    assert json.loads(found.results[1].content)["selection"]["count"] == 0
     # モデルが呼んだものではないので、結果にも画面の時系列にも「AIが呼んだ」と出さない
     assert run.tool_calls == () and seen == []
 

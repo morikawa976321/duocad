@@ -85,6 +85,20 @@ def test_the_system_prompt_is_the_same_text_the_mcp_server_hands_out():
     assert str(len(catalog.tool_names())) in shared
 
 
+def test_a_tool_result_is_the_same_text_the_mcp_server_hands_out():
+    """**応答の本文も2箇所で書かない**(`wire.ai_text`)。落ちたら、片方の経路だけ区切りの空白・数の丸め・欄が違う本文をモデルが読む。"""
+    surface = tools()
+    sketch_id = surface.call("sketch_create", {"base_plane": "XY"})["sketch_id"]
+    surface.call("add_circle", {"sketch_id": sketch_id, "center": [0.1 + 0.2, 1 / 3], "diameter": 2.0})
+    provider = RecordedProvider([tool_use("describe_document", {}), spoke("見ました")])
+    AgentLoop(surface, provider).run("見て")
+
+    in_app = provider.requests[1]["turns"][-1].results[0].content
+    over_mcp = McpServer(surface)._handle_request("tools/call", {"name": "describe_document", "arguments": {}})
+    assert in_app == over_mcp["content"][0]["text"]
+    assert '"cx":0.3,' in in_app
+
+
 class FakeTransport:
     """`post_json` と同じ形をした差し替え。送った内容を全部覚える。"""
 
