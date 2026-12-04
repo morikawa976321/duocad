@@ -18,7 +18,7 @@
 | 選択 | `get_selection` / `set_selection` / `modify_selection` / `toggle_selection` / `clear_selection` —— 人（ブラウザ）が使う選択操作と同じ集合に、AIだけが述語を書ける `set_selection` を足したもの |
 | スケッチ | `sketch_create` / `sketch_create_offset` / `add_point` / `add_line` / `add_circle` / `add_ellipse` / `add_rectangle` / `add_arc` / `import_svg` / `move_sketch_entities` / `mirror_sketch_entities` / `envelope_regions` / `project_to_sketch` / `project_outline` —— `project_to_sketch` は選択のソリッドの辺・面（外周と穴）を、`project_outline` は選択が属するボディを法線方向から見た外形（影の境界。外周と貫通穴）を、`sketch_id` のスケッチの平面へ写した普通の図形として足す（元の形に追従しない。点に潰れる辺は図形にせず、全部潰れると失敗）。`envelope_regions` は選択の複数の領域を、へこみに沿って包む**単一の領域線**（線分・円弧・円・楕円・3次ベジエ。正確な図形に直せない辺は誤差 0.001 mm 以下のベジエで近似）を同じスケッチへ足す。`radius`（埋める半径）と `offset`（広げる量・負で内へ）は省略で 0。1つの領域にならないと失敗して何も変わらない |
 | フィーチャ | `extrude` / `revolve` / `loft` / `fillet` / `chamfer` / `shell_body` / `thread` / `delete_faces` / `offset_faces` / `boolean_body` / `pattern_rectangular` / `pattern_circular` / `move_body` / `mirror_body` / `split_body` / `delete` / `delete_items` / `rename` |
-| 可視性 | `set_visible` / `set_sketch_visible` —— ボディ/スケッチで対。どちらも操作ログに載らず undo では戻らない。ボディを隠すと、そのボディのボディ・面・辺・頂点の選択項目は選択から外れ、戻しても選択は戻らない。**名前つき寸法の打ち直し（`set_parameter`）は公開していない**（人間側に口が無いため。口ができたら人とAIの両方へ同時に出す。`describe_document` はパラメータ名と値を返す） |
+| 可視性 | `set_visible` / `set_sketch_visible` —— ボディ/スケッチで対。どちらも操作ログに載らず undo では戻らない。ボディを隠すと、そのボディのボディ・面・辺・頂点の選択項目は選択から外れ、戻しても選択は戻らない。**名前つき寸法の打ち直し（`set_parameter`）は公開していない**（人間側に口が無いため。口ができたら人とAIの両方へ同時に出す。`describe_document` は図形の数値だけを返し、自動で振ったパラメータ名（`d<n>`）と表は返さない。[issue #326](https://github.com/morikawa976321/duocad/issues/326)） |
 | 作業空間 | `get_command` / `begin_command` / `set_command_args` / `end_command` / `apply_command` / `enter_sketch` / `leave_sketch` —— **起動中の verb と途中の引数・モードを人の画面と共有する**(issue #153)。`begin_command(verb)` で起動すると人の画面にその verb が起動し、対象の候補(辺など)が見える。人が画面で起動した verb と打ちかけの引数は `describe_document` / `get_command` の `command` に見え、`set_command_args` で引数を足し、`apply_command` で確定する(人の Enter と同じ)。`end_command` は人の Esc。起動・引数・畳む・モードの操作は操作ログに載らず undo では戻らない（`apply_command` が確定した形の変更はログに載り、undo で戻る）。スケッチを作ると誰が作ってもそのスケッチへ入り、`enter_sketch` / `leave_sketch` で出入りする |
 | 形状最適化 | `set_preserve_bodies` / `set_exclude_bodies` / `set_fixtures` / `set_loads` / `clear_loads` / `enter_optimize` / `leave_optimize` —— 保持/除外ソリッド・拘束面・荷重面の条件を置く（ボディと拘束は集合代入。荷重は大きさ・向きを面ごとに持つので上書き代入で、外すのは `clear_loads`）。**安定版には出さない**（凍結中。docs/STABLE.md「安定版で出さない機能」） |
 | 入出力 | `import_step` / `export_step` / `export_stl` / `add_mesh_body` —— `export_*` の書き出し先は拡張子が形式（`.step`/`.stp`・`.stl`）と一致するものに限り、保存済みの文書（`models` の `*.json`）は上書きしない。最後の1つは**計算で作った三角形メッシュ**をボディとして足す（表示とSTL書き出しだけ。編集verbは断られる） |
@@ -30,7 +30,7 @@
 
 ## 呼び方の型
 
-1. `describe_document` で `body_id` / スケッチ / パラメータ名を知る。手前の部品を隠すなら `set_visible(body_id, false)`
+1. `describe_document` で `body_id` / スケッチ / 図形と数値を知る。手前の部品を隠すなら `set_visible(body_id, false)`
    （人間の画面からも消える。**可視性は操作ログに載らないので `undo` では戻らない** —— 戻すのは `set_visible(body_id, true)`）
 2. `set_selection`（`refs` か `predicate`）→ 必要なら `measure` で確認
    - `measure` は**測るだけ**（verb ではない）。頂点・直線の辺・平らな面・スケッチの点・スケッチの線分・領域・原点の7パーツ（点・軸・平面）を2つ置くと `between.distance`
@@ -157,6 +157,10 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
 - **stdoutに出してよいのはJSON-RPCの行だけ**。起動メッセージ・警告はすべてstderrへ出す。OCCTのSTEP書き出しがC++からstdoutへ統計を吐く
   ため、stdioの待ち受けを始める時点で fd 1 を stderr へ振り替える（ツール実行中だけ囲む形では、人がブラウザから書き出す経路を取り逃す。
   `_claim_stdout`）。
+- **ツールの応答は字下げなしの JSON で、数は小数9桁に丸める**（`mcp_server._for_ai`。`2.0` は `2`）。保存と計算の値は丸めない。
+  AI が丸めた座標を写し返しても誤差は 5e-10 mm 以下で、図形の端点を同じ点とみなす幅（1e-7 mm）に収まる。
+- **`.mcp.json` と安定版の登録（`tools/stable/install.ps1`）は `alwaysLoad: true`**。ツールの定義を最初から渡し、使う前にツールを探す往復
+  （ToolSearch）を省く（実測は docs/AI_INTEGRATION.md「Claude Code（MCP）経由の待ち時間の内訳」）。
 - **AIへ渡す手順の文（`initialize` の `instructions`）は `catalog.agent_instructions()` の1本**で、アプリ内AIエージェント
   （`duocad/agent/`・docs/DEVELOPMENT.md §4）と共有する。ツール数も宣言から数えるので、verbを足しても古くならない。
 - **verb の成功封筒**は `verb`・`seq`・`changed_bodies`・`bodies`・`can_undo`・`can_redo` に、入口が返したもの（作ったものの ID・解決後の数値など）を足す。

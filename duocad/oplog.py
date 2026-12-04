@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class Operation:
-    """1件の操作記録(`provenance` は当面 None でよい空スロット)。
+    """1件の操作記録。`provenance` は形を変える verb が kernel の結果から埋める由来(面の対応など。中身は verb ごと)で、他の verb では None。
 
     **実行主体(人かAIか)は持たない。** UI が「自分がやった操作」に印を付けられるのは同じ接続の
     応答待ちで `client_op` を突き合わせているから(ログに主体を足すなら `net/ws.py` の配信側も変わる)。
@@ -188,11 +188,11 @@ class OpLog:
         None なら載せない。ファイルシステムの作成時刻は保存のたびに上書きされ代わりにならない
         (実測は docs/UI.md のファイル一覧の項)。版は上げていない(`from_payload` は未知のキーを読まない)。
         """
-        # 出力は `json.dumps({..., "operations": [asdict(op), ...]}, ensure_ascii=False, indent=2)` とバイト単位で
-        # 同じ(`tests/test_oplog.py`)。操作を1件ずつ文字列にして、入れ物の2段の字下げ(4桁)で繋ぐ。
+        # 1行に1操作、空白なしで書く(形は `tests/test_autosave_off_the_reply.py` の `_reference` が固定する)。
+        # 読む側は JSON として読むので、字下げ2つだった頃のファイルも同じに読め、版は上げない。
         head, operations = self._json_parts(created)
-        body = "[\n    " + ",\n    ".join(text for text, _ in operations) + "\n  ]" if operations else "[]"
-        return head[:-2] + ',\n  "operations": ' + body + "\n}"
+        body = "[\n" + ",\n".join(text for text, _ in operations) + "\n]" if operations else "[]"
+        return head[:-1] + ',"operations":' + body + "}"
 
     def to_file_chunks(self, created: Optional[float] = None) -> List[bytes]:
         """保存するバイト列の断片(繋がずにそのまま順に書く。自動保存の口 `DocumentStore.write_document_file`)。
@@ -207,14 +207,14 @@ class OpLog:
             return text.replace("\n", os.linesep).encode("utf-8")
 
         if not operations:
-            return [encoded(head[:-2] + ',\n  "operations": []\n}')]
-        chunks = [encoded(head[:-2] + ',\n  "operations": [\n    ')]
-        separator = encoded(",\n    ")
+            return [encoded(head[:-1] + ',"operations":[]}')]
+        chunks = [encoded(head[:-1] + ',"operations":[\n')]
+        separator = encoded(",\n")
         for number, (_, data) in enumerate(operations):
             if number:
                 chunks.append(separator)
             chunks.append(data)
-        chunks.append(encoded("\n  ]\n}"))
+        chunks.append(encoded("\n]}"))
         return chunks
 
     def _json_parts(self, created: Optional[float]) -> tuple:
@@ -224,7 +224,7 @@ class OpLog:
             payload["created"] = created
         if self._numbering:
             payload["numbering"] = dict(self._numbering)
-        head = json.dumps(payload, ensure_ascii=False, indent=2)
+        head = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if self._serialized:
             # 新しい操作で捨てられた redo の山の分を手放す(STEP 本文のような大きな文字列を持ち続けない)。
             alive = {id(entry) for entry in self._entries}
@@ -238,7 +238,7 @@ class OpLog:
     SERIALIZED_CACHE_MIN = 32 * 1024
 
     def _operation_json(self, operation: Operation) -> tuple:
-        """1件の操作の (JSON 文字列(入れ物の中の字下げ済み), ファイルに書くバイト列)。
+        """1件の操作の (1行の JSON 文字列, ファイルに書くバイト列)。
 
         大きなものは、操作・`args`・`provenance` が同じ物である限り使い回す。操作の `args` はその場で書き換えられない
         (`append` が写しを持ち、verb は読むだけ)。`provenance` は再生のたびに新しい物へ差し替わる
@@ -247,8 +247,9 @@ class OpLog:
         cached = self._serialized.get(id(operation))
         if cached is not None and cached[0] is operation and cached[1] is operation.args and cached[2] is operation.provenance:
             return cached[3], cached[4]
-        text = json.dumps(asdict(operation), ensure_ascii=False, indent=2).replace("\n", "\n    ")
-        data = text.replace("\n", os.linesep).encode("utf-8")
+        # 字下げなしの json.dumps は文字列中の改行も \n へ符号化するので、1操作は必ず1行に収まる。
+        text = json.dumps(asdict(operation), ensure_ascii=False, separators=(",", ":"))
+        data = text.encode("utf-8")
         if len(text) >= self.SERIALIZED_CACHE_MIN:
             self._serialized[id(operation)] = (operation, operation.args, operation.provenance, text, data)
         return text, data

@@ -32,6 +32,9 @@
 llama-server -m Qwen3.8-27B-Q4_K_M.gguf -ngl 99 -c 65536 -ctk q8_0 -ctv q8_0 -fa on -lm none -np 1 --cache-ram 0 --spec-type draft-mtp --jinja --metrics --port 8080
 ```
 
+- **大きい文書では `-c 65536` が足りない**（2026-12-04 実測。b12973、Qwen3.8-27B と Qwen4-35B-A3B）。ボディやスケッチの多い
+  ある文書は `describe_document` の結果だけで約5.3万トークンになり、その直後の入力が約8.8万トークンで `context_overflow` に
+  なって、操作を1つもせずに終わる（古い依頼を捨てても、今の依頼だけで超える）
 - **`-lm none`** は以前の `--no-mmap`（この版で名前が変わった）。共有メモリの機械で、ファイルの読み込みと GPU 側の重みが
   二重に見えるのを避ける
 - **`--cache-ram 0`**: 既定ではホスト RAM にプロンプトキャッシュを最大 8,192 MiB 持つ。1会話なら要らず、メモリを圧迫する

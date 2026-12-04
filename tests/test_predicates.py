@@ -65,6 +65,20 @@ def test_face_predicates_can_combine_conditions(doc: Document):
     assert predicates.evaluate(doc, {"kind": "face", "where": [upward, huge]}) == []
 
 
+def test_a_length_copied_from_a_rounded_reply_keeps_its_edge_on_the_bound():
+    """AI への応答の数は小数9桁に丸めてある(`mcp_server._for_ai`)。落ちたら、応答の長さを境界に写すと、丸めの向きしだいで
+    元の辺自身が「それより短い/長い辺」に入る。"""
+    document = Document()
+    sketch_id = sketch_create(document, base_plane("XY"))
+    add_circle(document, sketch_id, (0.0, 0.0), 20.0)
+    extrude(document, [region_ref(sketch_id, 1)], 30.0, mode="join")
+    reported = round(20.0 * math.pi, 9)  # 62.831853072。実値 62.83185307179586 より大きい
+
+    for op in ("length_lt", "length_gt"):
+        where = [{"op": op, "value": reported}, {"op": "kind_is", "value": "circle"}]
+        assert predicates.evaluate(document, {"kind": "edge", "where": where}) == []
+
+
 def test_kind_and_area_conditions_tell_a_cylinder_from_its_caps():
     """箱は平面と直線しか持たないので `kind_is` の非該当も `area_gt` の該当も見えない。円柱(側面 1885 / 底 314 mm²)で見る。"""
     document = Document()

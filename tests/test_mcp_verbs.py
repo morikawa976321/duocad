@@ -746,7 +746,7 @@ def test_undo_with_nothing_to_undo_is_a_structured_failure(server: McpServer):
 
 
 def test_describe_document_lists_sketches_and_their_entities(empty_session: Session):
-    """`describe_document()` はボディ・スケッチ・パラメータの一覧。スケッチが見えないと `pattern_rectangular(entities=[...])` の引数をAIが作れない。"""
+    """`describe_document()` はボディ・スケッチの一覧。スケッチが見えないと `pattern_rectangular(entities=[...])` の引数をAIが作れない。"""
     server = McpServer(DocumentTools(empty_session))
     sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
     entity_id = call(
@@ -761,10 +761,20 @@ def test_describe_document_lists_sketches_and_their_entities(empty_session: Sess
     entities = sketches[sketch_id]["entities"]
     assert [entity["entity_id"] for entity in entities] == [entity_id]
     assert entities[0]["kind"] == "circle"
-    # # 解決済みの数値とパラメータ名の両方を出す(数値だけだと `set_parameter` の引数が作れず、名前だけだと今の値が分からない)。
     assert entities[0]["params"]["diameter"] == 20.0
-    assert entities[0]["parameters"]["diameter"] in payload["parameters"]
-    assert payload["parameters"][entities[0]["parameters"]["diameter"]] == 20.0
+    # 自動の名前(`d<n>`)と表は出さない(大きな文書では応答の半分を占め、Claude Code がファイルへ逃がす。issue #326)。
+    assert "parameters" not in entities[0] and "parameters" not in payload
+
+
+def test_numbers_returned_to_ai_are_rounded(empty_session: Session):
+    """AI への応答の数は小数9桁。落ちたら、計算の残差(`0.30000000000000004`)がそのまま応答の字数を増やしている。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    call(server, "add_circle", {"sketch_id": sketch_id, "center": [0.1 + 0.2, 1 / 3], "diameter": 2.0})
+
+    params = call(server, "describe_document")["sketches"][0]["entities"][0]["params"]
+
+    assert params == {"cx": 0.3, "cy": 0.333333333, "diameter": 2}
 
 
 def test_region_counts_are_opt_in(empty_session: Session):
