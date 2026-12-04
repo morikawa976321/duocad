@@ -1,6 +1,6 @@
 """verb の入口 —— **選択から対象を取り、verb を掛け、応答に載せるものを返す**関数の登録表。
 
-verb の純関数(`duocad/verbs/*.py`・`sketch.py`・`parameters.py`)は対象を引数で受けるが、人も AI も
+verb の純関数(`duocad/verbs/*.py`・`sketch.py`)は対象を引数で受けるが、人も AI も
 対象をコアの選択から取らせるので、その間をつなぐ関数を verb と同じモジュールに
 `@entry("<verb名>")` で置き、`Session.apply` が名前で引いて呼ぶ。
 

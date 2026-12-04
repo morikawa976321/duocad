@@ -72,20 +72,6 @@ def test_chamfer_is_logged_and_undoable():
     assert kinds_of(doc, body_id) == CYLINDER_CHAMFER_KINDS
 
 
-def test_chamfer_records_provenance_through_the_normalizing_adapter():
-    """由来は正規化アダプタ経由で埋まる(フィレットと同じ経路)。"""
-    doc = Document()
-    body_id = new_cylinder(doc)
-    circular = edges_of_kind(doc, body_id, "circle")
-
-    operation = chamfer(doc, circular[:1], 1.0, body_id=body_id)
-
-    assert operation.provenance["verb"] == "chamfer"
-    # 面取りだけ由来の写像が空でも緑にならない(フィレットは `test_fillet_shifts_face_indices` が中身まで見ている)
-    assert operation.provenance["face_map"]
-    doc.log.to_json()  # JSON化できない値が混ざっていればここで落ちる
-
-
 def test_a_too_large_chamfer_is_refused_without_changing_the_document():
     """落ちたら、大きすぎる距離が成功して形かログが変わる(断った後に文書が半端に残る)。"""
     doc = Document()

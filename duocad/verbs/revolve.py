@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from typing import Any, Optional, Sequence
 
-from .. import datum, kernel_extrude, kernel_sketch, parameters, region, selection
+from .. import datum, kernel_extrude, kernel_sketch, region, selection
 from ..document import BodyId, Document
 from ..entry import entry
 from ..oplog import Operation, register_verb
@@ -127,7 +127,7 @@ def _axis_in_sketch(doc: Document, sketch_id: str, axis: Any) -> tuple:
     entity = get_entity(get_sketch(doc, sketch_id), axis["entity"])
     if entity.kind != "line":
         raise ValueError(f"revolve axis must reference a line entity, got kind={entity.kind!r}")
-    values = parameters.resolve_all(doc, entity.params)
+    values = dict(entity.params)
     ax, ay = float(values["x0"]), float(values["y0"])
     bx, by = float(values["x1"]), float(values["y1"])
     length = math.hypot(bx - ax, by - ay)

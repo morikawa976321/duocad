@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class Operation:
-    """1件の操作記録。`provenance` は形を変える verb が kernel の結果から埋める由来(面の対応など。中身は verb ごと)で、他の verb では None。
+    """1件の操作記録。
 
     **実行主体(人かAIか)は持たない。** UI が「自分がやった操作」に印を付けられるのは同じ接続の
     応答待ちで `client_op` を突き合わせているから(ログに主体を足すなら `net/ws.py` の配信側も変わる)。
@@ -27,7 +27,11 @@ class Operation:
     seq: int
     verb: str
     args: dict[str, Any] = field(default_factory=dict)
-    provenance: Optional[Any] = None
+
+
+#: 廃止した verb。含むログは開かずに断る(`from_payload`)。値を書き換えて後ろを作り直す操作で、図形の値を
+#: 名前で指していた(名前は今は持たない)ので、黙って飛ばすと形が変わる。
+RETIRED_SET_PARAMETER = "set_parameter"
 
 
 #: verbの実体。(document, operation) を受け取り、**ログには一切触らない**
@@ -90,7 +94,7 @@ class OpLog:
         #: 自動で振った名前の通し番号の、種類(`naming.BODY` 等)ごとの最大値。一度振った番号は
         #: 再利用しないので undo でも戻さず、保存にも載せる(載せないと開き直した文書が同じ番号をもう一度振る)。
         self._numbering: Dict[str, int] = {}
-        #: 大きな操作の JSON(`_operation_json`)。id(操作) -> (操作, args, provenance, 文字列, ファイルに書くバイト列)。
+        #: 大きな操作の JSON(`_operation_json`)。id(操作) -> (操作, args, 文字列, ファイルに書くバイト列)。
         self._serialized: Dict[int, tuple] = {}
 
     @property
@@ -125,7 +129,7 @@ class OpLog:
     def undo(self, document: "Document") -> Optional[Operation]:
         """直前の有効な操作を取り消し、documentへ反映する。何も無ければNone。
 
-        **undoハンドラの中でログを再生する実装(`parameters.rebuild` など)は範囲を
+        **undoハンドラの中でログを再生する実装は範囲を
         `seq < operation.seq` に限ること**(ハンドラを呼んでからカーソルを戻すため、全entriesを
         再生すると取り消す対象まで再適用される)。
         """
@@ -180,9 +184,7 @@ class OpLog:
     def to_json(self, created: Optional[float] = None) -> str:
         """現在有効なエントリ全部をJSON文字列へシリアライズする。
 
-        **前提**: `args` / `provenance` はJSON化できる値であること。
-        TopoDS_Shape を含むメモリ上の由来をそのまま入れるとここで TypeError になるので、永続化用の射影を挟むこと。
-        黙って落とすと由来が静かに失われるため、変換の失敗は例外のまま上げる。
+        **前提**: `args` はJSON化できる値であること(変換の失敗は例外のまま上げる)。
 
         `created` は文書のファイルを最初に書いた時刻(UNIX秒。`Session` が持つ)。`operations` の外に置き、
         None なら載せない。ファイルシステムの作成時刻は保存のたびに上書きされ代わりにならない
@@ -240,18 +242,17 @@ class OpLog:
     def _operation_json(self, operation: Operation) -> tuple:
         """1件の操作の (1行の JSON 文字列, ファイルに書くバイト列)。
 
-        大きなものは、操作・`args`・`provenance` が同じ物である限り使い回す。操作の `args` はその場で書き換えられない
-        (`append` が写しを持ち、verb は読むだけ)。`provenance` は再生のたびに新しい物へ差し替わる
-        (`operation.provenance = ...`)ので、同一性で見れば足りる。
+        大きなものは、操作と `args` が同じ物である限り使い回す。操作の `args` はその場で書き換えられない
+        (`append` が写しを持ち、verb は読むだけ)。
         """
         cached = self._serialized.get(id(operation))
-        if cached is not None and cached[0] is operation and cached[1] is operation.args and cached[2] is operation.provenance:
-            return cached[3], cached[4]
+        if cached is not None and cached[0] is operation and cached[1] is operation.args:
+            return cached[2], cached[3]
         # 字下げなしの json.dumps は文字列中の改行も \n へ符号化するので、1操作は必ず1行に収まる。
         text = json.dumps(asdict(operation), ensure_ascii=False, separators=(",", ":"))
         data = text.encode("utf-8")
         if len(text) >= self.SERIALIZED_CACHE_MIN:
-            self._serialized[id(operation)] = (operation, operation.args, operation.provenance, text, data)
+            self._serialized[id(operation)] = (operation, operation.args, text, data)
         return text, data
 
     @classmethod
@@ -274,7 +275,7 @@ class OpLog:
         """`json.loads` 済みの入れ物から復元する(`from_json` の本体)。
 
         版の検査が先: 読めない版なら操作を読まずに ValueError。古い版は `oplog_upgrade` で今の版へ写してから読む。
-        未知のキーは無視する。
+        未知のキーは無視する(版3の旧ファイルが操作ごとに持つ `provenance` もここで落ちる)。
         """
         raw_operations = cls._extract_operations(payload)
 
@@ -282,12 +283,16 @@ class OpLog:
         for item in raw_operations:
             if not isinstance(item, dict):
                 raise ValueError(f"operation entry must be a JSON object, got {type(item).__name__}")
+            if item.get("verb") == RETIRED_SET_PARAMETER:
+                raise ValueError(
+                    "この保存ファイルは set_parameter(名前つきの寸法値の書き換え)を含むので開けない。"
+                    "set_parameter と名前つきの寸法値は廃止し、変換の手立ては用意していない"
+                )
             log._entries.append(
                 Operation(
                     seq=item["seq"],
                     verb=item["verb"],
                     args=dict(item.get("args") or {}),
-                    provenance=item.get("provenance"),
                 )
             )
         log._cursor = len(log._entries)

@@ -48,8 +48,6 @@ def test_a_version_2_file_opens_with_the_same_circle_and_saves_as_the_current_ve
     assert entity_params(restored, sketch_id, entity_id) == {"cx": 1.0, "cy": 2.0, "diameter": 10.0}
     assert _brep_geometry.volume(restored.bodies[0].shape) == pytest.approx(math.pi * 25.0 * 3.0, rel=1e-6)
     assert json.loads(restored.log.to_json())["version"] == OpLog.FORMAT_VERSION
-    # 名前つきの値の振り順(`d<n>`)は変わらない: 中心2つのあとに直径。
-    assert restored.sketches[0].entities[0].params == {"cx": "d1", "cy": "d2", "diameter": "d3"}
 
 
 def test_every_place_a_circle_is_recorded_is_converted():
@@ -62,7 +60,7 @@ def test_every_place_a_circle_is_recorded_is_converted():
         {
             "seq": 4,
             "verb": "delete",
-            "args": {"entities": [{"entity_id": "e", "index": 0, **circle, "named": ["cx", "cy", "radius"]}]},
+            "args": {"entities": [{"entity_id": "e", "index": 0, **circle}]},
         },
         {
             "seq": 5,
@@ -89,7 +87,6 @@ def test_every_place_a_circle_is_recorded_is_converted():
     assert upgraded[2]["args"]["entities"][0]["params"] == diameter
     assert upgraded[2]["args"]["radius"] == 1.0, "包む verb 自身の R は円ではない"
     assert upgraded[3]["args"]["entities"][0]["params"] == diameter
-    assert upgraded[3]["args"]["entities"][0]["named"] == ["cx", "cy", "diameter"]
     spec = upgraded[4]["args"]["sketches"][0]
     assert spec["entities"][0]["refs"] == {"cx": "d1", "cy": 0.0, "diameter": "d3"}
     assert spec["entities"][1]["refs"] == {"radius": "d4"}, "円弧は半径のまま"
@@ -98,6 +95,10 @@ def test_every_place_a_circle_is_recorded_is_converted():
 
 
 def test_a_version_2_file_with_set_parameter_is_refused():
-    """名前つきの値が円の半径かは再生しないと分からないので、黙って読まずに断る。"""
+    """名前つきの値が円の半径かは分からないので、黙って読まずに断る。"""
+    payload = {
+        "version": 2,
+        "operations": [{"seq": 1, "verb": "set_parameter", "args": {"name": "d3", "value": 4.0}}],
+    }
     with pytest.raises(ValueError, match="set_parameter"):
-        upgrade_operations(2, [{"seq": 1, "verb": "set_parameter", "args": {"name": "d3", "value": 4.0}}])
+        OpLog.from_payload(payload)

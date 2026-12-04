@@ -78,9 +78,9 @@ def test_each_kind_of_reference_keeps_its_kind(doc: Document):
 
 
 def test_shape_refs_have_the_shape_of_the_spec(doc: Document):
-    """ShapeRef の形は §3.5 のとおり(`provenance` は day1 の空スロット)。"""
+    """ShapeRef の形は §3.5 のとおり。"""
     ref = shape_ref(doc, "box", "edge", 3)
-    assert ref == {"body": "box", "kind": "edge", "index": 3, "provenance": None}
+    assert ref == {"body": "box", "kind": "edge", "index": 3}
 
 
 def test_edge_and_vertex_indexes_follow_the_kernel_numbering(doc: Document):
@@ -98,12 +98,11 @@ def test_edge_and_vertex_indexes_follow_the_kernel_numbering(doc: Document):
 
 
 def test_regions_can_be_selected_with_a_region_ref(sketch_doc):
-    """領域は RegionRef(`{"sketch":.., "index":.., "provenance": None}`)で選ぶ(§3.5)。"""
+    """領域は RegionRef(`{"sketch":.., "index":..}`)で選ぶ(§3.5)。"""
     document, sketch_id = sketch_doc
     ref = selection.select_region(document, sketch_id, 1)
     assert ref == region_ref(sketch_id, 1).to_dict()
-    assert set(ref) == {"sketch", "index", "provenance"}
-    assert ref["provenance"] is None
+    assert set(ref) == {"sketch", "index"}
 
 
 def test_selecting_a_region_validates_the_sketch_and_the_index(sketch_doc):
@@ -545,7 +544,7 @@ def test_a_body_can_be_selected_whole(session: Session) -> None:
     """
     body = pad(session, SIDE, SIDE, SIDE)
     ref = selection.select_body(session.document, body.id)
-    assert ref == {"body": body.id, "kind": "body", "index": None, "provenance": None}
+    assert ref == {"body": body.id, "kind": "body", "index": None}
     assert selection.ref_kind(ref) == selection.BODY_KIND
 
     select(session, [{"body": body.id, "kind": "body"}])

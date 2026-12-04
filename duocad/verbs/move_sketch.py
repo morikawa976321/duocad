@@ -16,15 +16,15 @@
 
 同じ図形に「辺」と「点」が同時に選ばれていたら**辺(全体)が勝つ**(両方適用すると点が2回動いて歪む)。
 
-**既存ソリッドは追従しない**。`set_parameter` と違って `rebuild()` を呼ばない。押し出し済みの
-ソリッドは動かずスケッチの線だけが動く(このverbは操作ログ上、押し出しより後ろに載る)。
+**既存ソリッドは追従しない**。押し出し済みのソリッドは動かずスケッチの線だけが動く(このverbは操作ログ上、
+押し出しより後ろに載る。前の値の変更に後ろの形を追従させる機能は作らない。docs/DESIGN_DECISIONS.md「範囲外」)。
 """
 from __future__ import annotations
 
 import math
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from .. import datum, parameters, region
+from .. import datum, region
 from ..document import Document
 from ..oplog import Operation, register_verb
 from .. import selection
@@ -95,22 +95,12 @@ def _normalize_targets(doc: Document, targets: Sequence[dict]) -> List[dict]:
     ]
 
 
-def _write_params(doc: Document, entity: Entity, values: Dict[str, float]) -> None:
-    """解決済みの数値を図形へ書き戻す。
-
-    名前つきの値なら文書のパラメータ表を書き換える(`d3` を 12.0 にする)。素の数値のまま持つ図形
-    (取り込んだベジエ)は `Entity.params` を直接書き換える。まだ持っていないキーは名前つきの値として
-    新しく登録する(`angle` を持たない時代のログから再生した長方形を回すとここへ来る。再生でも同じ
-    順序で起きるので `d<n>` の割り当ては変わらない。undo は `_restore_previous` がそのキーと名前を外す)。
+def _write_params(entity: Entity, values: Dict[str, float]) -> None:
+    """数値を図形へ書き戻す。まだ持っていないキーは足す(`angle` を持たない時代のログから再生した長方形を回すと
+    ここへ来る。undo は `_restore_previous` がそのキーを外す)。
     """
     for key, value in values.items():
-        ref = entity.params.get(key)
-        if ref is None:
-            entity.params[key] = parameters.register_value(doc, float(value))
-        elif isinstance(ref, str):
-            doc.parameters[ref] = float(value)
-        else:
-            entity.params[key] = float(value)
+        entity.params[key] = float(value)
 
 
 # --------------------------------------------------------------------------------------
@@ -122,7 +112,7 @@ def _write_params(doc: Document, entity: Entity, values: Dict[str, float]) -> No
 def _point_of(doc: Document, sketch_id: str, entity_id: str, point: Any) -> tuple:
     """図形の点1つの座標 (u, v)。`point=None` なら種別の最初の点(`sketch.entity_point_keys` の先頭)。"""
     entity = get_entity(get_sketch(doc, sketch_id), entity_id)
-    values = parameters.resolve_all(doc, entity.params)
+    values = dict(entity.params)
     if point is None:
         pairs = entity_point_keys(entity.kind)
         if not pairs:
@@ -141,7 +131,7 @@ def _center_of_targets(doc: Document, targets: Sequence[dict]) -> tuple:
     points = []
     for item in targets:
         entity = get_entity(get_sketch(doc, item["sketch"]), item["entity"])
-        values = parameters.resolve_all(doc, entity.params)
+        values = dict(entity.params)
         if item["point"] is None:
             points.append(entity_kind_ops(entity.kind).center_2d(values))
         else:
@@ -280,7 +270,7 @@ def _apply(
         if key not in merged:
             sketch = get_sketch(doc, item["sketch"])
             entity = get_entity(sketch, item["entity"])
-            current = parameters.resolve_all(doc, entity.params)
+            current = dict(entity.params)
             merged[key] = [entity, current, current]
             order.append(key)
         entry = merged[key]
@@ -294,7 +284,7 @@ def _apply(
     if unchanged_error is not None and all(merged[key][1] == merged[key][2] for key in order):
         raise ValueError(unchanged_error)
     for entity, values in planned:
-        _write_params(doc, entity, values)
+        _write_params(entity, values)
 
 
 def _copy(
@@ -317,7 +307,7 @@ def _copy(
     for (sketch_id, entity_id), new_id in zip(plan, new_ids):
         sketch = get_sketch(doc, sketch_id)
         entity = get_entity(sketch, entity_id)
-        current = parameters.resolve_all(doc, entity.params)
+        current = dict(entity.params)
         values = transform(entity.kind, current, None)
         if overlaps_original(entity.kind, values, current, fresh=fresh):
             raise ValueError(
@@ -451,21 +441,20 @@ def _previous_params(doc: Document, targets: Sequence[dict]) -> List[dict]:
         seen.add(key)
         entity = get_entity(get_sketch(doc, item["sketch"]), item["entity"])
         previous.append(
-            {"sketch": item["sketch"], "entity": item["entity"], "params": parameters.resolve_all(doc, entity.params)}
+            {"sketch": item["sketch"], "entity": item["entity"], "params": dict(entity.params)}
         )
     return previous
 
 
 def _restore_previous(doc: Document, previous: Sequence[dict]) -> None:
-    """動かす前の値をそのまま書き戻す。動かしたときに新しく足したキー(`angle` を持たない旧い長方形の回転)は、
-    名前つきの値ごと外す。"""
+    """動かす前の値をそのまま書き戻す。動かしたときに新しく足したキー(`angle` を持たない旧い長方形の回転)は外す。"""
     entities = [
         (get_entity(get_sketch(doc, item["sketch"]), item["entity"]), item["params"]) for item in previous
     ]
     for entity, saved in entities:
-        _write_params(doc, entity, saved)
+        _write_params(entity, saved)
         for key in [key for key in entity.params if key not in saved]:
-            parameters.release_param_refs(doc, {key: entity.params.pop(key)})
+            entity.params.pop(key)
 
 
 def _undo_move_sketch_entities(document: Document, operation: Operation) -> None:

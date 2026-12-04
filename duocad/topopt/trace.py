@@ -317,7 +317,7 @@ class Recorder:
     def document(self, doc, name):
         data = doc.log.to_json().encode('utf-8')
         self.save(f'{name}.json',lambda stream:stream.write(data),digest=name+'_sha256')
-        self.snapshot(name+'-state', dict(parameters=doc.parameters, optimize=doc.optimize,
+        self.snapshot(name+'-state', dict(optimize=doc.optimize,
                       bodies=[dict(id=b.id,name=b.name,kind=b.kind) for b in doc.bodies]))
 
     def finish(self, status, **values):

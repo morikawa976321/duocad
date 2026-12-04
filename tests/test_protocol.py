@@ -192,13 +192,6 @@ def _run_add_arc(session: Session, tmp_path: Path) -> dict:
     return session.add_arc(_sketch(session), [0.0, 0.0], 5.0, 0.0, 90.0)
 
 
-@_runner("set_parameter")
-def _run_set_parameter(session: Session, tmp_path: Path) -> dict:
-    session.add_circle(_sketch(session), [1.0, 2.0], 6.0)
-    name = sorted(session.document.parameters)[0]
-    return session.set_parameter(name, 4.0)
-
-
 @_runner("pattern_rectangular")
 def _run_pattern_rectangular(session: Session, tmp_path: Path) -> dict:
     sketch_id = _sketch(session)

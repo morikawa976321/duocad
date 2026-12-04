@@ -8,7 +8,6 @@ import pytest
 
 from duocad import query
 from duocad.document import Document
-from duocad.parameters import parameter_of, resolve, set_parameter
 from duocad.region import region_ref, regions
 from duocad.sketch import add_circle, add_rectangle, get_sketch, remove_entities, sketch_create
 from duocad.verbs import extrude, move_sketch_entities, pattern_rectangular
@@ -19,10 +18,8 @@ PLATE_HEIGHT = 30.0
 PLATE_THICKNESS = 10.0
 PLATE_VOLUME = PLATE_WIDTH * PLATE_HEIGHT * PLATE_THICKNESS
 
-#: 受入対象の部品で実測された穴の半径セット [2.0, 2.5, 5.0, 9.0, 10.0] の最初の2つ。
-#: M4/M5のネジ穴にあたり、「1箇所編集して全穴が追随する」の題材そのもの
+#: 受入対象の部品で実測された穴の半径セット [2.0, 2.5, 5.0, 9.0, 10.0] の最初の値
 HOLE_RADIUS = 2.0
-HOLE_RADIUS_AFTER = 2.5
 
 FIRST_HOLE = (10.0, 10.0)
 SPACING_X = 10.0
@@ -52,7 +49,7 @@ def hole_pattern(document: Document) -> tuple:
 
 def centres(document: Document, sketch_id: str) -> list:
     return [
-        (resolve(document, entity.params["cx"]), resolve(document, entity.params["cy"]))
+        (entity.params["cx"], entity.params["cy"])
         for entity in get_sketch(document, sketch_id).entities
     ]
 
@@ -117,13 +114,10 @@ def test_pattern_can_be_undone():
     sketch_id, circle, _ = hole_pattern(document)
     assert len(regions(document, sketch_id)) == COLUMNS * ROWS
 
-    parameters_before = len(document.parameters)
-
     undone = document.log.undo(document)
 
     assert undone is not None and undone.verb == "pattern_rectangular"
     assert len(regions(document, sketch_id)) == 1
-    assert len(document.parameters) < parameters_before, "複製の名前つきの値を手放していない"
     assert [entity.id for entity in get_sketch(document, sketch_id).entities] == [circle]
 
     document.log.redo(document)
@@ -160,13 +154,11 @@ def test_pattern_rejects_making_no_copies_or_copies_on_the_source(dx, dy, nx, ny
     sketch_id = sketch_create(document, "XY")
     circle = add_circle(document, sketch_id, FIRST_HOLE, 2 * HOLE_RADIUS)
     entries_before = len(document.log.entries)
-    parameters_before = dict(document.parameters)
 
     with pytest.raises(ValueError):
         pattern_rectangular(document, sketch_id, [circle], dx, dy, nx, ny)
 
     assert [entity.id for entity in get_sketch(document, sketch_id).entities] == [circle]
-    assert document.parameters == parameters_before
     assert len(document.log.entries) == entries_before
 
 
@@ -216,38 +208,12 @@ def test_extruding_a_pattern_opens_nx_times_ny_holes():
     )
 
 
-def test_editing_one_radius_moves_every_hole():
-    """元の穴の半径を編集すると、作り直しで複製も元から作り直されて全部の穴が追随する。"""
-    document = Document()
-    plate(document)
-    sketch_id, circle, _ = hole_pattern(document)
-    drill_all(document, sketch_id)
-
-    set_parameter(
-        document, parameter_of(document, sketch_id, circle, "diameter"), 2 * HOLE_RADIUS_AFTER
-    )
-
-    shape = document.bodies[-1].shape
-    assert query.describe_shape(shape)["faces_by_type"]["cylinder_full"] == COLUMNS * ROWS
-    assert math.isclose(
-        query.volume(shape),
-        PLATE_VOLUME - COLUMNS * ROWS * math.pi * HOLE_RADIUS_AFTER**2 * PLATE_THICKNESS,
-        rel_tol=VOLUME_REL_TOL,
-    )
-    # 領域の側でも全部が新しい半径になっている(1つだけ追随する、が起きない)
-    for region in regions(document, sketch_id):
-        assert math.isclose(region.area, math.pi * HOLE_RADIUS_AFTER**2, rel_tol=1e-6)
-
-
 def test_pattern_survives_save_load_and_replay():
-    """反復とパラメータ変更を含む文書が、保存 → 読み込み → 再生で同じ形になる。"""
+    """反復を含む文書が、保存 → 読み込み → 再生で同じ形になる。"""
     document = Document()
     plate(document)
-    sketch_id, circle, _ = hole_pattern(document)
+    sketch_id, _, _ = hole_pattern(document)
     drill_all(document, sketch_id)
-    set_parameter(
-        document, parameter_of(document, sketch_id, circle, "diameter"), 2 * HOLE_RADIUS_AFTER
-    )
     expected_volume = query.volume(document.bodies[-1].shape)
     expected_axes = hole_axes(document.bodies[-1].shape)
 
@@ -258,3 +224,14 @@ def test_pattern_survives_save_load_and_replay():
     assert math.isclose(query.volume(body.shape), expected_volume, rel_tol=1e-9)
     assert hole_axes(body.shape) == expected_axes
     assert len(get_sketch(replayed, sketch_id).entities) == COLUMNS * ROWS
+
+
+def test_a_non_finite_count_is_not_a_positive_integer() -> None:
+    """落ちたら、反復の個数に Infinity が来ると ValueError でなく OverflowError になり、MCP が invalid_argument でなく internal を返す。"""
+    from duocad.verbs.pattern import is_positive_int
+
+    assert not is_positive_int(float("inf"))
+    assert not is_positive_int(float("-inf"))
+    assert not is_positive_int(float("nan"))
+    assert is_positive_int(3.0)
+    assert not is_positive_int(2.5)

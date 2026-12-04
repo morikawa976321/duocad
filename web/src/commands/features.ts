@@ -20,7 +20,7 @@ import { angleArg, buildMove, copyOptions, isRotateMode, modeOptions, offsetArg 
 import type { SelectionRef } from '../session'
 import { evaluateExpression } from '../expression'
 
-/** 1以上の整数だけを通す(個数。コアの `parameters.is_positive_int` と同じ判定)。 */
+/** 1以上の整数だけを通す(個数。コアの `verbs/pattern.py` の `is_positive_int` と同じ判定)。 */
 function count(label: string, least: number): (value: number) => string | null {
   return (value) => {
     if (!Number.isInteger(value)) return `${label}は整数`

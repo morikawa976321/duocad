@@ -90,8 +90,8 @@ def test_tool_names_match_the_verb_names_in_the_operation_log():
     """落ちたら: ログのverb名と同じ綴りのツールが無いか、catalog が「ログに載る」と宣言した形のverbがログに登録されていない。"""
     from duocad.oplog import registered_verbs
 
-    # `extrude_face` / `set_parameter` は保存済みログの再生のためだけに登録が残る(公開ツールではない)
-    registered = set(registered_verbs()) - {"extrude_face", "set_parameter"}
+    # `extrude_face` は保存済みログの再生のためだけに登録が残る(公開ツールではない)
+    registered = set(registered_verbs()) - {"extrude_face"}
     expected = {
         command.name
         for command in COMMANDS
@@ -563,7 +563,7 @@ def test_sketch_create_offset_with_a_named_base_plane(
     _assert_verb_envelope(payload, "sketch_create_offset")
     sketch = box_session.document.sketches[-1]
     assert sketch.plane["kind"] == "offset"
-    assert sketch.plane["base"] == {"kind": "base", "name": "XY", "provenance": None}
+    assert sketch.plane["base"] == {"kind": "base", "name": "XY"}
     assert sketch.plane["distance"] == 7.5
     assert sketch.plane["frame"]["origin"] == pytest.approx([0.0, 0.0, 7.5])
 
@@ -581,12 +581,7 @@ def test_sketch_create_offset_can_sit_on_a_selected_face(
     sketch = box_session.document.sketches[-1]
     assert sketch.plane["kind"] == "offset"
     assert sketch.plane["distance"] == 3.0
-    assert sketch.plane["base"] == {
-        "kind": "face",
-        "body": box.id,
-        "index": face_index,
-        "provenance": None,
-    }
+    assert sketch.plane["base"] == {"kind": "face", "body": box.id, "index": face_index}
     face_frame = kernel_sketch.face_frame(box.shape, face_index)
     assert sketch.plane["frame"]["origin"] == pytest.approx(
         [face_frame["origin"][i] + face_frame["normal"][i] * 3.0 for i in range(3)]
@@ -762,8 +757,6 @@ def test_describe_document_lists_sketches_and_their_entities(empty_session: Sess
     assert [entity["entity_id"] for entity in entities] == [entity_id]
     assert entities[0]["kind"] == "circle"
     assert entities[0]["params"]["diameter"] == 20.0
-    # 自動の名前(`d<n>`)と表は出さない(大きな文書では応答の半分を占め、Claude Code がファイルへ逃がす。issue #326)。
-    assert "parameters" not in entities[0] and "parameters" not in payload
 
 
 def test_numbers_returned_to_ai_are_rounded(empty_session: Session):

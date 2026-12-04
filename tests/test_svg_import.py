@@ -300,19 +300,6 @@ def test_undo_and_redo_round_trip(tmp_path: Path) -> None:
     ] == ids
 
 
-def test_imported_entities_do_not_create_named_parameters(tmp_path: Path) -> None:
-    """取り込んだ図形は `d1` `d2` … を作らない。
-
-    制御点の座標は人が打ち直す寸法ではない。名前つきの値に登録すると、ロゴ1枚で
-    数千個がSketchPanelの図形一覧に並び、しかも `register_value` は1から線形に採番するので
-    O(n^2)になる(小さなSVGで既に309個という実測がある)。
-    """
-    document = Document()
-    sketch_id = new_sketch(document)
-    import_svg(document, sketch_id, write_svg(tmp_path, "params.svg", SVG_MIXED))
-    assert document.parameters == {}
-
-
 def test_an_unknown_sketch_id_is_refused(tmp_path: Path) -> None:
     """`sketch_id` が実在しなければ拒否する。**doc.sketches にもログにも何も残さない**。"""
     document = Document()
@@ -739,14 +726,12 @@ def test_an_import_whose_regions_cannot_be_computed_leaves_nothing(tmp_path: Pat
     sketch_module.add_circle(document, sketch_id, [0.0, 0.0], 5.0)
     entities_before = [e.id for e in sketch_module.get_sketch(document, sketch_id).entities]
     log_before = len(document.log.entries)
-    parameters_before = dict(document.parameters)
 
     with pytest.raises(ValueError, match="領域を計算できない"):
         import_svg(document, sketch_id, write_svg(tmp_path, "huge.svg", SVG_MIXED), scale=HUGE_SCALE)
 
     assert [e.id for e in sketch_module.get_sketch(document, sketch_id).entities] == entities_before
     assert len(document.log.entries) == log_before
-    assert document.parameters == parameters_before
     assert len(region.regions(document, sketch_id)) == 1  # 元のスケッチは今までどおり使える
 
 

@@ -42,7 +42,6 @@ def offset_faces(
     if result["provenance"].get("stretch"):
         args["stretch"] = True
     operation = doc.log.append(VERB_OFFSET_FACES, args)
-    operation.provenance = result["provenance"]
     remember(doc, body.id, operation.seq, previous_shape)
     return operation
 

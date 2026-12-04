@@ -41,8 +41,8 @@ def prepare(session, verb, arguments, region):
 
 
 def snapshot(doc):
-    return (doc.log.to_json(created=0), copy.deepcopy(doc.parameters),
-            copy.deepcopy(doc.sketches), [(body.id, body.shape) for body in doc.bodies])
+    return (doc.log.to_json(created=0), copy.deepcopy(doc.sketches),
+            [(body.id, body.shape) for body in doc.bodies])
 
 
 @pytest.mark.parametrize("verb,arguments,region", OPERATIONS)

@@ -50,13 +50,10 @@ def test_the_saved_bytes_do_not_change(created, tmp_path) -> None:
             assert b"".join(log.to_file_chunks(created)) == written.read_bytes()
 
 
-def test_a_remembered_operation_follows_its_provenance_and_undo() -> None:
-    """落ちたら、覚えた JSON が古いまま使われ、再生で差し替わった由来や undo 後の操作がファイルに写らない。"""
+def test_a_remembered_operation_follows_undo() -> None:
+    """落ちたら、覚えた JSON が古いまま使われ、undo 後・redo の山を捨てた後の操作がファイルに写らない。"""
     log = _log_with_a_big_operation()
     log.to_json()
-    big = log.entries[1]
-    big.provenance = {"faces": [1, 2, 3]}
-    assert log.to_json() == _reference(log, None)
     log._cursor -= 1  # undo の後(`OpLog.undo` はカーソルを戻すだけ)
     assert log.to_json() == _reference(log, None)
     log._cursor = 1

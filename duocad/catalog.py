@@ -143,8 +143,7 @@ class Command:
     #: MCPのツールとして公開するか(`save_document` / `open_document` は人だけの操作)。
     mcp: bool = True
     #: `Session.preview` が投機実行してよいか。**巻き戻せることを確認したverbだけ**を true に
-    #: する —— 操作ログを頭から再生するverb(`set_parameter`。公開面には無い)は `speculative` では戻らない
-    #: (`speculative.py` の「戻さないもの」)。
+    #: する —— 操作ログを頭から再生するverbは `speculative` では戻らない(`speculative.py` の「戻さないもの」)。
     previewable: bool = False
     #: プレビューを投機実行でなく、**文書を変えずに結果だけ計算する** `Session` のメソッドで出すときの
     #: 名前(`previewable=True` と組で使う)。投機実行は verb が失敗すると何も返せないので、失敗の手前の
@@ -2714,7 +2713,6 @@ CHANGE_EVENTS: dict = {
 STATE_KEYS: tuple[str, ...] = (
     "bodies",
     "sketches",
-    "parameters",
     "selection",
     "optimize",
     "log",

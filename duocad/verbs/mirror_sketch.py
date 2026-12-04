@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from typing import Any, List, Optional, Sequence
 
-from .. import datum, parameters, region
+from .. import datum, region
 from ..document import Document
 from ..oplog import Operation, register_verb
 from .. import selection
@@ -69,7 +69,7 @@ def _axis_line(doc: Document, axis: Any) -> tuple:
     entity = get_entity(get_sketch(doc, axis_sketch), axis_entity)
     if entity.kind != "line":
         raise ValueError(f"axis must reference a line entity, got kind={entity.kind!r}")
-    values = parameters.resolve_all(doc, entity.params)
+    values = dict(entity.params)
     ax, ay = float(values["x0"]), float(values["y0"])
     bx, by = float(values["x1"]), float(values["y1"])
     length = math.hypot(bx - ax, by - ay)
@@ -98,7 +98,7 @@ def _mirrored_plan(
     for sketch_id, entity_id in normalized:
         sketch = get_sketch(doc, sketch_id)
         entity = get_entity(sketch, entity_id)
-        current = parameters.resolve_all(doc, entity.params)
+        current = dict(entity.params)
         values = dict(current)
         values.update(entity_kind_ops(entity.kind).mirror(current, ax, ay, ux, uy))
         if overlaps_original(entity.kind, values, current, fresh=fresh):

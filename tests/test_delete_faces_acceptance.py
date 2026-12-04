@@ -195,14 +195,17 @@ def _elliptic_prism(doc: Document) -> str:
 
 
 def _fillet_top_rims(doc: Document, body_id: str, radius: float) -> list:
-    """上面(z=30)の楕円の縁を丸め、丸めの面の添字を返す。"""
+    """上面(z=30)の楕円の縁を丸め、丸めの面の添字を返す(添字は丸める前の形を `kernel.fillet_edges` に渡して得る)。"""
+    shape = doc.get_body(body_id).shape
     rims = [
         edge["index"]
-        for edge in query.describe_edges(doc.get_body(body_id).shape)
+        for edge in query.describe_edges(shape)
         if edge["kind"] == "other" and all(abs(p[2] - 30.0) < 1e-6 for p in (edge["start"], edge["end"]))
     ]
     assert rims
-    return fillet(doc, rims, radius, body_id=body_id).provenance["new_faces"]
+    new_faces = kernel.fillet_edges(shape, {index: radius for index in rims})["provenance"]["new_faces"]
+    fillet(doc, rims, radius, body_id=body_id)
+    return new_faces
 
 
 def test_a_rim_fillet_beside_an_elliptic_wall_is_deleted_back_to_the_prism():
@@ -302,29 +305,6 @@ def test_delete_faces_is_logged_undoable_and_redoable():
     assert query.volume(doc.get_body(body_id).shape) == pytest.approx(filleted_volume, rel=1e-9)
     doc.log.redo(doc)
     _assert_box(doc, body_id)
-
-
-def test_provenance_lists_the_deleted_faces_and_maps_every_other_face():
-    """面の由来の記録(`face_map` / `deleted` / `new_faces`)に載る。消した面は `deleted`、残りは1枚ずつ対応し、新しい面は無い。"""
-    doc = Document()
-    body_id, cylinder = _filleted_box(doc)
-    faces_before = _brep_topology.face_count(doc.get_body(body_id).shape)
-    before = {face["index"]: face for face in query.describe_faces(doc.get_body(body_id).shape)}
-
-    operation = _delete_faces(doc, [cylinder], body_id)
-
-    provenance = operation.provenance
-    assert provenance["deleted"] == [cylinder]
-    assert provenance["new_faces"] == []
-    survivors = {int(old): new for old, new in provenance["face_map"].items() if int(old) != cylinder}
-    assert len(survivors) == faces_before - 1
-    assert all(len(new) == 1 for new in survivors.values())
-    # 並べ替えでも通らないように、対応先が同じ向きの平面であることまで見る
-    after = {face["index"]: face for face in query.describe_faces(doc.get_body(body_id).shape)}
-    for old, (new,) in survivors.items():
-        assert after[new]["kind"] == before[old]["kind"]
-        assert after[new]["normal"] == pytest.approx(before[old]["normal"], abs=1e-9)
-    json.dumps(doc.log.to_json())
 
 
 def test_the_entry_takes_the_faces_from_the_selection():

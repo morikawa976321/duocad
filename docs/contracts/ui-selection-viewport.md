@@ -11,7 +11,7 @@
 - **参照の同一性の鍵は `selection.ref_key(ref) -> tuple` の1箇所だけ**。形は region `("region", sketch, int(index))` / sketch_entity `("sketch_entity", sketch, entity, point)` / body `("body", body)`(添字を見ない)/ datum `("datum", 名前)` / face・edge・vertex `(kind, body, int(index))`。参照の形でなければ `ref_kind` と同じ `ValueError`。等価判定は `ref_key(l) == ref_key(r)`。TS 側は `refKey(ref): string` で、`sameRef` はその一致で定義。
   - 等価判定を種別ごとの分岐として書き直さない(集合引きの重複除去と別の規則になり、**どちらも例外を出さないまま**重複が残る／別物が同一視される)。TS 側は `tests/eval_selection_ref_key.mjs` が押さえる。
   - 種別は鍵の第1要素だけが持つ。face/edge/vertex の鍵に `ref["kind"]` を重ねない(重ねると「種別を鍵から抜く」変異がもう一方に吸収され検査で示せない。意図的に3要素)。
-  - `provenance` は鍵に入れない／`index` は `int()` に正規化／`point` は `.get()` で欠落と `None` を畳む。TS 側の `point` は `p` を付けて書く(`null` と空文字の点名を畳まないため)。
+  - 表に無いキーは鍵に入れない(保存済みの旧ログの参照にある `provenance` など)／`index` は `int()` に正規化／`point` は `.get()` で欠落と `None` を畳む。TS 側の `point` は `p` を付けて書く(`null` と空文字の点名を畳まないため)。
 - **`modify_selection` の並び順は不変**: 追加は末尾に足すだけ、除去は残りの相対順序を保つ。既存参照の再 add で位置が動くと `fillet` の辺リストと半径リストの対応がずれる。
 - **依存禁止**: `ref_key` の戻り値をシリアライズして保存しない／鍵の順序に意味を持たせない(並び順の正は `Selection.items` のリスト順)／TS `refKey` の文字列書式に外から依存しない(いま使うのは `CommandHost.svelte` の `selectionPrint`=再送判定の指紋だけ)。
 - **罠**: `_coerce_ref` を通った body 参照は必ず `index: None` を持つので、「body の鍵に `index` を足す」変異は `modify_selection` 経由の検査では1件も落ちない。`ref_key` を直接叩いて `{"kind":"body","index":7}` を渡す検査が要る。

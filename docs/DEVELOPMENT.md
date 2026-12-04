@@ -372,7 +372,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 | `duocad/oplog.py` | `Operation` / `OpLog`（undo・再生・永続化。verb名の分岐を書かない） | ✗ | ✗ |
 | `duocad/sketch.py` | `Sketch` / `Entity` / `Pattern` とスケッチのverb | ✗ | ✗ |
 | `duocad/region.py` | 閉領域の検出（領域は描くものではなく計算されるもの） | ✗ | ✗ |
-| `duocad/parameters.py` | 名前つきの寸法値とログからの再生 | ✗ | ✗ |
 | `duocad/selection.py` | 選択集合（人のクリック側。可視性を含む「何が選べるか」） | ✗ | ✗ |
 | `duocad/predicates.py` | 述語による選択（AI側。構造化JSON） | ✗ | ✗ |
 | `duocad/speculative.py` | プレビュー（確定前にverbを投機的に走らせて捨てる） | ✗ | ✗ |

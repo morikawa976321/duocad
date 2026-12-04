@@ -25,7 +25,7 @@ from ._sketch_geometry import geometries_overlap
 SNAPSHOTS: "WeakKeyDictionary[Document, dict]" = WeakKeyDictionary()
 
 #: 再生せずに開いた文書(`document_snapshot`)の undo 用スナップショットを、最初に要ったときに作る口。文書ごとに1回だけ呼ばれる。
-#: 呼び手は `Session._register_history_hydrator`。`parameters.rebuild` は履歴を自分で作り直すので外す。
+#: 呼び手は `Session._register_history_hydrator`。
 HYDRATORS: "WeakKeyDictionary[Document, Callable[[Document], None]]" = WeakKeyDictionary()
 
 
@@ -62,14 +62,11 @@ def recall(doc: Document, body_id: BodyId, seq: int) -> Any:
 def reapply_shape(doc: Document, body: Body, result: dict, operation: Operation) -> None:
     """redo / replay: `body` の形状を kernel の結果に差し替え、undo 用に前の形状を覚える。
 
-    **`remember` は do の側でも毎回取り直す** —— `parameters.rebuild()` はログを頭から再生して
-    新しい `Body` を作るので、初回に控えたものは同じ seq でも別の実体になる。
-    `provenance` は空のときだけ埋める。
+    **`remember` は do の側でも毎回取り直す** —— ログを頭から再生すると新しい `Body` ができるので、
+    初回に控えたものは同じ seq でも別の実体になる。
     """
     previous_shape = body.shape
     body.shape = result["shape"]
-    if operation.provenance is None:
-        operation.provenance = result["provenance"]
     remember(doc, body.id, operation.seq, previous_shape)
 
 

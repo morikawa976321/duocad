@@ -53,7 +53,7 @@ MODES = ("join", "cut", "new")
 #: join で相手へ融合して文書から消えたボディの undo 用の退避(`detach_bodies` の戻り)を覚える鍵
 _MERGED_KEY = "extrude:merged"
 
-#: `(相手の形 | None, 相手と一緒に融合する形)` から kernel の結果(`shape` と `provenance`)を返す
+#: `(相手の形 | None, 相手と一緒に融合する形)` から kernel の結果(`shape` を持つ dict)を返す
 Build = Callable[[Any, Sequence[Any]], dict]
 
 
@@ -231,7 +231,6 @@ class _Placement:
     """押し出し・回転体・ロフトの結果を文書へ置いたもの(ログの args と undo の記録に使う)。"""
 
     body_id: BodyId
-    provenance: dict
     #: 先頭の相手と一緒に変わったボディ(join は融合して消えた、cut は一緒に削った)
     others: List[BodyId] = field(default_factory=list)
     numbered: dict = field(default_factory=dict)
@@ -243,8 +242,6 @@ class _Placement:
         return {"body_id": self.body_id, **({"other_bodies": list(self.others)} if self.others else {}), **self.numbered}
 
     def record(self, doc: Document, operation: Operation) -> None:
-        if operation.provenance is None:
-            operation.provenance = self.provenance
         for body_id, shape in self.previous.items():
             remember(doc, body_id, operation.seq, shape)
         if self.detached is not None:
@@ -302,7 +299,7 @@ def _place_new(doc: Document, build: Build) -> _Placement:
     result = build(None, ())
     created = new_body_id()
     numbered = _add_numbered_body(doc, created, result["shape"])
-    return _Placement(created, result["provenance"], numbered=numbered, previous={created: None})
+    return _Placement(created, numbered=numbered, previous={created: None})
 
 
 def _place_on(doc: Document, results: Sequence[tuple]) -> _Placement:
@@ -311,12 +308,7 @@ def _place_on(doc: Document, results: Sequence[tuple]) -> _Placement:
     for body, result in results:
         previous[body.id] = body.shape
         body.shape = result["shape"]
-    first = results[0][1]["provenance"]
-    provenance = first if len(results) == 1 else {
-        **first,
-        "other_bodies": {body.id: result["provenance"] for body, result in results[1:]},
-    }
-    return _Placement(results[0][0].id, provenance, others=[body.id for body, _ in results[1:]], previous=previous)
+    return _Placement(results[0][0].id, others=[body.id for body, _ in results[1:]], previous=previous)
 
 
 def _place_merged(doc: Document, target: Body, merged: Sequence[Body], result: dict) -> _Placement:
@@ -326,9 +318,7 @@ def _place_merged(doc: Document, target: Body, merged: Sequence[Body], result: d
     detached = None
     if merged:
         detached = detach_bodies(doc, [body.id for body in merged])
-    return _Placement(
-        target.id, result["provenance"], others=[body.id for body in merged], previous=previous, detached=detached
-    )
+    return _Placement(target.id, others=[body.id for body in merged], previous=previous, detached=detached)
 
 
 def replay_placement(document: Document, operation: Operation, build: Build, what: str) -> None:
@@ -346,7 +336,7 @@ def replay_placement(document: Document, operation: Operation, build: Build, wha
     if mode == "new" or existing is None:
         result = build(None, ())
         _add_new_body(document, body_id, result["shape"], _recorded_name(document, args))
-        placement = _Placement(body_id, result["provenance"], previous={body_id: None})
+        placement = _Placement(body_id, previous={body_id: None})
     elif mode == "join":
         target = _replayed_target(document, body_id, what)
         merged = [_replayed_target(document, other, what) for other in others]

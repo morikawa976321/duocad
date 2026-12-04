@@ -311,7 +311,6 @@ def _match_faces(body, where: Sequence[dict]) -> List[dict]:
                     "body": body.id,
                     "kind": "face",
                     "index": face["index"],
-                    "provenance": None,
                 }
             )
     return matched
@@ -328,7 +327,6 @@ def _match_edges(body, where: Sequence[dict]) -> List[dict]:
                     "body": body.id,
                     "kind": "edge",
                     "index": edge["index"],
-                    "provenance": None,
                 }
             )
     return matched

@@ -397,9 +397,8 @@ def test_replay_reproduces_the_plate_with_the_hole():
 def test_extrude_faces_adopt_face_merging_when_it_helps():
     """統合が効く場合は採用され、面が増えっぱなしにならない(20mm立方体の上面を+10)。
 
-    実測: 統合なし10面 / 統合後6面。**統合を採用する経路**(`BRepTools_History` を通した
-    由来の射影)はこの形でしか通らない — 受入対象の部品では統合の利得が無く採用されないため、
-    そちらのテストだけでは履歴経由の射影が一度も実行されない。
+    実測: 統合なし10面 / 統合後6面。**統合を採用する経路**はこの形でしか通らない —
+    受入対象の部品では統合の利得が無く採用されない。
     """
 
     document = Document()
@@ -414,12 +413,8 @@ def test_extrude_faces_adopt_face_merging_when_it_helps():
         if face["normal"][2] > 0.999 and face["centroid"][2] > 19.9
     )
 
-    operation = extrude_faces(document, [{"body": "box", "index": top["index"]}], 10.0)
+    extrude_faces(document, [{"body": "box", "index": top["index"]}], 10.0)
 
     assert math.isclose(query.volume(body.shape), 12000.0, rel_tol=1e-9)
     assert _brep_topology.face_count(body.shape) == 6, "同一平面の面が統合されていない"
-    assert operation.provenance["unified"] is True
-    assert isinstance(operation.provenance["after_face_indices"][0], int)
     assert BRepCheck_Analyzer(body.shape).IsValid()
-    # 履歴経由でも旧添字が新添字へ張れている(押した面以外の5面が「消えた」になっていない)
-    assert sum(1 for new in operation.provenance["face_map"].values() if new) == 5

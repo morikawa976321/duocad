@@ -35,7 +35,7 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
   返り値もログの行も `created`(作った図形 ID の並び)。元の図形とは繋がらない。
 - **旧形式の行(`pattern_id` を持ち `created` が無い)は再生専用。** 振り分けは `created` の有無だけで、旧形式は
   スケッチに `Pattern` を置き、描くときに `region.expanded_entities` が展開する(複製に図形 ID は無い)。
-  旧形式を新しい規則で再生すると以後の `d<n>` がずれる。番人は `tests/test_pattern_live_replay.py`。
+  旧形式の行は複製の ID を持たないので新しい規則では再生できない。番人は `tests/test_pattern_live_replay.py`。
 - 複製が1つもできない指定(`nx*ny < 2`・`count < 2`)と、元と完全に重なる複製ができる指定は ValueError。
 
 ## move_body / move_sketch_entities の回転モード
@@ -51,7 +51,7 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
   古いログは、当時の通し番号の名前のまま再生する。`mirror_body` の複製も同じ。
 - **`mode` キーの無いログは並進として読む**(`args.get("mode", MODE_TRANSLATE)`)。2026-09-05 より前の保存文書には `mode` が無く、この既定を消すと開けなくなる。
 - **添字は回転でも変わらない**(`copy=False` は `TopoDS_Shape.Moved` で位置だけ差し替え、下層の形状を共有)。`resets_selection` は他の形状変更 verb と同じ既定で、回転が壊すからではない。
-- **長方形をまるごと回すと、長方形のまま回る**(基準の角を回し、`angle` に角度を足す。`pattern_circular` の複製も同じ)。`angle` を持たない旧い長方形を回すと `_write_params` が `angle` を新しい名前つきの値として足し、その undo は足した `angle` と名前を外す(`previous` に `angle` が無いことから分かる)。長方形の1点(左下)だけを回すこともできる。
+- **長方形をまるごと回すと、長方形のまま回る**(基準の角を回し、`angle` に角度を足す。`pattern_circular` の複製も同じ)。`angle` を持たない旧い長方形を回すと `_write_params` が `angle` を足し、その undo は足した `angle` を外す(`previous` に `angle` が無いことから分かる)。長方形の1点(左下)だけを回すこともできる。
 - **`Session` の戻り値(= `Applied`)はモードによらずキーが同じで、使わない側が `null`。** `move_body`: `mode/dx/dy/dz/angle/axis_point/axis_dir/copy/created/changed_bodies`、`move_sketch_entities`: `mode/dx/dy/angle/center/copy/created/sketch_ids`。
 - **回転の引数は WebSocket の表(`ws="table"`)に `required=False` で開いている**(`mode` で要る引数が入れ替わるので、どれも任意にして足りないものはコアが ValueError で断る。省略された引数は None のまま verb へ渡す)。画面は `mode` の選択(`commands/moveMode.ts`)を持ち、回転軸を辺クリック・中心を頂点クリックで指す(`PickArgSpec`、共有選択集合には入れない)。詳細は `duocad/catalog.py` の `move_body`/`move_sketch_entities` の note。
 - 幾何の面: `kernel.rotate_shape`/`brep_geometry.edge_axis(shape, edge_index)`/`brep_geometry.centroid`(体積重心)、`sketch.rotate_point`。
@@ -207,9 +207,10 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
 - 同じ id `extrude` が 2 つの一覧に居ても、`CATEGORY_OF`(`App.svelte`)は id→category で両方 `feature` なので壊れない。`findCommand(id, list)` の `list`、`CommandHost` の `commands` プロップは必須(既定なし)。
 - 通常モードの押し出しは面か1つのスケッチの領域を受け付ける(2026-10-18 本人決定。`EXTRUDE_FACES` の選択引数は `kinds: ['face', 'region']`)。面と領域の混在・別スケッチの領域は画面が先に断る(`makeExtrude` の `build`。コアの `require_extrude_targets` と同じ断り方)。
 - **押し出しの公開 verb は `extrude` だけ**(領域は `regions`、面は `faces`)。`extrude_face` はカタログ・`Session`・MCP・WebSocket・`duocad.verbs.__all__` に無い。`verbs/__init__.py` は `extrude_face` モジュールを import して `register_verb` の登録だけを残す(再生専用)。`extrude_face` を新しい操作の記録に使わず、新しい verb の形の手本にしない。
-- **古い保存ログの `extrude_face`(args: `body_id`/`face_index`/`distance`)は再生される。** 中身は `kernel_extrude.extrude_faces(body.shape, [face_index], distance, "join" if distance > 0 else "cut", target_shape=body.shape)`、undo は `undo_shape`。再生した `extrude_face` の `provenance` は保存時のまま(キーは `verb`/`face_index`/`after_face_index`)。
+- **古い保存ログの `extrude_face`(args: `body_id`/`face_index`/`distance`)は再生される。** 中身は `kernel_extrude.extrude_faces(body.shape, [face_index], distance, "join" if distance > 0 else "cut", target_shape=body.shape)`、undo は `undo_shape`。
 - **`tests/fixtures/extrude_face_log.json` は削除前の実装で作った保存ログ(体積 12240・6 面)で、`tests/test_extrude_face_replay.py` が再生して固定する。作り直さない**(「従来と同じ形」の根拠が失われる)。
-- 再生専用 verb(`extrude_face`・`set_parameter`)はカタログに無いので、`tests/test_mcp_verbs.py::test_tool_names_match_the_verb_names_in_the_operation_log` は登録済み verb からこの2つを除いて突き合わせる。
+- 再生専用 verb(`extrude_face`)はカタログに無いので、`tests/test_mcp_verbs.py::test_tool_names_match_the_verb_names_in_the_operation_log` は登録済み verb からこれを除いて突き合わせる。
+- **`set_parameter`(名前つきの寸法値の書き換え)は廃止した。** 含む保存ファイルは `OpLog.from_payload` が開かずに断る(図形の値を名前で指していて、黙って飛ばすと形が変わる)。
 - 曲面を掃引すると壊れた形になる実測は docs/CAD_LIBRARY_PITFALLS.md の表が `kernel_extrude._check_coplanar_planes` を指す。
 
 ### テーパー(`taper`。issue #182)

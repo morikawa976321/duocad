@@ -2,7 +2,7 @@
 
 文書には持たない(どの文書にも常にある、動かない基準)。参照の形は
 
-    DatumRef : {"datum": "origin"|"X"|"Y"|"Z"|"XY"|"XZ"|"YZ", "provenance": None}
+    DatumRef : {"datum": "origin"|"X"|"Y"|"Z"|"XY"|"XZ"|"YZ"}
 
 で、選択集合にもピックの引数(軸・中心・鏡映面・収束点)にもそのまま入る。どの verb も、指された原点パーツを
 点・直線・平面のどれかへ還元して使う(`point_of` / `line_of` / `plane_of`)。平面の向きは `sketch_create` の
@@ -57,7 +57,7 @@ def make_ref(name: str) -> dict:
     """選択集合へ入れる形(`selection._coerce_ref` が返す正規形)。"""
     if name not in NAMES:
         raise ValueError(f"unknown datum {name!r} (one of {list(NAMES)})")
-    return {"datum": name, "provenance": None}
+    return {"datum": name}
 
 
 def kind_of(name: str) -> str:

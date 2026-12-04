@@ -41,8 +41,7 @@ def test_a_broken_sketch_is_warned_about_once_not_on_every_delivery() -> None:
     session = Session(DEVIATION)
     sketch_id = session.sketch_create("XY")["sketch_id"]
     session.add_circle(sketch_id, [0.0, 0.0], SIDE)
-    for name in list(session.document.parameters):
-        del session.document.parameters[name]  # 使用中の名前を消した壊れた文書
+    del session.document.sketches[0].entities[0].params["diameter"]  # 円の値が欠けた壊れた文書
 
     session.state_meta()
     first = list(session.warnings)

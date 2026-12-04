@@ -8,7 +8,7 @@ from duocad.oplog import OpLog
 from duocad.server import Session
 from duocad.verbs import delete as delete_verb
 from document_support import install_live_pattern
-from session_support import SIDE, box as _box, edit_parameter, select as _select, send_one
+from session_support import SIDE, box as _box, select as _select, send_one
 
 DEVIATION = 0.2
 
@@ -164,57 +164,25 @@ def test_undo_puts_the_body_back_where_it_was(session: Session) -> None:
     assert session.document.get_body(first.id).shape is first.shape
 
 
-def test_deleting_an_entity_releases_its_parameters_and_undo_restores_the_names(
+def test_undoing_the_deletion_of_an_entity_restores_it_with_its_values(
     session: Session,
 ) -> None:
-    """**`release_param_refs` を対にする** —— 忘れると名前つきの値が誰にも参照されず残る。"""
+    """消した図形は undo で同じ位置・同じ値のまま戻る。"""
     sketch_id = session.sketch_create("XY")["sketch_id"]
     kept = session.add_line(sketch_id, [0.0, 0.0], [10.0, 0.0])["entity_id"]
     doomed = session.add_circle(sketch_id, [4.0, 4.0], 4.0)["entity_id"]
-    before = dict(session.document.parameters)
-    doomed_names = set(
-        sketch.get_sketch(session.document, sketch_id).entities[1].params.values()
-    )
-    assert doomed_names  # 図形は名前つきの値を持っている(この検査の前提)
 
     _select(session, [{"sketch": sketch_id, "entity": doomed, "point": None}])
     session.delete()
-
-    assert set(session.document.parameters) == set(before) - doomed_names
+    assert _entity_ids(session, sketch_id) == [kept]
 
     session.undo()
-    assert session.document.parameters == before
     assert _entity_ids(session, sketch_id) == [kept, doomed]
     assert sketch.entity_params(session.document, sketch_id, doomed) == {
         "cx": 4.0,
         "cy": 4.0,
         "diameter": 4.0,
     }
-
-
-def test_deleting_an_imported_curve_does_not_turn_it_into_named_values(
-    session: Session, tmp_path
-) -> None:
-    """取り込んだベジエは**素の数値のまま**戻る(undoで `d1` が数千個生えない)。"""
-    svg = tmp_path / "curve.svg"
-    svg.write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-        '<path d="M 10 10 C 20 20 30 20 40 10"/></svg>',
-        encoding="utf-8",
-    )
-    sketch_id = session.sketch_create("XY")["sketch_id"]
-    entity_id = session.import_svg(sketch_id, str(svg))["entity_ids"][0]
-    before_params = dict(session.document.parameters)
-    before = sketch.entity_params(session.document, sketch_id, entity_id)
-
-    _select(session, [{"sketch": sketch_id, "entity": entity_id, "point": None}])
-    session.delete()
-    session.undo()
-
-    restored = sketch.get_sketch(session.document, sketch_id).entities[0]
-    assert all(not isinstance(value, str) for value in restored.params.values())
-    assert session.document.parameters == before_params
-    assert sketch.entity_params(session.document, sketch_id, entity_id) == before
 
 
 def test_deleting_nothing_is_refused(session: Session) -> None:
@@ -278,22 +246,6 @@ def test_undo_without_replay_fails_loudly_for_bodies(session: Session) -> None:
     fresh = Session(DEVIATION).document
     with pytest.raises(KeyError):
         log.undo(fresh)
-
-
-def test_a_parameter_edit_after_a_delete_replays_the_delete(session: Session) -> None:
-    """`set_parameter` はログを頭から再生する。**削除も再生される**(消したものは戻らない)。"""
-    body, sketch_id = _box(session)
-    session.add_circle(sketch_id, [5.0, 5.0], 4.0)
-    _select(session, [{"body": body.id, "kind": "face", "index": 1}])
-    session.delete()
-
-    diameter = next(
-        name for name, value in session.document.parameters.items() if value == 4.0
-    )
-    edit_parameter(session, diameter, 6.0)
-
-    assert _body_ids(session) == []
-    assert session.document.parameters[diameter] == 6.0
 
 
 def test_deleting_the_source_of_a_pattern_does_not_break_the_state(session: Session) -> None:

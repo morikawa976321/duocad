@@ -51,8 +51,8 @@ assert.ok(!sameRef(region1, region2), '領域は添字で区別する')
 assert.ok(!sameRef(region1, { sketch: 'other', index: 1 }), '領域はスケッチで区別する')
 assert.ok(!sameRef(face3, { body: 'box', kind: 'face', index: 4 }), '面は添字で区別する')
 
-// ============================================================== provenance は見ない
-assert.ok(sameRef(face3, { ...face3, provenance: { op: 1 } }), 'provenance は同一性に関与しない')
+// ============================================================== 表に無いキー(旧ログの provenance など)は見ない
+assert.ok(sameRef(face3, { ...face3, provenance: { op: 1 } }), '表に無いキーは同一性に関与しない')
 
 // 別の実体は別の鍵(Setに入れたときに潰れない)
 const distinct = [face3, edge3, vertex3, bodyNull, otherBody, region1, region2, whole, pointX0, pointEmpty]

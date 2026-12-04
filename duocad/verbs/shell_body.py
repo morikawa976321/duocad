@@ -38,7 +38,6 @@ def shell_body(
         VERB_SHELL_BODY,
         {"faces": face_list, "thickness": value, "body_id": body.id},
     )
-    operation.provenance = result["provenance"]
     remember(doc, body.id, operation.seq, previous_shape)
     return operation
 

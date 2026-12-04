@@ -221,7 +221,7 @@ def test_undo_redo_and_replay_give_the_same_shape(mode, distance):
     document = _doc(_two_towers())
     tops = _faces_facing(document.get_body("b").shape, 0, 0, 1, z=10.0)
     original = _brep_geometry.volume(document.get_body("b").shape)
-    operation = extrude_faces(document, _refs("b", tops), distance, mode=mode)
+    extrude_faces(document, _refs("b", tops), distance, mode=mode)
     after = {body.id: _brep_geometry.volume(body.shape) for body in document.bodies}
 
     document.log.undo(document)
@@ -233,7 +233,6 @@ def test_undo_redo_and_replay_give_the_same_shape(mode, distance):
 
     restored = replay_through_json(document, into=_doc(_two_towers()))
     assert {body.id: _brep_geometry.volume(body.shape) for body in restored.bodies} == pytest.approx(after, rel=REL)
-    assert operation.provenance["faces"] == tops
 
 
 def test_session_extrude_takes_faces_and_rejects_a_mixed_selection():

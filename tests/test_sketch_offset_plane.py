@@ -128,9 +128,7 @@ def test_the_frame_is_kept_out_of_the_oplog():
     logged = document.log.entries[-1]
     assert logged.verb == "sketch_create"
     assert "frame" not in logged.args["plane"]
-    assert logged.args["plane"]["base"] == {
-        "kind": "face", "body": body_id, "index": TOP_FACE_INDEX, "provenance": None
-    }
+    assert logged.args["plane"]["base"] == {"kind": "face", "body": body_id, "index": TOP_FACE_INDEX}
     assert logged.args["plane"]["distance"] == 5.0
 
 
@@ -167,7 +165,7 @@ def test_an_offset_from_an_offset_sketch_stacks_on_that_sketchs_own_frame():
     for key in ("u", "v", "normal"):
         assert frame[key] == pytest.approx(first_frame[key])
     assert_same_frame(region.plane_frame(replay_through_json(document), second), frame)
-    assert document.log.entries[-1].args["plane"]["base"] == {"kind": "sketch", "sketch": first, "provenance": None}
+    assert document.log.entries[-1].args["plane"]["base"] == {"kind": "sketch", "sketch": first}
 
 
 def test_a_sketch_plane_does_not_follow_a_later_fillet_of_the_face_under_it():

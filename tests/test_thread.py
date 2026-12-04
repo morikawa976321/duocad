@@ -52,12 +52,11 @@ def test_a_hole_gets_a_female_thread_with_the_default_clearance():
     doc = Document()
     body_id, face = _hole(doc)
     volume_before = query.volume(doc.get_body(body_id).shape)
+    assert kernel_thread.describe_target(doc.get_body(body_id).shape, face)["female"] is True
 
     operation = thread(doc, face, "trapezoid45", body_id=body_id)
 
     assert operation.args == {"face": face, "profile": "trapezoid45", "clearance": 0.12, "pitch": 1.5, "body_id": body_id}
-    assert operation.provenance["female"] is True
-    assert face in operation.provenance["deleted"]
     shape = doc.get_body(body_id).shape
     assert query.volume(shape) > volume_before
     _assert_sound(shape)
@@ -70,11 +69,11 @@ def test_a_shaft_gets_a_male_thread_with_zero_clearance_and_chamfered_tips():
     body_id = new_cylinder(doc, radius=3.0, height=10.0)
     face = _cylinder_face(doc, body_id)
     volume_before = query.volume(doc.get_body(body_id).shape)
+    assert kernel_thread.describe_target(doc.get_body(body_id).shape, face)["female"] is False
 
     operation = thread(doc, face, "trapezoid45", body_id=body_id)
 
     assert operation.args["clearance"] == 0.0
-    assert operation.provenance["female"] is False
     shape = doc.get_body(body_id).shape
     assert query.volume(shape) < volume_before
     _assert_sound(shape)

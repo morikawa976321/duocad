@@ -137,23 +137,6 @@ def _replan(
     return plans
 
 
-def _provenance(plans: Sequence[dict], created: Sequence[Sequence[BodyId]]) -> dict:
-    """切り口の面は各塊の `new_faces`(元の面の後継は `face_map`。添字は塊ごと)。"""
-    return {
-        "verb": VERB_SPLIT_BODY,
-        "bodies": [
-            {
-                "body": plan["body"].id,
-                "pieces": [
-                    {"body": body_id, "side": piece["side"], **piece["provenance"]}
-                    for body_id, piece in zip([plan["body"].id, *ids], [plan["heir"], *plan["others"]])
-                ],
-            }
-            for plan, ids in zip(plans, created)
-        ],
-    }
-
-
 def _apply(
     doc: Document,
     plans: Sequence[dict],
@@ -219,7 +202,6 @@ def split_body(
             "volumes": [[plan["heir"]["volume"], *[piece["volume"] for piece in plan["others"]]] for plan in plans],
         },
     )
-    operation.provenance = _provenance(plans, created)
     _remember(doc, plans, previous, operation.seq)
     return operation
 
@@ -237,8 +219,6 @@ def _do_split_body(document: Document, operation: Operation) -> None:
         raise ValueError(f"split_body: {len(plans)} bodies but {len(args['created'])} id groups recorded")
     created = [copy_ids(len(plan["others"]), group, verb="split_body") for plan, group in zip(plans, args["created"])]
     previous, _ = _apply(document, plans, created, args["numbers"])
-    if operation.provenance is None:
-        operation.provenance = _provenance(plans, created)
     _remember(document, plans, previous, operation.seq)
 
 

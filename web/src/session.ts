@@ -27,7 +27,6 @@ export interface ShapeRef {
   body: string
   kind: ShapeKind
   index: number
-  provenance?: unknown
 }
 
 /**
@@ -40,14 +39,12 @@ export interface BodyRef {
   body: string
   kind: 'body'
   index: null
-  provenance?: unknown
 }
 
 /** スケッチの領域を指す参照(`kind` キーを持たないのが `ShapeRef` との見分け方)。 */
 export interface RegionRef {
   sketch: string
   index: number
-  provenance?: unknown
 }
 
 /**
@@ -61,7 +58,6 @@ export interface SketchEntityRef {
   sketch: string
   entity: string
   point: string | null
-  provenance?: unknown
 }
 
 /** 原点の7パーツの名前(コアの `duocad/datum.py` の `NAMES`)。 */
@@ -70,7 +66,6 @@ export type DatumName = 'origin' | 'X' | 'Y' | 'Z' | 'XY' | 'XZ' | 'YZ'
 /** 原点の7パーツを指す参照(`datum` を持つことがほかの参照との見分け方。コアの `selection.ref_kind` と同じ規則)。 */
 export interface DatumRef {
   datum: DatumName
-  provenance?: unknown
 }
 
 /**
@@ -125,10 +120,10 @@ export interface BodyGeometry extends BodyMeta {
 // --------------------------------------------------------------------------------------
 /** スケッチを貼る平面(コアの PlaneRef。基準3面・既存ソリッドの平面状の面・既存スケッチの平面・そのオフセット)。 */
 export type PlaneRef =
-  | { kind: 'base'; name: BasePlaneName; provenance?: unknown }
-  | { kind: 'face'; body: string; index: number; provenance?: unknown }
-  | { kind: 'sketch'; sketch: string; provenance?: unknown }
-  | { kind: 'offset'; base: PlaneRef; distance: number; provenance?: unknown }
+  | { kind: 'base'; name: BasePlaneName }
+  | { kind: 'face'; body: string; index: number }
+  | { kind: 'sketch'; sketch: string }
+  | { kind: 'offset'; base: PlaneRef; distance: number }
 
 export type BasePlaneName = 'XY' | 'XZ' | 'YZ'
 
@@ -144,16 +139,11 @@ export interface SketchFrame {
   normal: number[]
 }
 
-/**
- * スケッチ上の1図形。`params` は解決済みの数値、`refs` は同じキーのパラメータ名
- * (`set_parameter` で打ち直せる。名前が無ければ null)。
- * (docs/DESIGN_DECISIONS.md「day 1 に払った予防」の名前つきの値)
- */
+/** スケッチ上の1図形。`params` は図形が持つ数値(キーはコアの `duocad/sketch.py` の `Entity`)。 */
 export interface SketchEntity {
   entity_id: string
   kind: EntityKind
   params: Record<string, number>
-  refs: Record<string, string | null>
 }
 
 /** 計算された閉領域。`positions`/`indices` は画面へ描くための三角形(コアが測る)。 */
@@ -250,8 +240,6 @@ export interface ServerState {
   sketches: SketchState[]
   /** あと何回やり直せるか。 */
   redo_count: number
-  /** 名前つきの寸法値(§3.4)。パラメータ編集パネルが出す対象そのもの。 */
-  parameters: Record<string, number>
   /**
    * いま編集しているファイルの名前(`models/` 配下のファイル名だけ。無ければ `null`)。
    * サーバが正(`Session._current_name`)。ブラウザは写しを持つだけで書き換えない

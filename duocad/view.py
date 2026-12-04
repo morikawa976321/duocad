@@ -23,7 +23,6 @@ from . import (
     kernel_project,
     meshbody,
     optimize,
-    parameters,
     query,
     region,
     resolution,
@@ -50,7 +49,7 @@ def _face_count(body) -> int:
 #: `state_meta()` は操作のたびにWebSocketで全部配られるので、量を持つ引数(`import_step` の STEP本文 4.6MB、
 #: `import_svg` の `entities`、形状最適化4 verb の `faces` / `previous*`、`add_mesh_body` の三角形 —— 5万三角形で
 #: 387 B → 2.29 MB)は素通しにできない。履歴パネルが要るのは件数だけ。伏せるのは配信用の射影だけで、
-#: `document.log` と保存(`to_json`)は無傷。**`previous` が数値の操作(`set_parameter`)は素通りする**。
+#: `document.log` と保存(`to_json`)は無傷。
 _REDACTED_LOG_ARGS = (
     "step", "entities", "faces", "previous", "previous_faces", "positions", "indices", "brep",
 )
@@ -816,8 +815,6 @@ class DocumentView:
             # 位置を配る(真偽だけだと「3回undoした状態」と「1回undoした状態」が同じに見える)。
             "redo_count": self.document.log.redo_count,
             "applied_count": applied_count,
-            # 名前つきの寸法値。パラメータ編集パネルが現在値を要る。
-            "parameters": dict(self.document.parameters),
             "selection": selection.get_selection(self.document).to_dict(),
             "sketches": self.sketches_state(),
             # 形状最適化の条件。画面がverb起動時に役割が付いている対象をプリセレクトするのに要る。
@@ -834,17 +831,16 @@ class DocumentView:
         1件ぶん:
             {"sketch_id", "name": <str|None>, "plane": <PlaneRef>,
              "frame": {"origin","u","v","normal"},          # (u,v) と3Dの往復の規則
-             "entities": [{"entity_id","kind","params","refs"}],   # 打ち直し用(名前つき)
+             "entities": [{"entity_id","kind","params"}],             # 指せる図形
              "drawn":    [{"kind","params"}],                      # 反復を展開した描画用
              "regions":  [{"index","area","centroid","positions","indices"}],
              "revision": int}                                          # 描くものが変わったら上がる版
 
         `entities` は**指せるもの**(点・辺の選択と `move_sketch_entities` の対象)、`drawn` は反復を展開した
         「実際に見えるもの」。描画は `drawn`、ピックは `entities`(複製は導出物なので指せない)。
-        `refs`(パラメータ名)は値の打ち直し(`set_parameter`)の口。
 
         **領域の計算は重い**(`BRepAlgoAPI_Splitter`+テセレーション)ので**スケッチの内容の署名でキャッシュする**
-        (署名には解決済みの数値が入り、`set_parameter` で作り直される)。
+        (署名には展開した図形の数値が入る)。
         """
         # undoで消えたスケッチのキャッシュを落とす(セッション寿命で溜め込まない)
         alive = {item.id for item in self.document.sketches}
@@ -871,7 +867,6 @@ class DocumentView:
             drawn = []
         # **貼った先のボディの形状は署名に入れない**。面に貼ったスケッチの姿勢は `item.plane["frame"]` が持つ
         # (`duocad.region.plane_frame`)ので、後からのフィレット等で枠も領域も変わらない。
-        # `rebuild()` で姿勢が解き直されると `plane` が変わるので署名が拾う。
         content = json.dumps([item.plane, drawn], sort_keys=True, default=str)
         # 直線だけなら塗りが粗さに依らない(`_SketchFills.straight`)ので、ズームの段で署名も版も動かさない。
         straight = all(entity["kind"] in _STRAIGHT_KINDS for entity in drawn)
@@ -893,7 +888,7 @@ class DocumentView:
         payload["visible"] = item.visible
         payload["name"] = item.name
         # 図形そのものは軽いのでキャッシュしない。**try で包む**(上の `drawn` だけ守っても、
-        # 同じパラメータ解決のこちらが落ちると `state_meta()` ごと落ち、以後の配信が全部止まる)。
+        # こちらが落ちると `state_meta()` ごと落ち、以後の配信が全部止まる)。
         try:
             # `sketch.entity_params` と同じ引き方(同じ id の図形が2つあれば先の方)を、図形ごとの走査をせずに1回で
             first: dict = {}
@@ -903,12 +898,7 @@ class DocumentView:
                 {
                     "entity_id": entity.id,
                     "kind": entity.kind,
-                    "params": parameters.resolve_all(self.document, first[entity.id].params),
-                # 値が名前つきパラメータならその名前、素の数値なら None。
-                    "refs": {
-                        key: ref if isinstance(ref, str) else None
-                        for key, ref in entity.params.items()
-                    },
+                    "params": dict(first[entity.id].params),
                 }
                 for entity in item.entities
             ]

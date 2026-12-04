@@ -70,7 +70,7 @@ def test_sketch_create_on_a_base_plane():
 
     assert len(document.sketches) == 1
     created = get_sketch(document, sketch_id)
-    assert created.plane == {"kind": "base", "name": "XY", "provenance": None}
+    assert created.plane == {"kind": "base", "name": "XY"}
     assert created.entities == []
 
 
@@ -96,7 +96,6 @@ def test_sketch_create_on_a_planar_face_of_an_existing_solid(box):
     assert plane["kind"] == "face"
     assert plane["body"] == body.id
     assert plane["index"] == index
-    assert plane["provenance"] is None, "貼った面への参照に由来スロットが無い"
 
 
 def test_sketch_create_rejects_a_non_planar_face(cylinder):

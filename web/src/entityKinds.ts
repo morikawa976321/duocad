@@ -54,7 +54,7 @@ interface EntityKindSpec {
   /** 交点探索用の幾何プリミティブ(`sketchIntersections` が図形間の交点に使う)。同じ図形の区間どうし(長方形の隣り合う辺)は対象にしない(`visualCorners` が持つ)。ベジエは持たない(交点に数値的な求根が要る)。 */
   intersectables?(params: Record<string, number>): IntersectableCurve[]
   /**
-   * 与えた (u,v) をこの図形の輪郭へ落とす(スナップ)。拘束ではない(duocadは拘束ソルバを持たない。`duocad/parameters.py` 冒頭)ので、図形を後から動かしても付いていかない。
+   * 与えた (u,v) をこの図形の輪郭へ落とす(スナップ)。拘束ではない(duocadは拘束ソルバを持たない。`duocad/sketch.py` の `Entity`)ので、図形を後から動かしても付いていかない。
    * `snapToSketchEntity` からクリック(addPoint)と幽霊(hoverPoint)の両方が呼ぶ(片方だけ直すと吸い付く位置と確定結果がずれる)。
    * `resolution` は当たり判定(`sketchEntityAt`)と同じ折れ線の粗さ(`viewport.viewResolution()`)。bezierのように `toPoints` の近似で当たる種別はずれると「見えている線と落ちる場所が違う」になる。
    */

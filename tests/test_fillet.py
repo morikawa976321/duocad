@@ -165,27 +165,6 @@ def test_fillet_is_logged_and_undoable():
     assert kinds_of(doc, body_id) == FILLET_R3_KINDS
 
 
-def test_fillet_shifts_face_indices():
-    """同じ面でも添字は形状変更で変わりうる(実測: 20mm立方体の1辺にr=2で2→7/3→6/6→2)。
-    穴の径変更・追加・ポケット・面取りでは動かなかった —— 散発的に静かに間違う。
-    """
-    doc = Document()
-    body_id = new_box(doc)
-    before = query.describe_shape(doc.get_body(body_id).shape)
-    assert before["face_count"] == 6
-    all_edges = [edge["index"] for edge in query.describe_edges(doc.get_body(body_id).shape)]
-
-    operation = fillet(doc, all_edges[:1], 2.0, body_id=body_id)
-
-    face_map = operation.provenance["face_map"]
-    moved = [
-        (int(old), new)
-        for old, new in face_map.items()
-        if new and int(old) != new[0]
-    ]
-    assert moved, "1面も添字が動かないなら、この実測（および§7の前提）と食い違う"
-
-
 def test_fillet_rejects_an_unknown_edge_index():
     """範囲外の辺の添字は ValueError（黙って無視して「成功」にしない）。"""
     doc = Document()

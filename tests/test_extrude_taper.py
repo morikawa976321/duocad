@@ -262,7 +262,6 @@ def test_taper_is_logged_only_when_set_and_replays():
 
     assert "taper" not in plain.args
     assert tapered.args["taper"] == -5.0
-    assert tapered.provenance["taper"] == -5.0
 
     restored = replay_through_json(document)
     assert [_brep_geometry.volume(body.shape) for body in restored.bodies] == pytest.approx(
@@ -472,8 +471,8 @@ def _top(shape) -> int:
     return index
 
 
-def test_a_solid_face_extrudes_with_taper_and_finds_its_lid():
-    """面の押し出しにテーパーが効かないか、押した面の行き先(`after_face_indices`)を見失う。"""
+def test_a_solid_face_extrudes_with_taper():
+    """面の押し出しにテーパーが効かない。"""
     document = _box_document()
     top = _top(document.get_body("b").shape)
 
@@ -482,7 +481,6 @@ def test_a_solid_face_extrudes_with_taper_and_finds_its_lid():
     shape = document.get_body("b").shape
     assert _brep_geometry.volume(shape) == pytest.approx(8000.0 + _frustum(20.0, 20.0, 5.0, -10.0), rel=REL)
     assert operation.args["taper"] == -10.0
-    assert operation.provenance["after_face_indices"] == [_top(shape)]
     restored = replay_through_json(document, into=_box_document())
     assert _brep_geometry.volume(restored.get_body("b").shape) == pytest.approx(_brep_geometry.volume(shape), rel=REL)
 

@@ -187,14 +187,12 @@ def test_a_face_that_would_vanish_is_refused():
 
 def test_a_fillet_next_to_the_moved_face_follows_it():
     """フィレットを含む形の寸法直し: 丸めに接する面を動かすと、丸めは同じ半径のまま付いてきて、選んでいない平面はずれない。
-    MakeOffset だけでは、接線でつながる面(丸めとその先の前面)まで同じ距離ずらした形を有効な形として返す(実測)。
-    由来では、旧い丸めは `deleted`、作り直した丸めは `new_faces`(旧と新を対応させる根拠を持たない)。"""
+    MakeOffset だけでは、接線でつながる面(丸めとその先の前面)まで同じ距離ずらした形を有効な形として返す(実測)。"""
     doc = Document()
     body_id = _box(doc)
     fillet(doc, [_top_front_edge(doc, body_id)], 5.0, body_id=body_id)
-    (old_round,) = [f["index"] for f in query.describe_faces(doc.get_body(body_id).shape) if f["kind"] == "cylinder_partial"]
 
-    operation = _offset_faces(doc, [_plane_at(doc, body_id, 2, H)], 3.0, body_id)
+    _offset_faces(doc, [_plane_at(doc, body_id, 2, H)], 3.0, body_id)
 
     shape = doc.get_body(body_id).shape
     assert query.volume(shape) == pytest.approx(W * D * (H + 3.0) - (25.0 - 25.0 * math.pi / 4) * W, rel=1e-9)
@@ -203,8 +201,6 @@ def test_a_fillet_next_to_the_moved_face_follows_it():
     assert BRepAdaptor_Surface(_brep_topology.face_of(shape, new_round)).Cylinder().Radius() == pytest.approx(5.0, abs=1e-9)
     for axis, value in ((1, 0.0), (1, D), (0, 0.0), (0, W), (2, 0.0), (2, H + 3.0)):
         _plane_at(doc, body_id, axis, value)  # 前面は y=0 のまま、上面は z=23
-    assert operation.provenance["deleted"] == [old_round]
-    assert operation.provenance["new_faces"] == [new_round]
 
 
 def _full_round_plate(doc: Document) -> str:
@@ -402,28 +398,6 @@ def test_offset_faces_is_logged_undoable_and_redoable():
     assert _volume(doc, body_id) == pytest.approx(W * D * H, rel=1e-9)
     doc.log.redo(doc)
     assert _volume(doc, body_id) == pytest.approx(W * D * (H + 5.0), rel=1e-9)
-
-
-def test_provenance_maps_every_face_one_to_one():
-    """面の由来の記録に載る。位相を変えないので、旧面はすべて新しい面1枚に対応し、消えた面も新しい面も無い。"""
-    doc = Document()
-    body_id = new_box_with_hole(doc, 20.0, 4.0)
-    count = _brep_topology.face_count(doc.get_body(body_id).shape)
-    before = {face["index"]: face for face in query.describe_faces(doc.get_body(body_id).shape)}
-
-    operation = _offset_faces(doc, [_hole(doc, body_id)], -1.0, body_id)
-
-    provenance = operation.provenance
-    assert provenance["deleted"] == []
-    assert provenance["new_faces"] == []
-    assert sorted(new[0] for new in provenance["face_map"].values()) == list(range(1, count + 1))
-    # 並べ替えでも通らないように、対応先の面の種類と向き(穴は穴のまま)まで見る
-    after = {face["index"]: face for face in query.describe_faces(doc.get_body(body_id).shape)}
-    for old, (new,) in provenance["face_map"].items():
-        assert after[new]["kind"] == before[int(old)]["kind"]
-        if before[int(old)]["kind"] == "plane":
-            assert after[new]["normal"] == pytest.approx(before[int(old)]["normal"], abs=1e-9)
-    json.dumps(doc.log.to_json())
 
 
 def test_the_entry_takes_the_faces_from_the_selection():

@@ -57,8 +57,7 @@ def second_body(document: Document) -> str:
 
 def replay_through_json(document: Document, into: Document | None = None) -> Document:
     """操作ログを JSON へ往復させ、**束ねてから再生**した文書を返す(製品が開くときと同じ順。
-    `Session._replace_document` / `OpLog.replay`)。束ねずに再生すると `set_parameter` を含むログは
-    `ValueError` で止まる(`duocad/parameters.py`)。`into` は再生の土台(既定は空の文書)。"""
+    `Session._replace_document` / `OpLog.replay`)。`into` は再生の土台(既定は空の文書)。"""
     restored = Document() if into is None else into
     restored.log = OpLog.from_json(document.log.to_json())
     restored.log.replay(restored)
@@ -72,10 +71,9 @@ def assert_finite_json(text: str) -> None:
 
 def document_state(doc: Document) -> dict:
     """undo 直後の文書と、同じログを再生した文書を `==` で比べるための写し。
-    ボディの並び・名前つきの値の表・図形と反復の `params`(名前つきの値への参照のまま)。"""
+    ボディの並び・図形と反復の `params`。"""
     return {
         "bodies": [(body.id, body.name) for body in doc.bodies],
-        "parameters": dict(doc.parameters),
         "sketches": [
             (
                 sketch.id,

@@ -85,26 +85,6 @@ def test_the_browser_draws_an_ellipse_and_must_send_its_angle(session: Session) 
     assert params == {"cx": 0.0, "cy": 0.0, "width": 20.0, "height": 8.0, "angle": 30.0}
 
 
-def test_entities_carry_parameter_names(session: Session) -> None:
-    """図形は**パラメータ名つき**で届く(`set_parameter` は公開面に無いので、WS の口は無い)。"""
-
-    async def script(send):
-        sketch_id = await _new_sketch(send)
-        added = await send(
-            {"cmd": "add_circle", "sketch_id": sketch_id, "center": [0.0, 0.0], "diameter": 2 * RADIUS, "client_op": 2}
-        )
-        name = added["state"]["sketches"][0]["entities"][0]["refs"]["diameter"]
-        refused = await send({"cmd": "set_parameter", "name": name, "value": 7.5, "client_op": 3})
-        return name, refused
-
-    (diameter_name, refused), clients = browser(session, script)
-
-    assert diameter_name in session.document.parameters, "届いた名前が文書のパラメータに実在しない"
-    assert refused["type"] == "error" and "unknown command" in refused["message"]
-    diameter = session.state_meta()["sketches"][0]["entities"][0]["params"]["diameter"]
-    assert math.isclose(diameter, 2 * RADIUS)
-
-
 def test_undo_removes_one_entity_at_a_time(session: Session) -> None:
     """undo で図形が1つずつ消える(まとめて消えない・スケッチごと飛ばない)。"""
 

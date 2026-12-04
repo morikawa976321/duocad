@@ -9,7 +9,7 @@ from duocad.oplog import verb_handler
 from duocad.server import Session
 from duocad.verbs import move_sketch_entities as move_sketch_entities_verb
 from document_support import install_live_pattern, replay_through_json
-from session_support import SIDE, box as _box, edit_parameter, select as _select, send_one
+from session_support import SIDE, box as _box, select as _select, send_one
 
 from duocad import (
     brep_geometry as _brep_geometry,
@@ -38,13 +38,9 @@ BEZIER = {"x0": 0.0, "y0": 0.0, "cx1": 1.0, "cy1": 2.0, "cx2": 3.0, "cy2": 2.0, 
 
 def _add_bezier(session: Session, sketch_id: str) -> str:
     """ベジエを作るverbは無い(取り込み専用の種別)ので、モデルへ直接置く。"""
-    from duocad import parameters as parameters_mod
-
-    doc = session.document
-    refs = {key: parameters_mod.register_value(doc, value) for key, value in BEZIER.items()}
     entity_id = "entity-bezier-test"
-    sketch.get_sketch(doc, sketch_id).entities.append(
-        sketch.Entity(id=entity_id, kind="bezier", params=refs)
+    sketch.get_sketch(session.document, sketch_id).entities.append(
+        sketch.Entity(id=entity_id, kind="bezier", params=dict(BEZIER))
     )
     return entity_id
 
@@ -225,9 +221,8 @@ def test_a_copy_whose_second_id_collides_adds_nothing(session: Session) -> None:
     first = session.add_circle(session.document.sketches[0].id, [0.0, 0.0], 4.0)["entity_id"]
     second = session.add_circle(sketch_id, [10.0, 0.0], 4.0)["entity_id"]
     before_ids = [entity.id for entity in sketch.get_sketch(session.document, sketch_id).entities]
-    before_parameters = dict(session.document.parameters)
 
-    fresh = "entity-brand-new-000"
+    fresh ="entity-brand-new-000"
     operation = Operation(
         seq=99,
         verb="move_sketch_entities",
@@ -248,7 +243,6 @@ def test_a_copy_whose_second_id_collides_adds_nothing(session: Session) -> None:
 
     after_ids = [entity.id for entity in sketch.get_sketch(session.document, sketch_id).entities]
     assert after_ids == before_ids, f"衝突で落ちたのに図形が増えている(部分更新): {after_ids}"
-    assert session.document.parameters == before_parameters, "名前つきの値だけが増えている"
 
 
 def test_moving_two_entities_moves_both(session: Session) -> None:
@@ -266,18 +260,6 @@ def test_moving_two_entities_moves_both(session: Session) -> None:
     # **1回の呼び出し = ログ1行**(点ごとに分解しない)
     assert session.document.log.entries[-1].verb == "move_sketch_entities"
     assert session.document.log.entries[-2].verb == "add_circle"
-
-
-def test_moving_keeps_the_named_parameter_editable(session: Session) -> None:
-    """名前つきの値の側を書き換えるので、`set_parameter` で後から打ち直せる道が残る。"""
-    sketch_id, entity_id = _line(session)
-    entity = sketch.get_entity(sketch.get_sketch(session.document, sketch_id), entity_id)
-    name = entity.params["x0"]
-    assert isinstance(name, str)
-
-    _select(session, [{"sketch": sketch_id, "entity": entity_id, "point": "x0"}])
-    session.move_sketch_entities(3.0, 0.0)
-    assert session.document.parameters[name] == 3.0
 
 
 def test_a_move_that_would_break_the_shape_is_refused(session: Session) -> None:
@@ -374,13 +356,10 @@ def test_undo_removes_the_copy(session: Session) -> None:
     _select(session, [{"sketch": sketch_id, "entity": entity_id, "point": None}])
     applied = session.move_sketch_entities(0.0, 5.0, copy=True)
     (new_id,) = applied["created"]
-    before_parameters = len(session.document.parameters)
 
     session.undo()
     entities = sketch.get_sketch(session.document, sketch_id).entities
     assert [entity.id for entity in entities] == [entity_id]
-    # **名前つきの値も一緒に消す**(消し忘れると `d1` が増え続ける)
-    assert len(session.document.parameters) == before_parameters - 4
     assert new_id not in {entity.id for entity in entities}
 
 
@@ -410,36 +389,6 @@ def test_the_selection_resets_after_a_sketch_move(session: Session) -> None:
 
     assert session.get_selection()["count"] == 0
     assert _params(session, sketch_id, entity_id)["x0"] == pytest.approx(1.0)
-
-
-def test_a_later_set_parameter_does_not_erase_the_move(session: Session) -> None:
-    """`rebuild()` の値の強制が **move の後まで効かない**ことを固定する。"""
-    sketch_id, entity_id = _line(session)
-    entity = sketch.get_entity(sketch.get_sketch(session.document, sketch_id), entity_id)
-    x0_name = entity.params["x0"]
-    y1_name = entity.params["y1"]
-
-    edit_parameter(session, x0_name, 1.0)        # 先に x0 を打ち直す
-    _select(session, [{"sketch": sketch_id, "entity": entity_id, "point": "x0"}])
-    session.move_sketch_entities(2.0, 0.0)       # その x0 を move で動かす
-    edit_parameter(session, y1_name, 5.0)        # 別の値を打ち直す -> rebuild が走る
-
-    moved = _params(session, sketch_id, entity_id)
-    assert moved["x0"] == pytest.approx(3.0), "move が rebuild で消えている"
-    assert moved["y1"] == pytest.approx(5.0)
-
-
-def test_set_parameter_still_wins_when_it_comes_last(session: Session) -> None:
-    """逆順(move -> set_parameter)なら `set_parameter` の絶対値が最終値になる(既存の意味)。"""
-    sketch_id, entity_id = _line(session)
-    entity = sketch.get_entity(sketch.get_sketch(session.document, sketch_id), entity_id)
-    x0_name = entity.params["x0"]
-
-    _select(session, [{"sketch": sketch_id, "entity": entity_id, "point": "x0"}])
-    session.move_sketch_entities(2.0, 0.0)
-    edit_parameter(session, x0_name, 7.0)
-
-    assert _params(session, sketch_id, entity_id)["x0"] == pytest.approx(7.0)
 
 
 def test_moving_a_body_from_a_face_selection(session: Session) -> None:
@@ -1072,9 +1021,7 @@ def test_a_whole_rectangle_can_be_rotated(session: Session) -> None:
 def test_rotating_a_rectangle_from_a_log_without_angle(session: Session) -> None:
     """`angle` を持たない時代のログから再生した長方形も、まるごと回せる。
 
-    落ちたら、旧文書の長方形(`params` が4個)へ `angle` を書き戻す道が無い ——
-    **再生時に埋めてはいけない**(`d<n>` の割り当てがずれて旧ログの `set_parameter` が
-    別の値を指す)ので、書き戻す側で登録する必要がある。
+    落ちたら、旧文書の長方形(`params` が4個)へ `angle` を書き足す道が無い。
     """
     document = session.document
     sketch_id = sketch.sketch_create(document, "XY")
@@ -1102,11 +1049,11 @@ def test_rotating_a_rectangle_from_a_log_without_angle(session: Session) -> None
 
     after = sketch.entity_params(document, sketch_id, entity_id)
     assert after["angle"] == pytest.approx(30.0)
-    assert isinstance(entity.params["angle"], str), "書き足した angle も名前つきの値であること"
+    assert entity.params["angle"] == pytest.approx(30.0)
 
 
 def test_rotating_a_whole_rectangle_is_undoable(session: Session) -> None:
-    """回転の undo は「逆向きに同じ角度」で元の `params` へ戻る(名前つき寸法も同じ)。"""
+    """回転の undo は「逆向きに同じ角度」で元の `params` へ戻る。"""
     sketch_id = session.sketch_create("XY")["sketch_id"]
     entity_id = session.add_rectangle(sketch_id, [2.0, 3.0], 10.0, 4.0, 15.0)["entity_id"]
     before = _params(session, sketch_id, entity_id)
