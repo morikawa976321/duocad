@@ -45,7 +45,6 @@ def fillet(
         VERB_FILLET,
         {"edges": edge_list, "radius": stored_radius, "body_id": body.id},
     )
-    operation.provenance = result["provenance"]
     remember(doc, body.id, operation.seq, previous_shape)
     return operation
 

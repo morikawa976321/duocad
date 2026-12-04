@@ -11,10 +11,9 @@ kernelに無い)。参照を控えて戻すだけで巻き戻せ、深いコピ�
 戻さないもの(意図的):
 
 - `duocad.verbs._common.SNAPSHOTS` の undo用スナップショット。同一seqの再適用しか起こさない
-  verb(`fillet` / `chamfer` / `extrude`)なら確定時に正しい値で上書きされる。
-  `set_parameter` のように `parameters.rebuild` が操作ログを頭から再生するverbは、過去のseqの
-  スナップショットを別の値で作り直すため、中断したプレビューの形状が後の実undoで復元されうる。
-  **`PREVIEWABLE_VERBS` に再生系のverbを足すときは、ここも一緒に戻すこと。**
+  verb(`fillet` / `chamfer` / `extrude`)なら確定時に正しい値で上書きされる。操作ログを頭から再生して
+  過去のseqのスナップショットを作り直すverbは、中断したプレビューの形状を後の実undoで復元しうる。
+  **`PREVIEWABLE_VERBS` にそういうverbを足すときは、ここも一緒に戻すこと。**
 - `Session` 側のキャッシュ(版・テセレーション・`_applied_count`)。`Session.preview` の責務。
 """
 from __future__ import annotations
@@ -48,7 +47,6 @@ def _snapshot(doc: Document) -> dict:
             for body in doc.bodies
         ],
         "sketches": copy.deepcopy(doc.sketches),
-        "parameters": copy.deepcopy(doc.parameters),
         "log": doc.log._snapshot(),
         "selection_items": list(doc.selection.items),
     }
@@ -66,8 +64,6 @@ def _restore(doc: Document, snapshot: dict) -> None:
         body.kind = kind
         body.mesh = mesh
     doc.sketches[:] = snapshot["sketches"]
-    doc.parameters.clear()
-    doc.parameters.update(snapshot["parameters"])
     doc.log._restore(snapshot["log"])
     doc.selection.items = snapshot["selection_items"]
 
@@ -78,7 +74,7 @@ def fork(doc: Document, copy_shape: Callable[[Any], Any]) -> Tuple[Document, Lis
     `speculative` が文書そのものを書き換えて戻すのに対し、こちらは元の文書に一切触らない(イベントループは写しの計算中も
     元の文書で要求を捌き続ける。issue #168)。ボディの形は `copy_shape` で深く写す: 同じ `TShape` を2つのスレッドが
     使うと、三角形分割の書き換え(`kernel.tessellate`)が競合する。巻き戻しの対象と同じもの(`_snapshot`)を写す
-    (スケッチ・パラメータ・選択・操作ログ)。形状最適化の条件は写すだけ(投機的に変える verb は無い)。
+    (スケッチ・選択・操作ログ)。形状最適化の条件は写すだけ(投機的に変える verb は無い)。
     """
     twin = Document()
     pairs: List[Tuple[Any, Any]] = []
@@ -89,7 +85,6 @@ def fork(doc: Document, copy_shape: Callable[[Any], Any]) -> Tuple[Document, Lis
             pairs.append((body.shape, shape))
         twin.bodies.append(dataclasses.replace(body, shape=shape))
     twin.sketches[:] = copy.deepcopy(doc.sketches)
-    twin.parameters.update(copy.deepcopy(doc.parameters))
     twin.log._restore(doc.log._snapshot())
     twin.selection.items = list(doc.selection.items)
     twin.optimize = copy.deepcopy(doc.optimize)

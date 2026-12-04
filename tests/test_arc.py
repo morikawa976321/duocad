@@ -7,8 +7,7 @@
 期待値の出どころ —— 半円(半径5mm・180°)と弦の線分で閉じた領域を法線方向へ3mm押し出した実測:
 
 `add_arc(doc, sketch_id, center, radius, start_deg, end_deg)` は**中心・半径・角度**で持つ。
-3点(始点・中点・終点)で受け取ると、円弧だけが「数値を持たない図形」になり `set_parameter` の
-外側へ落ちる。`params` のキーは `cx` / `cy` / `radius` / `start_deg` / `end_deg` で、角度は
+`params` のキーは `cx` / `cy` / `radius` / `start_deg` / `end_deg` で、角度は
 **度**・反時計回り・スケッチ平面のX軸から測る。
 """
 from __future__ import annotations
@@ -19,7 +18,6 @@ import pytest
 
 from duocad import query
 from duocad.document import Document
-from duocad.parameters import set_parameter
 from duocad.region import region_ref, regions
 from duocad.sketch import add_arc, add_line, base_plane, entity_params, get_sketch, sketch_create
 from duocad.verbs import extrude
@@ -42,8 +40,8 @@ def half_disc_sketch(doc: Document) -> str:
     return sketch_id
 
 
-def test_add_arc_stores_named_numbers():
-    """円弧は**中心・半径・角度**を名前つきの数値として持つ(3点で持つと `set_parameter` の外側へ落ちる)。"""
+def test_add_arc_stores_center_radius_and_angles():
+    """円弧は**中心・半径・角度**の数値で持つ。"""
     doc = Document()
     sketch_id = sketch_create(doc, base_plane("XY"))
 
@@ -54,19 +52,6 @@ def test_add_arc_stores_named_numbers():
     assert params["cx"] == 1.0 and params["cy"] == 2.0
     assert params["radius"] == ARC_RADIUS
     assert params["start_deg"] == ARC_START_DEG and params["end_deg"] == ARC_END_DEG
-
-
-def test_arc_radius_can_be_edited_afterwards():
-    """**半径・角度を後から編集できる**こと（これが3点で持たない理由そのもの）。"""
-    doc = Document()
-    sketch_id = sketch_create(doc, base_plane("XY"))
-    entity_id = add_arc(doc, sketch_id, (0.0, 0.0), ARC_RADIUS, ARC_START_DEG, ARC_END_DEG)
-    name = get_sketch(doc, sketch_id).entities[0].params["radius"]
-    assert isinstance(name, str), "M3の規律どおり、値ではなく名前つきの値への参照を持つ"
-
-    set_parameter(doc, name, 8.0)
-
-    assert entity_params(doc, sketch_id, entity_id)["radius"] == 8.0
 
 
 @pytest.mark.parametrize(

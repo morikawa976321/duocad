@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from duocad import parameters, query, selection
+from duocad import query, selection
 from duocad.document import Document
 from duocad.region import region_ref, regions
 from duocad.server import Session
@@ -14,7 +14,7 @@ from document_support import replay_through_json
 
 def _params(document: Document, sketch_id: str, entity_id: str) -> dict:
     entity = next(item for item in get_sketch(document, sketch_id).entities if item.id == entity_id)
-    return parameters.resolve_all(document, entity.params)
+    return dict(entity.params)
 
 
 def _point_ref(sketch_id: str, entity_id: str) -> dict:
@@ -81,7 +81,7 @@ def test_a_point_moves_rotates_and_mirrors_like_other_shapes():
     mirror_sketch_entities(document, [_point_ref(sketch_id, point)], {"sketch": sketch_id, "entity": axis})
     copies = [entity for entity in get_sketch(document, sketch_id).entities if entity.kind == "point" and entity.id != point]
     assert len(copies) == 1
-    assert parameters.resolve_all(document, copies[0].params) == pytest.approx({"cx": 2.0, "cy": 11.0})
+    assert dict(copies[0].params) == pytest.approx({"cx": 2.0, "cy": 11.0})
 
 
 def test_patterns_copy_a_point_as_independent_points():

@@ -66,7 +66,7 @@ export function refKind(ref: SelectionRef): SelectableKind {
  * | body | `body:<body>` —— **添字を見ない**(Bodyは他のBodyの部分形状ではない) |
  * | face / edge / vertex | `<kind>:<body>:<index>` |
  *
- * `provenance` は鍵に入れない(コアの `ref_key` が見ていない)。点は `p` を付けて書く(素で並べると `point: null` と空文字の点名が同じ鍵になる)。
+ * 表に無いキーは鍵に入れない(コアの `ref_key` と同じ)。点は `p` を付けて書く(素で並べると `point: null` と空文字の点名が同じ鍵になる)。
  */
 export function refKey(ref: SelectionRef): string {
   const kind = refKind(ref)

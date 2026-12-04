@@ -10,7 +10,7 @@ from duocad.oplog import OpLog
 
 
 def test_to_json_emits_actual_json_with_the_logged_fields():
-    """to_json()の出力は本物のJSONで、各操作のseq/verb/args/provenanceが読める形で入る
+    """to_json()の出力は本物のJSONで、各操作のseq/verb/argsが読める形で入る
     (保存形式はJSON。SQLiteもpickleもrepr+evalも不可。docs/DESIGN_DECISIONS.md「技術選定の根拠」 —
     gitで差分が読める・AIが全履歴を読める、が理由なので「往復すれば何でもよい」ではない)。"""
     log = OpLog()
@@ -22,11 +22,11 @@ def test_to_json_emits_actual_json_with_the_logged_fields():
     assert ops[0]["seq"] == 1
     assert ops[0]["verb"] == "import_step"
     assert ops[0]["args"] == {"path": "x.step", "body_id": "b1"}
-    assert ops[0]["provenance"] is None
+    assert set(ops[0]) == {"seq", "verb", "args"}
 
 
 def test_to_json_from_json_roundtrip_matches_exactly():
-    """to_json()→from_json()の往復でログの内容(seq/verb/args/provenance)が完全一致する
+    """to_json()→from_json()の往復でログの内容(seq/verb/args)が完全一致する
     (保存形式はJSON。SQLiteは使わない)。"""
     log = OpLog()
     log.append("import_step", {"path": "x.step", "body_id": "b1"})
@@ -88,3 +88,17 @@ def test_from_json_refuses_a_future_format_version():
 
     with pytest.raises(ValueError):
         OpLog.from_json(future)
+
+
+def test_a_log_that_contains_set_parameter_is_refused():
+    """落ちたら、名前つきの値を書き換えた履歴を含むログが黙って開かれ、持っていない値を指す形で再生される。"""
+    payload = {
+        "version": 3,
+        "operations": [
+            {"seq": 1, "verb": "sketch_create", "args": {"sketch_id": "sketch-a", "plane": {"kind": "base", "name": "XY"}, "number": 1}},
+            {"seq": 2, "verb": "set_parameter", "args": {"name": "d1", "value": 2.0, "previous": 1.0}},
+        ],
+    }
+
+    with pytest.raises(ValueError, match="set_parameter"):
+        OpLog.from_payload(payload)

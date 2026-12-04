@@ -152,7 +152,6 @@ def canned(name: str, arguments: dict) -> dict:
                 for index in range(1, 7)
             ],
             "sketches": [],
-            "parameters": [],
         }
     if name == "describe_shape":
         return {

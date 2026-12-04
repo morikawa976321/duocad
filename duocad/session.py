@@ -1399,8 +1399,6 @@ class Session:
                 restored = None
         if document is None:
             document = Document()
-            # 束ねてから再生する(逆だと `set_parameter` を含むログで落ちる。パラメータの再生は `document.log` を頭から読むので、
-            # 再生中の文書が自分のログを持っていないと成立しない。`parameters.rebuild` が理由つきで拒否する)。
             document.log = log
             started = time.perf_counter()
             log.replay(document)
@@ -1439,7 +1437,6 @@ class Session:
         document.log = log
         document.bodies.extend(restored.bodies)
         document.sketches.extend(restored.sketches)
-        document.parameters.update(restored.parameters)
         vars(document.optimize).update(restored.optimize)
         for kind, number in restored.numbering.items():
             log.note_number(kind, number)

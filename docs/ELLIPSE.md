@@ -33,9 +33,8 @@
 ## 保存形式（version 3）
 
 円の `params` は `cx` / `cy` / `diameter`。**version 2 のファイルは読むときに直径へ写す**（`duocad/oplog_upgrade.py`）。
-キーの位置は変えない —— `register_all` はキーの順に `d<n>` を振るので、位置を動かすと以後の名前がずれる。
-円が記録される操作は `add_circle`・`import_svg`・`envelope_regions`・`delete` / `delete_items` の退避で、どれも変換の対象。
-`set_parameter` を含む version 2 のファイルは断る（その名前つきの値が円の半径かは再生しないと分からない。`set_parameter` は画面にも MCP にも出していない）。
+キーの位置は変えない。円が記録される操作は `add_circle`・`import_svg`・`envelope_regions`・`delete` / `delete_items` の退避で、
+どれも変換の対象。`set_parameter` を含むファイルは版を問わず断る（`set_parameter` は廃止した。issue #329）。
 
 ファイルを書き換えるのは `tools/upgrade_models.py <models フォルダ> --write`（元を `<名前>.json.v2.bak` に残す）。
 **書き換えたファイルは古い duocad（安定版の更新前）では開けない**（「未知の保存形式 version 3」）。開くだけなら書き換えは要らず、次の自動保存で version 3 になる。

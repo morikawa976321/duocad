@@ -6,11 +6,8 @@
 `regions(doc, sketch_id)` の `index` は**1始まり**の連番で、**列挙順は同じスケッチに対して
 安定**であること(選択集合が添字で領域を指すため)。
 
-**注意**: パラメータを編集すると領域は分裂・合体・消失しうる。押し出していた領域が**消えた**
-場合は再生時に `ValueError` で止まる(`parameters.set_parameter` が担う)。面積順が入れ替わった
-だけの場合は添字が残ったまま**指す領域が別物にすり替わり**、検出できず新しい方へ適用される
-(正当な編集でも面積順は入れ替わるので、一律に失敗へするとパラメータ追随を潰す)。
-解くには `RegionRef.provenance` を実際に埋める必要があるが未着手。
+**添字は列挙した時点の領域を指す**。図形が変われば領域は分裂・合体・消失し、並びも入れ替わる。前の値を変えて
+後ろの形を作り直す機能は作らない(docs/DESIGN_DECISIONS.md「範囲外」)ので、添字を追いかける仕組みも持たない。
 """
 from __future__ import annotations
 
@@ -21,7 +18,6 @@ from dataclasses import dataclass
 from typing import Any, Callable, List, Optional
 
 from . import kernel, kernel_sketch
-from . import parameters
 from .document import Document
 from .sketch import SketchId, circular_pattern_step, entity_kind_ops, get_sketch
 
@@ -37,22 +33,19 @@ class Region:
 
 @dataclass
 class RegionRef:
-    """領域への参照(`{ sketch, index, provenance }`)。
+    """領域への参照(`{ sketch, index }`)。
 
-    `provenance` は**空スロット**(値は None でよく、スロットの存在自体が契約)。
     操作ログの `args` には `to_dict()` の形(素のdict)で入れる(`OpLog.to_json()` のため)。
     """
 
     sketch: SketchId
     index: int
-    provenance: Optional[Any] = None
 
     def to_dict(self) -> dict:
         """JSON化できる素のdictへ(操作ログの `selection` / `args` に入れる形)。"""
         return {
             "sketch": self.sketch,
             "index": int(self.index),
-            "provenance": self.provenance,
         }
 
     @classmethod
@@ -61,7 +54,6 @@ class RegionRef:
         return cls(
             sketch=data["sketch"],
             index=int(data["index"]),
-            provenance=data.get("provenance"),
         )
 
 
@@ -107,23 +99,23 @@ def expanded_entities(doc: Document, sketch_id: SketchId) -> List[dict]:
     for entity in sketch.entities:
         if entity.id in patterned:
             continue
-        resolved = parameters.resolve_all(doc, entity.params)
+        resolved = dict(entity.params)
         entities.append({"kind": entity.kind, "params": resolved})
 
     by_id = {entity.id: entity for entity in sketch.entities}
     for pattern in sketch.patterns:
         if pattern.kind == "circular":
-            cx = parameters.resolve(doc, pattern.params["cx"])
-            cy = parameters.resolve(doc, pattern.params["cy"])
-            count = int(parameters.resolve(doc, pattern.params["count"]))
-            total_angle = parameters.resolve(doc, pattern.params["total_angle"])
+            cx = pattern.params["cx"]
+            cy = pattern.params["cy"]
+            count = int(pattern.params["count"])
+            total_angle = pattern.params["total_angle"]
             rotate_copies = bool(pattern.options.get("rotate_copies", True))
             step = circular_pattern_step(count, total_angle)
             for source_id in pattern.sources:
                 entity = by_id.get(source_id)
                 if entity is None:  # 元が消えている(docstring)
                     continue
-                base = parameters.resolve_all(doc, entity.params)
+                base = dict(entity.params)
                 for i in range(count):
                     angle = i * step
                     entities.append({
@@ -134,15 +126,15 @@ def expanded_entities(doc: Document, sketch_id: SketchId) -> List[dict]:
                     })
             continue
 
-        dx = parameters.resolve(doc, pattern.params["dx"])
-        dy = parameters.resolve(doc, pattern.params["dy"])
-        nx = int(parameters.resolve(doc, pattern.params["nx"]))
-        ny = int(parameters.resolve(doc, pattern.params["ny"]))
+        dx = pattern.params["dx"]
+        dy = pattern.params["dy"]
+        nx = int(pattern.params["nx"])
+        ny = int(pattern.params["ny"])
         for source_id in pattern.sources:
             entity = by_id.get(source_id)
             if entity is None:  # 元が消えている(docstring)
                 continue
-            base = parameters.resolve_all(doc, entity.params)
+            base = dict(entity.params)
             for j in range(ny):
                 for i in range(nx):
                     entities.append(

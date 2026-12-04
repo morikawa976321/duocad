@@ -43,7 +43,7 @@ def test_an_unknown_datum_name_is_refused_without_changing_the_selection(session
     _select(session, [{"datum": "X"}])
     with pytest.raises(ValueError, match="unknown datum"):
         session.modify_selection([{"datum": "W"}], [])
-    assert session.get_selection()["items"] == [{"datum": "X", "provenance": None}]
+    assert session.get_selection()["items"] == [{"datum": "X"}]
 
 
 def test_a_selected_datum_is_toggled_like_any_other_item(session: Session) -> None:

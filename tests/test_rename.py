@@ -1,11 +1,11 @@
-"""verb `rename`。落ちたら、名前が undo/redo・保存・パラメータの再生で失われるか、不正な名前がログに載る。"""
+"""verb `rename`。落ちたら、名前が undo/redo・保存・再生で失われるか、不正な名前がログに載る。"""
 from __future__ import annotations
 
 import pytest
 
 from duocad.server import Session
 from duocad.verbs import rename
-from session_support import box, edit_parameter
+from session_support import box
 
 
 def test_body_and_sketch_rename_undo_redo(session: Session) -> None:
@@ -23,16 +23,11 @@ def test_body_and_sketch_rename_undo_redo(session: Session) -> None:
     assert body.name == "ブラケット"
 
 
-def test_the_name_survives_save_reopen_and_a_parameter_rebuild(session: Session) -> None:
-    body, sketch_id = box(session)
-    session.add_circle(sketch_id, [5.0, 5.0], 4.0)
+def test_the_name_survives_save_and_reopen(session: Session) -> None:
+    body, _ = box(session)
     session.rename(body.id, "台座")
     session.save_document("renamed.json")
     session.open_document("renamed.json")
-    assert session.document.bodies[0].name == "台座"
-
-    diameter = next(name for name, value in session.document.parameters.items() if value == 4.0)
-    edit_parameter(session, diameter, 6.0)
     assert session.document.bodies[0].name == "台座"
 
 

@@ -63,35 +63,26 @@ def test_extruding_two_adjacent_regions_as_new_gives_one_box():
     found = regions(document, sketch_id)
     assert len(found) == 2
 
-    operation = extrude(document, [region_ref(sketch_id, region.index) for region in found], HEIGHT, mode="new")
+    extrude(document, [region_ref(sketch_id, region.index) for region in found], HEIGHT, mode="new")
 
     body = document.bodies[-1]
     assert body is not None
     assert _counts(body.shape) == (6, 12)
     assert math.isclose(query.volume(body.shape), MERGED_VOLUME, rel_tol=1e-9)
-    assert operation.provenance["unified"] is True
-    assert operation.provenance["face_map"] == {}
-    assert operation.provenance["new_faces"] == [1, 2, 3, 4, 5, 6]
 
 
-def test_joining_a_region_next_to_a_body_merges_the_faces_and_maps_them():
-    """join の継ぎ目も消え、由来は旧ボディの面を統合後の面へ張る(継ぎ目の面だけが消える)。"""
+def test_joining_a_region_next_to_a_body_merges_the_faces():
+    """join の継ぎ目も消え、隣り合う面が1枚にまとまる。"""
     document = Document()
     document.add_body(Body(id="box", name="box", kind="solid", shape=_box(0.0)))
-    old_top = _face_index(document.get_body("box").shape, (0, 0, 1), (5, 5, HEIGHT))
-    old_seam = _face_index(document.get_body("box").shape, (1, 0, 0), (SIDE, 5, HEIGHT / 2))
     sketch_id = sketch_create(document, "XY")
     add_rectangle(document, sketch_id, (SIDE, 0.0), SIDE, SIDE)
     found = regions(document, sketch_id)
 
-    operation = extrude(document, [region_ref(sketch_id, found[0].index)], HEIGHT, mode="join", body_id="box")
+    extrude(document, [region_ref(sketch_id, found[0].index)], HEIGHT, mode="join", body_id="box")
 
     shape = document.get_body("box").shape
     assert _counts(shape) == (6, 12)
-    provenance = operation.provenance
-    assert provenance["unified"] is True
-    assert provenance["deleted"] == [old_seam]
-    assert provenance["face_map"][str(old_top)] == [_face_index(shape, (0, 0, 1), (10, 5, HEIGHT))]
 
 
 def test_a_single_prism_as_new_is_not_merged():
@@ -105,27 +96,22 @@ def test_a_single_prism_as_new_is_not_merged():
     found = regions(document, sketch_id)
     assert len(found) == 1
 
-    operation = extrude(document, [region_ref(sketch_id, found[0].index)], HEIGHT, mode="new")
+    extrude(document, [region_ref(sketch_id, found[0].index)], HEIGHT, mode="new")
 
     assert _brep_topology.face_count(document.bodies[-1].shape) == 7
-    assert operation.provenance["unified"] is False
 
 
-def test_union_of_adjacent_bodies_gives_one_box_and_maps_the_target_faces():
-    """落ちたら `boolean_bodies` の union が統合していないか、由来を張れていない。"""
+def test_union_of_adjacent_bodies_gives_one_box():
+    """落ちたら `boolean_bodies` の union が統合していない。"""
     document = Document()
     document.add_body(Body(id="left", name="left", kind="solid", shape=_box(0.0)))
     document.add_body(Body(id="right", name="right", kind="solid", shape=_box(SIDE)))
-    old_seam = _face_index(document.get_body("left").shape, (1, 0, 0), (SIDE, 5, HEIGHT / 2))
 
-    operation = boolean_body(document, {"body": "left", "kind": "face", "index": 1}, ["right"], "union")
+    boolean_body(document, {"body": "left", "kind": "face", "index": 1}, ["right"], "union")
 
     shape = document.get_body("left").shape
     assert _counts(shape) == (6, 12)
     assert math.isclose(query.volume(shape), MERGED_VOLUME, rel_tol=1e-9)
-    assert operation.provenance["unified"] is True
-    assert operation.provenance["deleted"] == [old_seam]
-    assert all(operation.provenance["face_map"][key] for key in operation.provenance["face_map"] if key != str(old_seam))
 
 
 @pytest.mark.parametrize(
@@ -163,8 +149,7 @@ def test_extruding_two_coplanar_faces_as_new_gives_one_box():
     shape = document.get_body("split").shape
     tops = [_face_index(shape, (0, 0, 1), (5, 5, HEIGHT)), _face_index(shape, (0, 0, 1), (15, 5, HEIGHT))]
 
-    operation = extrude_faces(document, [{"body": "split", "index": index} for index in tops], 3.0, mode="new")
+    extrude_faces(document, [{"body": "split", "index": index} for index in tops], 3.0, mode="new")
 
     created = next(body for body in document.bodies if body.id != "split")
     assert _counts(created.shape) == (6, 12)
-    assert operation.provenance["unified"] is True

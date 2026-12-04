@@ -23,20 +23,14 @@ undo の仕組みが対象によって別物になる
 
 - **ボディ** … `TopoDS_Shape` はJSONにできないので、`_common.SNAPSHOTS` へ **`Body` オブジェクトそのもの**
   を退避する(`fillet` と同じ表・同じ規律)。並び順も一緒に控える。
-- **スケッチ(入れ物ごと)** … 平面(焼き付けた姿勢ごと)・図形・反復・名前つきの値・名前を args に全部
-  控え、undo は args だけで作り直す。**平面は `resolve_plane` で解き直さない**(貼った面がその後の
-  面取り・フィレットで添字を変えていると、別の面へ貼り直す/失敗する)。名前つきの値は名前ごと直に
-  戻す(1つのスケッチの中で図形と反復の登録順が時間軸で混ざるので `register_value` し直せない)。
-  undo は削除の直後へ戻るので控えた名前は必ず空いており、空いていなければバグなので例外にする。
-- **スケッチ図形** … `kind` と解決済みの生の数値を args へ積めば足りる。`sketch._do_add_entity` /
-  `_undo_add_entity` のちょうど鏡像で、削除の do は「追加の undo」、削除の undo は「追加の do」。
-  消す側は **`sketch.remove_entities` を通す**(名前つきの値を手放す。直接外すと `d1 d2 …` の連番が
-  飛び、保存して再生したとき `set_parameter` の記録した名前が別の値を指す)。
+- **スケッチ(入れ物ごと)** … 平面(焼き付けた姿勢ごと)・図形・反復・名前を args に全部控え、undo は args だけで
+  作り直す。**平面は `resolve_plane` で解き直さない**(貼った面がその後の面取り・フィレットで添字を変えていると、
+  別の面へ貼り直す/失敗する)。
+- **スケッチ図形** … `kind` と数値を args へ積めば足りる。`sketch._do_add_entity` / `_undo_add_entity` のちょうど
+  鏡像で、削除の do は「追加の undo」、削除の undo は「追加の do」。
 
-**素の数値のまま持つ図形がある**(`import_svg` の取り込んだベジエ)。undo でそれを `register_value` へ
-通すとロゴ1枚で数千個の `d1` が生えるので、どの鍵が名前つきだったかを `named` に、その名前を `names` に
-控えて元と同じ形・同じ名前で戻す。`register_value` で振り直すと、先に別の削除が低い番号を空けているとき
-元と別の名前を取り、ログの再生と食い違う(以後のスケッチ復元が「名前が使用中」で止まる)。
+**名前つきの寸法値を廃止する前に保存したファイルの退避**は、図形の `named` / `names`(読まない。`params` が数値を
+持つ)と、スケッチの図形・反復の `refs`(名前)と `values`(名前 -> 数値)を持つ。後者は `_recorded_params` が数値へ戻す。
 
 --------------------------------------------------------------------------------------
 やらないこと(意図的な線引き)
@@ -57,7 +51,6 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Sequence
 
-from .. import parameters
 from ..document import Document
 from ..oplog import Operation, register_verb
 from .. import selection
@@ -76,18 +69,13 @@ _SNAPSHOT_KEY = "delete:removed"
 
 def _entity_snapshots(doc: Document, entities: Sequence[dict]) -> List[dict]:
     """消す図形をJSON安全な値だけで記録する(undoはこの記録だけから作り直す)。
-
-    `params` は解決済みの数値。`named` は名前つきの値を持っていた鍵(取り込んだベジエは空)で、`names` は
-    その鍵ごとの元の名前(`d3` 等)。undo は名前ごと直に戻す(`register_value` の「最小の空き番号」は、先に
-    別の削除が低い番号を空けていると元と別の名前を取る)。`names` を持たない旧ログの undo だけは、
-    `named` の鍵を `register_value` で登録し直す。存在しないスケッチ・図形は KeyError(文書は変わらない)。
+    存在しないスケッチ・図形は KeyError(文書は変わらない)。
     """
     specs: List[dict] = []
     for ref in entities:
         sketch_id = ref["sketch"]
         sketch = get_sketch(doc, sketch_id)
         entity = get_entity(sketch, ref["entity"])
-        names = {key: value for key, value in entity.params.items() if isinstance(value, str)}
         specs.append(
             {
                 "sketch_id": sketch_id,
@@ -95,9 +83,7 @@ def _entity_snapshots(doc: Document, entities: Sequence[dict]) -> List[dict]:
                 "kind": entity.kind,
                 # undoで元の位置へ差し戻すための並びの位置。
                 "index": sketch.entities.index(entity),
-                "params": parameters.resolve_all(doc, entity.params),
-                "named": list(names),
-                "names": names,
+                "params": dict(entity.params),
             }
         )
     return specs
@@ -108,20 +94,8 @@ def _sketch_snapshots(doc: Document, sketch_ids: Sequence[str]) -> List[dict]:
     specs: List[dict] = []
     for sketch_id in sketch_ids:
         target = get_sketch(doc, sketch_id)
-        values: Dict[str, float] = {}
-
-        def refs_of(params: Dict[str, Any]) -> Dict[str, Any]:
-            refs: Dict[str, Any] = {}
-            for key, ref in params.items():
-                if isinstance(ref, str):
-                    values[ref] = float(doc.parameters[ref])
-                    refs[key] = ref
-                else:
-                    refs[key] = float(ref)
-            return refs
-
         entities = [
-            {"entity_id": entity.id, "kind": entity.kind, "refs": refs_of(entity.params)}
+            {"entity_id": entity.id, "kind": entity.kind, "params": dict(entity.params)}
             for entity in target.entities
         ]
         patterns = [
@@ -129,7 +103,7 @@ def _sketch_snapshots(doc: Document, sketch_ids: Sequence[str]) -> List[dict]:
                 "pattern_id": pattern.id,
                 "kind": pattern.kind,
                 "sources": list(pattern.sources),
-                "refs": refs_of(pattern.params),
+                "params": dict(pattern.params),
                 "options": copy.deepcopy(pattern.options),
             }
             for pattern in target.patterns
@@ -143,7 +117,6 @@ def _sketch_snapshots(doc: Document, sketch_ids: Sequence[str]) -> List[dict]:
                 "plane": copy.deepcopy(target.plane),
                 "entities": entities,
                 "patterns": patterns,
-                "values": values,
             }
         )
     return specs
@@ -224,18 +197,12 @@ def _remove(
     entity_specs: Sequence[dict],
     sketch_ids: Sequence[str],
 ) -> Dict[str, Any]:
-    """実際に消す(ログには触らない)。戻り値がボディのundo用の退避。スケッチは名前つきの値を手放してから外す
-    (忘れると `d1 d2 …` の連番が飛ぶ)。"""
+    """実際に消す(ログには触らない)。戻り値がボディのundo用の退避。"""
     removed = detach_bodies(document, list(body_ids))
     for spec in entity_specs:
         remove_entities(document, [spec["entity_id"]], sketch_id=spec["sketch_id"])
     for sketch_id in sketch_ids:
-        target = get_sketch(document, sketch_id)
-        for entity in target.entities:
-            parameters.release_param_refs(document, entity.params)
-        for pattern in target.patterns:
-            parameters.release_param_refs(document, pattern.params)
-        document.sketches.remove(target)
+        document.sketches.remove(get_sketch(document, sketch_id))
     return removed
 
 
@@ -283,66 +250,50 @@ def _undo_delete(document: Document, operation: Operation) -> None:
 def _require_restorable(
     document: Document, sketch_specs: Sequence[dict], entity_specs: Sequence[dict]
 ) -> None:
-    """undo で戻すスケッチ・図形の ID と名前が衝突しないことを、文書を変える前に確かめる(衝突は ValueError)。"""
+    """undo で戻すスケッチ・図形の ID が衝突しないことを、文書を変える前に確かめる(衝突は ValueError)。"""
     sketch_ids = {sketch.id for sketch in document.sketches}
-    claimed: set = set(document.parameters)
     for spec in sketch_specs:
         sketch_id = spec["sketch_id"]
         if sketch_id in sketch_ids:
             raise ValueError(f"sketch id already exists: {sketch_id!r}")
         sketch_ids.add(sketch_id)
-        taken = [name for name in spec["values"] if name in claimed]
-        if taken:
-            raise ValueError(f"parameter names still in use when restoring sketch {sketch_id!r}: {taken!r}")
-        claimed.update(spec["values"])
     for spec in entity_specs:
         sketch = get_sketch(document, spec["sketch_id"])
         entity_id = spec["entity_id"]
         if any(entity.id == entity_id for entity in sketch.entities):
             raise ValueError(f"entity id already exists: {entity_id!r}")
-        taken = [name for name in (spec.get("names") or {}).values() if name in claimed]
-        if taken:
-            raise ValueError(f"parameter names still in use when restoring entity {entity_id!r}: {taken!r}")
-        claimed.update((spec.get("names") or {}).values())
 
 
 def _restore_entity(document: Document, spec: dict) -> None:
-    """undo: `_entity_snapshots` の1件から図形を戻す。名前つきの値は元の名前ごと直に戻す(`names` が無い旧ログだけ
-    `register_value` で登録し直す)。"""
+    """undo: `_entity_snapshots` の1件から図形を戻す。"""
     sketch = get_sketch(document, spec["sketch_id"])
-    names = spec.get("names")
-    named = set(spec.get("named") or ())
-    refs: Dict[str, Any] = {}
-    for key, value in spec["params"].items():
-        if names is not None and key in names:
-            document.parameters[names[key]] = float(value)
-            refs[key] = names[key]
-        elif key in named:
-            refs[key] = parameters.register_value(document, float(value))
-        else:
-            refs[key] = float(value)
     sketch.entities.insert(
-        int(spec["index"]), Entity(id=spec["entity_id"], kind=spec["kind"], params=refs)
+        int(spec["index"]), Entity(id=spec["entity_id"], kind=spec["kind"], params=spec["params"])
     )
 
 
+def _recorded_params(item: dict, values: Dict[str, float]) -> Dict[str, Any]:
+    """退避した図形・反復の数値。旧ファイルの退避(`refs` が名前、`values` が名前 -> 数値)は数値へ戻す。"""
+    if "params" in item:
+        return item["params"]
+    return {key: values[ref] if isinstance(ref, str) else ref for key, ref in item["refs"].items()}
+
+
 def _restore_sketch(document: Document, spec: dict) -> None:
-    """undo: `_sketch_snapshots` の1件から、名前つきの値・図形・反復・平面・名前をそのまま戻す(衝突の検査は `_require_restorable`)。"""
-    sketch_id = spec["sketch_id"]
-    for name, value in spec["values"].items():
-        document.parameters[name] = float(value)
+    """undo: `_sketch_snapshots` の1件から、図形・反復・平面・名前をそのまま戻す(衝突の検査は `_require_restorable`)。"""
+    values = spec.get("values") or {}
     restored = Sketch(
-        id=sketch_id,
+        id=spec["sketch_id"],
         plane=copy.deepcopy(spec["plane"]),
         entities=[
-            Entity(id=item["entity_id"], kind=item["kind"], params=dict(item["refs"]))
+            Entity(id=item["entity_id"], kind=item["kind"], params=_recorded_params(item, values))
             for item in spec["entities"]
         ],
         patterns=[
             Pattern(
                 id=item["pattern_id"],
                 sources=list(item["sources"]),
-                params=dict(item["refs"]),
+                params=_recorded_params(item, values),
                 kind=item["kind"],
                 options=copy.deepcopy(item.get("options") or {}),
             )

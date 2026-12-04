@@ -6,7 +6,6 @@ from __future__ import annotations
 import pytest
 
 from duocad.document import Document
-from duocad.parameters import set_parameter
 from duocad.sketch import MAX_OFFSET_DISTANCE, get_sketch, offset_plane, sketch_create
 from document_support import replay_through_json
 
@@ -108,14 +107,3 @@ def test_undo_and_redo_of_a_move_over_a_tiny_sweep_arc_are_not_refused(session) 
     session.undo()
     session.redo()
     assert len(session.document.sketches[0].entities) == 1
-
-
-def test_changing_an_arc_angle_parameter_to_a_tiny_sweep_is_refused_but_other_edits_pass(session) -> None:
-    """落ちたら、角度の書き換えが誤差ほどの掃引の円弧を作る。半径など角度以外の編集は断られない。"""
-    sketch_id = session.sketch_create("XY")["sketch_id"]
-    entity = session.add_arc(sketch_id, [0.0, 0.0], 10.0, 0.0, 90.0)["entity_id"]
-    refs = next(e for e in get_sketch(session.document, sketch_id).entities if e.id == entity).params
-    with pytest.raises(ValueError, match="sweep"):
-        set_parameter(session.document, refs["end_deg"], 1e-8)
-    set_parameter(session.document, refs["radius"], 12.0)
-    set_parameter(session.document, refs["end_deg"], 180.0)

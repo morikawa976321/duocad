@@ -1135,9 +1135,7 @@ def rectangle_angle(params: dict) -> float:
     """長方形の傾き(度・反時計回り)。**`angle` キーが無ければ 0**。
 
     `angle` を持たない時代に保存された操作ログの `add_rectangle` はこのキーを書いていない
-    (`FORMAT_VERSION` は上げていない)。**再生時に埋めてはいけない** —— `register_value` は
-    その時点で空いている最小の `d<n>` を振るので、キーを1つ増やすと以後のパラメータ名が
-    ずれ、古いログの `set_parameter` が別の値を指す。
+    (`FORMAT_VERSION` は上げていない)。
     """
     return float(params.get("angle", 0.0))
 

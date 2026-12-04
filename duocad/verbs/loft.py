@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any, List, Optional, Sequence
 
-from .. import datum, kernel_extrude, kernel_sketch, parameters, selection
+from .. import datum, kernel_extrude, kernel_sketch, selection
 from ..document import BodyId, Document
 from ..entry import entry
 from ..oplog import Operation, register_verb
@@ -125,7 +125,7 @@ def _point_in_space(doc: Document, point: dict) -> List[float]:
     sketch = get_sketch(doc, point["sketch"])
     entity = get_entity(sketch, point["entity"])
     x_key, y_key = entity_point_pair(entity.kind, point["point"])
-    values = parameters.resolve_all(doc, entity.params)
+    values = dict(entity.params)
     u, v = float(values[x_key]), float(values[y_key])
     frame = kernel_sketch.sketch_plane_frame(sketch.plane)
     return [frame["origin"][i] + u * frame["u"][i] + v * frame["v"][i] for i in range(3)]

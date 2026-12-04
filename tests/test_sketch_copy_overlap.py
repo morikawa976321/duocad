@@ -5,7 +5,6 @@ import math
 
 import pytest
 
-from duocad import parameters
 from duocad.document import Document
 from duocad.sketch import add_circle, add_ellipse, add_line, add_rectangle, entity_kind_ops, get_sketch, sketch_create
 from duocad.verbs import mirror_sketch_entities, move_sketch_entities
@@ -29,7 +28,7 @@ def test_a_mirror_that_lands_one_ulp_off_the_original_is_refused():
     """落ちたら: 斜めの軸の上の円が 1ulp ずれた複製になって通り、同じ円が2つの半円の領域に割れる。"""
     document, sketch_id, axis, circle = _diagonal_axis_and_circle()
     length = math.hypot(10.0, 10.0)
-    current = parameters.resolve_all(document, get_sketch(document, sketch_id).entities[1].params)
+    current = dict(get_sketch(document, sketch_id).entities[1].params)
     mirrored = entity_kind_ops("circle").mirror(current, 0.0, 0.0, 10.0 / length, 10.0 / length)
     assert mirrored["cx"] != current["cx"], "厳密一致では弾けない題材であること"
 
@@ -172,4 +171,4 @@ def test_point_copies_reject_overlap_and_preserve_translation(session):
     result = session.move_sketch_entities(dx=10, dy=0, copy=True)
     assert len(result["created"]) == 1
     copied = get_sketch(session.document, sketch_id).entities[-1]
-    assert parameters.resolve_all(session.document, copied.params) == {"cx": 13, "cy": 4}
+    assert dict(copied.params) == {"cx": 13, "cy": 4}

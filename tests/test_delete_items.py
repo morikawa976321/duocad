@@ -33,15 +33,12 @@ def test_a_whole_sketch_goes_and_comes_back_in_place(session: Session) -> None:
     first = session.sketch_create("XZ")["sketch_id"]
     target = _sketch_with_pattern(session)
     last = session.sketch_create("YZ")["sketch_id"]
-    before_parameters = dict(session.document.parameters)
     before = sketch.get_sketch(session.document, target)
     entities = [(entity.id, entity.kind, dict(entity.params)) for entity in before.entities]
     patterns = [(pattern.id, pattern.kind) for pattern in before.patterns]
 
     session.delete_items(sketches=[target])
     assert _sketch_ids(session) == [first, last]
-    # 名前つきの値は手放す(残すと `d1 d2 …` の連番が飛ぶ)
-    assert session.document.parameters == {}
 
     session.undo()
     assert _sketch_ids(session) == [first, target, last]
@@ -49,7 +46,6 @@ def test_a_whole_sketch_goes_and_comes_back_in_place(session: Session) -> None:
     assert restored.name == "スケッチ2"
     assert [(entity.id, entity.kind, dict(entity.params)) for entity in restored.entities] == entities
     assert [(pattern.id, pattern.kind) for pattern in restored.patterns] == patterns
-    assert session.document.parameters == before_parameters
     assert len(region.regions(session.document, target)) == 4
 
     session.redo()

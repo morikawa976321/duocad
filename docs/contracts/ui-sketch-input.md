@@ -74,10 +74,8 @@
 - **`rectangle.snap()` は `rectangleCorners` の4辺へ射影するので回転に追随する**。スナップ計算は `entityKinds.ts` の `snap()` 1箇所。
 - **`angle` の値そのものを期待値にしない**(同じ4隅を張る `angle` と基準の角の組は複数ある。鏡映は基準の角を `P3` の像へ移すので軸平行の鏡映でも `angle=180` が出る)。検算は**4隅の集合**で行う。
 - `catalog.py` の `add_rectangle` の `Param("angle", ..., required=False, ws=False)`: WebSocket は `angle` を受けない（届いても渡さない）。画面の長方形は軸平行で、`angle` を持つのは MCP と、回転・鏡映の結果の長方形だけ。
-- **`_add_entity` は `params` の dict の順に `register_value` する。** キー順(`x,y,width,height,angle`)を変えると、同じログの再生で `d<n>` の割り当てが変わり既存 `set_parameter` が別の値を指す。
-- **旧文書(`angle` を持たない時代のログ)の長方形は `params` が4個のまま。** `angle` の追加では `FORMAT_VERSION` を上げておらず(版 3 は円の直径化)、**再生時に `angle` を埋めてもいけない**(`register_value` は空いている最小の `d<n>` を振るので、キーを増やすと以後のパラメータ名が全部ずれる。`models/keyboard_36_case.json` は38個の長方形で `d1`〜`d152` を使う)。`params["angle"]` を直接添字で読まず、必ず `kernel.rectangle_angle` / TS `rectangleAngle`(`params.angle ?? 0`)を通す。旧長方形の `angle` は `set_parameter` で編集できない(名前つきの値が無い)が、まるごと回す(`move_sketch_entities` の `mode="rotate"`)と `_write_params` が `angle` を新しい名前つきの値として登録するので以後は編集できる(その undo は `previous` に `angle` が無いことから、足した `angle` と名前を外す。外さないと以後の `d<n>` が再生とずれる)。
-- **罠(例外もログも出さずに壊れる形)**: 旧長方形はキーが少ない。`move_sketch._write_params` は `KeyError('angle')`(書き戻す側で `register_value` して足す。`tests/test_move_verbs.py::test_rotating_a_rectangle_from_a_log_without_angle`)、`mirror_sketch._mirrored_plan` の「元と完全に重なる複製」検査はキー数の違いで常に不一致になり重なった複製を素通しした(元が持つキーだけで比べる。`tests/test_mirror_verbs.py::test_a_rectangle_from_a_log_without_angle_still_refuses_a_self_overlapping_copy`)。旧文書を触る変更では「旧 entity はキーが少ない」を毎回疑う。
-- **罠(触った所の周辺だけ回すと取り逃す)**: 長方形の名前つきの値が4→5個に増えて、無関係に見える最適化モードの検査(ボディ C の新規パラメータ数を固定)が落ちた。**実機 smoke は全本数回す**。
+- **旧文書(`angle` を持たない時代のログ)の長方形は `params` が4個のまま。** `angle` の追加では `FORMAT_VERSION` を上げていない(版 3 は円の直径化)。`params["angle"]` を直接添字で読まず、必ず `kernel.rectangle_angle` / TS `rectangleAngle`(`params.angle ?? 0`)を通す。旧長方形をまるごと回す(`move_sketch_entities` の `mode="rotate"`)と `_write_params` が `angle` を足し、その undo は `previous` に `angle` が無いことから足した `angle` を外す(外さないと undo した文書と再生した文書のキーが食い違う)。
+- **罠(例外もログも出さずに壊れる形)**: 旧長方形はキーが少ない。`move_sketch._write_params` は `KeyError('angle')`(書き戻す側で足す。`tests/test_move_verbs.py::test_rotating_a_rectangle_from_a_log_without_angle`)、`mirror_sketch._mirrored_plan` の「元と完全に重なる複製」検査はキー数の違いで常に不一致になり重なった複製を素通しした(元が持つキーだけで比べる。`tests/test_mirror_verbs.py::test_a_rectangle_from_a_log_without_angle_still_refuses_a_self_overlapping_copy`)。旧文書を触る変更では「旧 entity はキーが少ない」を毎回疑う。
 
 ## ローカル幽霊(`viewport.update()` / `ghostLayer.ts`)
 

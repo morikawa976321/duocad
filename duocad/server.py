@@ -34,7 +34,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer  # noqa: F
 from pathlib import Path  # noqa: F401
 from typing import Any, Optional  # noqa: F401
 
-from . import catalog, io_step, kernel, parameters, query, region, selection, sketch  # noqa: F401
+from . import catalog, io_step, kernel, query, region, selection, sketch  # noqa: F401
 # `build_provider` の再輸出は差し替え点(`tests/test_agent_ws.py` が `duocad.server.build_provider` を monkeypatch する)。
 from .agent import AgentLoop, Cancellation, ProviderError, build_provider  # noqa: F401
 from .agent.providers import DEFAULT_OPENAI_COMPAT_BASE_URL  # noqa: F401

@@ -107,7 +107,7 @@ def _reject_untouched_cut(target_body, result: dict) -> None:
 def _apply(
     doc: Document, target_body, tools: Sequence, mode: str, *, reject_untouched_cut: bool = False, keep_tool: bool = False
 ) -> tuple:
-    """演算(kernel)→ ターゲットの形を差し替え → ツールを退避して消す(`keep_tool` なら消さない)。戻りは `(前の形, 退避, 由来)`。
+    """演算(kernel)→ ターゲットの形を差し替え → ツールを退避して消す(`keep_tool` なら消さない)。戻りは `(前の形, 退避)`。
     幾何の失敗と無変化の断りは差し替えより先に上がるので、落ちたときは文書に何も残らない。"""
     result = kernel.boolean_bodies(target_body.shape, [tool.shape for tool in tools], mode)
     if reject_untouched_cut and mode == "cut":
@@ -115,7 +115,7 @@ def _apply(
     previous_shape = target_body.shape
     target_body.shape = result["shape"]
     detached = {"bodies": []} if keep_tool else detach_bodies(doc, [tool.id for tool in tools])
-    return previous_shape, detached, result["provenance"]
+    return previous_shape, detached
 
 
 def _remember_undo(doc: Document, target_id: BodyId, seq: int, previous_shape: Any, detached: dict) -> None:
@@ -134,7 +134,7 @@ def boolean_body(
     `keep_tool` ならツールボディを文書に残す(ログには真のときだけ `keep_tool` を積む: 引数の無い保存済みの文書は消す扱いのまま)。"""
     target_body_id = _validate_target_ref(doc, target_ref)
     target_body, tools = _validate_participants(doc, target_body_id, tool_body_ids, replay=False)
-    previous_shape, detached, provenance = _apply(
+    previous_shape, detached = _apply(
         doc, target_body, tools, str(mode), reject_untouched_cut=True, keep_tool=bool(keep_tool)
     )
     operation = doc.log.append(
@@ -146,7 +146,6 @@ def boolean_body(
             **({"keep_tool": True} if keep_tool else {}),
         },
     )
-    operation.provenance = provenance
     _remember_undo(doc, target_body.id, operation.seq, previous_shape, detached)
     return operation
 
@@ -157,11 +156,9 @@ def _do_boolean_body(document: Document, operation: Operation) -> None:
     target_body, tools = _validate_participants(
         document, args["target_body_id"], [str(body_id) for body_id in args["tool_bodies"]], replay=True
     )
-    previous_shape, detached, provenance = _apply(
+    previous_shape, detached = _apply(
         document, target_body, tools, str(args["mode"]), keep_tool=bool(args.get("keep_tool", False))
     )
-    if operation.provenance is None:
-        operation.provenance = provenance
     _remember_undo(document, target_body.id, operation.seq, previous_shape, detached)
 
 

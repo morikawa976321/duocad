@@ -1,4 +1,4 @@
-"""サーバ側の契約: ブラウザから開く/保存/書き出しを踏む口、`state.parameters`、`state.redo_count` の配信。
+"""サーバ側の契約: ブラウザから開く/保存/書き出しを踏む口、`state.redo_count` の配信。
 保存→開く→同じ形は再生経路が壊れていないことの検査そのもの。UIの実機確認は `web/scripts/smoke-files.mjs`。
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from duocad import io_step, kernel, query
 from duocad.oplog import OpLog
 from duocad.server import Session
 from duocad.session import NoDocument
-from session_support import SIDE, box as _box, browser as _browser, cylinder as _cylinder, edit_parameter, send_one
+from session_support import SIDE, box as _box, browser as _browser, cylinder as _cylinder, send_one
 
 from duocad import (
     brep_topology as _brep_topology,
@@ -459,21 +459,6 @@ def test_resolved_path_must_stay_inside_models_dir_even_past_a_symlink(
         session.save_document("escape.json")
 
     assert not outside.exists(), "リンクの先(models_dirの外)に書けてしまった"
-
-
-def test_opening_replays_a_log_that_contains_set_parameter(session: Session) -> None:
-    """落ちたら: `set_parameter` を含むログが開けない(再生前にログを文書へ束ねていないと `parameters.rebuild` が拒否する)。"""
-    _cylinder(session, 5.0, 12.0)
-    diameter = next(name for name, value in session.document.parameters.items() if value == 10.0)
-    edit_parameter(session, diameter, 14.0)
-    volume = query.volume(session.document.bodies[-1].shape)
-    session.save_document("with-parameters.json")
-
-    fresh = Session(DEVIATION, models_dir=session.models_dir)
-    fresh.open_document("with-parameters.json")
-
-    assert query.volume(fresh.document.bodies[-1].shape) == pytest.approx(volume, rel=1e-9)
-    assert fresh.document.parameters[diameter] == pytest.approx(14.0)
 
 
 def test_opening_rebuilds_the_same_shape_and_reaches_every_connection(session: Session) -> None:
@@ -1065,22 +1050,6 @@ def test_stl_export_always_uses_the_fixed_deviation(session: Session, tmp_path: 
 def _triangle_count(shape, deviation: float) -> int:
     payload = kernel.tessellate(shape, deviation, kernel.DEFAULT_ANGULAR_DEFLECTION)
     return sum(len(face["indices"]) // 3 for face in payload["faces"])
-
-
-def test_named_values_are_published_and_drive_the_shape(session: Session) -> None:
-    """**名前つきの値が配られ、打ち直すと形が追随する**(タスクEの検証1の実体)。"""
-    body = _cylinder(session, 5.0, 12.0)
-    volume_before = query.volume(body.shape)
-
-    published = session.state_meta()["parameters"]
-    diameter_name = next(
-        name for name, value in published.items() if value == pytest.approx(10.0)
-    )
-
-    edit_parameter(session, diameter_name, 16.0)
-
-    assert session.state_meta()["parameters"][diameter_name] == pytest.approx(16.0)
-    assert query.volume(session.document.bodies[-1].shape) > volume_before
 
 
 def test_the_history_position_is_published(session: Session) -> None:

@@ -36,9 +36,8 @@ import numpy as np
 from . import kernel_brep
 from .document import Body, Mesh
 from .packed_list import PackedList
-from .parameter_table import ParameterTable
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 _MAGIC = b"DUOCADSNAP\n"
 
 #: 再生にこれ以上かかる文書にだけスナップショットを作る(小さな文書は再生が速く、毎回の書き出しが無駄になる)。[秒]
@@ -354,7 +353,6 @@ class Captured:
 class Restored:
     bodies: List[Body]
     sketches: list
-    parameters: ParameterTable
     optimize: dict
     numbering: Dict[str, int]
     build_seconds: float
@@ -514,7 +512,6 @@ def capture(
     state = {
         "bodies": bodies,
         "sketches": sketches,
-        "parameters": dict(document.parameters),
         "optimize": dict(vars(document.optimize)),
         "warm": records,
         "warm_sketches": sketch_records,
@@ -581,7 +578,6 @@ def _restore(data: bytes, *, file_sha256: str, operation_count: int) -> Restored
     if offset != len(data):
         raise SnapshotError("スナップショットの長さが合わない")
     state = _Reader(io.BytesIO(state_bytes), blobs).load()
-    parameters = ParameterTable(state["parameters"])
     warm_header = header.get("warm") or {}
     return Restored(
         warm=_restored_warm(state.get("warm"), len(state["bodies"])),
@@ -591,7 +587,6 @@ def _restore(data: bytes, *, file_sha256: str, operation_count: int) -> Restored
         warm_richness=int(warm_header.get("richness", 0)),
         bodies=list(state["bodies"]),
         sketches=list(state["sketches"]),
-        parameters=parameters,
         optimize=dict(state["optimize"]),
         numbering={str(kind): int(number) for kind, number in (header.get("numbering") or {}).items()},
         build_seconds=float(header.get("build_seconds", 0.0)),

@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from duocad import kernel_sketch, parameters, query, region
+from duocad import kernel_sketch, query, region
 from duocad.document import Document
 from duocad.region import region_ref
 from duocad.sketch import (
@@ -26,8 +26,6 @@ from duocad import (
 BOX = 20.0
 #: 直方体の上面(z=BOX・法線+Z)の面添字。`new_box` の直後は必ずこれになる(実測)。
 TOP_FACE_INDEX = 6
-#: +X側の側面の面添字(`new_box` の直後)。幅(`d3`)を変えると位置が動く面。
-PLUS_X_FACE_INDEX = 3
 
 
 def live_frame(doc: Document, body_id: str, face_index: int) -> dict:
@@ -124,27 +122,6 @@ def test_extrude_takes_its_direction_from_the_frozen_frame():
     assert volume_after > volume_before, "上向きに積めていない(法線が別の面へ移った)"
 
 
-def test_a_face_sketch_follows_a_parameter_edit_that_precedes_it():
-    """`set_parameter` は履歴を頭から再生するので、スケッチはその時点の形状で解き直される。"""
-    document = Document()
-    body_id = new_box(document, BOX)
-    sketch_id = sketch_create(document, face_plane(body_id, PLUS_X_FACE_INDEX))
-    add_circle(document, sketch_id, (0.0, 0.0), 6.0)
-    before = region.plane_frame(document, sketch_id)
-    assert before["origin"][0] == pytest.approx(BOX)
-
-    parameters.set_parameter(document, "d3", 30.0)
-
-    after = region.plane_frame(document, sketch_id)
-    assert after["origin"][0] == pytest.approx(30.0)
-    assert after["normal"] == pytest.approx([1.0, 0.0, 0.0])
-    assert after["u"] == pytest.approx(before["u"])
-    assert after["v"] == pytest.approx(before["v"])
-    assert [item.area for item in region.regions(document, sketch_id)] == pytest.approx(
-        [math.pi * 9.0]
-    )
-
-
 def test_the_frozen_frame_equals_the_live_resolution_at_creation_time_for_every_face():
     """凍結した枠は「作成時にライブで解いた枠」と**厳密に一致**する。
 
@@ -189,7 +166,7 @@ def test_the_frame_is_kept_out_of_the_oplog():
     logged = [
         entry for entry in document.log.entries if entry.verb == "sketch_create"
     ][-1]
-    assert set(logged.args["plane"]) == {"kind", "body", "index", "provenance"}
+    assert set(logged.args["plane"]) == {"kind", "body", "index"}
     assert "frame" in get_sketch(document, sketch_id).plane
 
 
@@ -235,7 +212,7 @@ def test_undo_and_redo_of_the_fillet_leave_the_sketch_pose_alone():
 
 def test_a_face_plane_without_a_frame_is_rejected():
     """枠を持たない面参照は解けない(姿勢は作成時に焼き付けた枠が唯一の正)。"""
-    bare = {"kind": "face", "body": "b", "index": TOP_FACE_INDEX, "provenance": None}
+    bare = {"kind": "face", "body": "b", "index": TOP_FACE_INDEX}
     with pytest.raises(ValueError):
         kernel_sketch.sketch_plane_frame(bare)
 
@@ -270,7 +247,7 @@ def test_a_face_plane_without_a_frame_is_rejected():
 )
 def test_a_broken_frame_is_rejected_instead_of_silently_mirroring_the_plane(frame):
     """直交していない・非有限・欠けている枠は ValueError。"""
-    plane = {"kind": "face", "body": "b", "index": 1, "provenance": None, "frame": frame}
+    plane = {"kind": "face", "body": "b", "index": 1, "frame": frame}
     with pytest.raises(ValueError):
         kernel_sketch.sketch_plane_frame(plane)
 

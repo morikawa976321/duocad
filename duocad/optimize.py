@@ -272,7 +272,7 @@ def normalize_magnitude(value: Any) -> float:
 # --------------------------------------------------------------------------------------
 def body_ref(body_id: str) -> dict:
     """配信用のボディ参照。画面が `modify_selection` へそのまま渡すので、`selection.select_body` と同じ形にする。"""
-    return {"body": body_id, "kind": "body", "index": None, "provenance": None}
+    return {"body": body_id, "kind": "body", "index": None}
 
 
 def face_ref(condition: dict) -> dict:
@@ -281,7 +281,6 @@ def face_ref(condition: dict) -> dict:
         "body": condition["body"],
         "kind": "face",
         "index": int(condition["index"]),
-        "provenance": None,
     }
 
 
@@ -336,9 +335,9 @@ def state_payload(
     """`state_meta()["optimize"]` に載せる形。**画面側が読む契約はこれ。**
 
         {
-          "preserve_bodies": [BodyRef, ...],   # {"body","kind":"body","index":null,"provenance":null}
+          "preserve_bodies": [BodyRef, ...],   # {"body","kind":"body","index":null}
           "exclude_bodies":  [BodyRef, ...],
-          "fixtures":        [FaceRef, ...],   # {"body","kind":"face","index":int,"provenance":null}
+          "fixtures":        [FaceRef, ...],   # {"body","kind":"face","index":int}
           "loads":           [FaceRef, ...],
           "load_specs": [{"body": BodyId, "index": int,     # 面ごとの大きさ[N]と向き
                           "magnitude": float,

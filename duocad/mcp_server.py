@@ -267,11 +267,8 @@ class DocumentTools:
         include_bbox: bool = False,
         include_regions: bool = False,
     ) -> dict:
-        """ボディ一覧とスケッチ一覧(各図形は解決済みの数値 `params`)。
+        """ボディ一覧とスケッチ一覧(各図形は数値の `params`)。
 
-        **パラメータ名(`d<n>`)とパラメータ表は返さない**: 全部が自動の名前で、名前で値を打ち直す `set_parameter` は
-        公開していないので、AI が使えない。大きな文書では表と名前の対応だけで応答の半分を占め、Claude Code が
-        応答をファイルへ逃がす(docs/AI_INTEGRATION.md「Claude Code(MCP)経由の待ち時間の内訳」。issue #326)。
         `include_regions` は領域の数え上げに計算コストがあるので任意。
         """
         document = self.session.document

@@ -1,6 +1,6 @@
 """undo した直後の文書は、同じ操作ログを頭から再生した文書と同じ状態になる。
 
-比べるのはボディの並び・名前つきの値の表(`d<n>`)・図形の `params`(`tests/document_support.document_state`)。
+比べるのはボディの並び・図形の `params`(`tests/document_support.document_state`)。
 ログの再生が「正」で、生きている文書がそこからずれると、保存→開き直しで別の文書になる。
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import pytest
 
 from duocad import kernel
 from duocad.document import Document
-from duocad.oplog import OpLog, verb_handler
+from duocad.oplog import OpLog
 from duocad.region import region_ref, regions
 from duocad.sketch import (
     VERB_SKETCH_CREATE_OFFSET,
@@ -56,22 +56,22 @@ def _entity_params(document: Document, sketch_id: str, entity_id: str) -> dict:
 
 
 # --------------------------------------------------------------------------------------
-# delete / delete_items の undo は、名前つきの値(d<n>)を元の名前のまま戻す
+# delete / delete_items の undo は、消したものを元のまま戻す
 # --------------------------------------------------------------------------------------
-def test_undoing_a_delete_after_another_delete_restores_the_original_names():
-    """落ちたら: delete の undo が「最小の空き番号」で名前を振り直し、先に別の図形を消して空けた低い番号を取る。"""
+def test_undoing_a_delete_after_another_delete_restores_the_original_values():
+    """落ちたら: 続けて消した図形を順に undo すると、戻った図形の値が消す前と違うか、再生した文書と食い違う。"""
     doc = Document()
     sketch_id = sketch_create(doc, "XY")
     first = add_circle(doc, sketch_id, (0.0, 0.0), 4.0)
     second = add_circle(doc, sketch_id, (10.0, 0.0), 4.0)
     third = add_circle(doc, sketch_id, (20.0, 0.0), 4.0)
-    third_names = _entity_params(doc, sketch_id, third)
+    third_params = _entity_params(doc, sketch_id, third)
 
     delete(doc, entities=[{"sketch": sketch_id, "entity": second}])
     delete(doc, entities=[{"sketch": sketch_id, "entity": third}])
     doc.log.undo(doc)
 
-    assert _entity_params(doc, sketch_id, third) == third_names
+    assert _entity_params(doc, sketch_id, third) == third_params
     assert_matches_replay(doc)
     doc.log.undo(doc)
     assert_matches_replay(doc)
@@ -79,8 +79,7 @@ def test_undoing_a_delete_after_another_delete_restores_the_original_names():
 
 
 def test_undoing_a_delete_does_not_block_the_undo_of_an_earlier_sketch_deletion():
-    """落ちたら: 先に消したスケッチが空けた番号を後の delete の undo が取り、次の undo(スケッチの復元)が
-    「名前が使用中」の ValueError になって履歴が詰まる。"""
+    """落ちたら: スケッチの削除の後に図形を削除した履歴で、後の delete の undo が次の undo(スケッチの復元)を詰まらせる。"""
     doc = Document()
     first_sketch = sketch_create(doc, "XY")
     add_circle(doc, first_sketch, (0.0, 0.0), 4.0)
@@ -95,73 +94,6 @@ def test_undoing_a_delete_does_not_block_the_undo_of_an_earlier_sketch_deletion(
 
     assert [sketch.id for sketch in doc.sketches] == [first_sketch, second_sketch]
     assert_matches_replay(doc)
-
-
-def test_undoing_a_delete_across_sketches_restores_each_entitys_names():
-    """落ちたら: 別スケッチの図形をまとめて消した undo が、スケッチごとの添字順で振り直して名前が入れ替わる
-    (作成の早い図形が後の番号を取る)。"""
-    doc = Document()
-    early_sketch = sketch_create(doc, "XY")
-    early = add_circle(doc, early_sketch, (0.0, 0.0), 4.0)
-    late_sketch = sketch_create(doc, "XZ")
-    late = add_circle(doc, late_sketch, (0.0, 0.0), 4.0)
-
-    delete(
-        doc,
-        entities=[
-            {"sketch": late_sketch, "entity": late},
-            {"sketch": early_sketch, "entity": early},
-        ],
-    )
-    doc.log.undo(doc)
-
-    assert _entity_params(doc, early_sketch, early) == {"cx": "d1", "cy": "d2", "diameter": "d3"}
-    assert_matches_replay(doc)
-
-
-def test_a_delete_logged_before_names_were_recorded_still_undoes():
-    """名前を控えない旧いログ(`names` が無い delete)の undo は、これまでどおり登録し直して通る。"""
-    doc = Document()
-    sketch_id = sketch_create(doc, "XY")
-    circle = add_circle(doc, sketch_id, (3.0, 4.0), 4.0)
-    delete(doc, entities=[{"sketch": sketch_id, "entity": circle}])
-
-    def strip_names(operations: list) -> None:
-        for operation in operations:
-            if operation["verb"] == "delete":
-                for spec in operation["args"]["entities"]:
-                    del spec["names"]
-
-    legacy = _reload_with(doc, strip_names)
-    legacy.log.undo(legacy)
-
-    assert _entity_params(legacy, sketch_id, circle) == {"cx": "d1", "cy": "d2", "diameter": "d3"}
-    assert legacy.parameters == {"d1": 3.0, "d2": 4.0, "d3": 4.0}
-
-
-def test_a_delete_undo_that_cannot_finish_restores_nothing():
-    """落ちたら: 戻せない名前があるとき、手前のスケッチだけ戻った文書が残り、以後の undo が
-    「sketch id already exists」で止まる。"""
-    doc = Document()
-    first_sketch = sketch_create(doc, "XY")
-    add_circle(doc, first_sketch, (0.0, 0.0), 4.0)  # d1-d3
-    second_sketch = sketch_create(doc, "XZ")
-    add_circle(doc, second_sketch, (0.0, 0.0), 4.0)  # d4-d6
-    deletion = delete_items(doc, sketches=[first_sketch, second_sketch])
-    third_sketch = sketch_create(doc, "YZ")
-    add_circle(doc, third_sketch, (0.0, 0.0), 4.0)  # d1-d3
-    kept = add_circle(doc, third_sketch, (9.0, 0.0), 4.0)  # d4-d6
-    first_of_third = get_sketch(doc, third_sketch).entities[0].id
-    delete(doc, entities=[{"sketch": third_sketch, "entity": first_of_third}])  # d1-d3 だけ空く
-    assert {"d1", "d2", "d3"}.isdisjoint(doc.parameters) and {"d4", "d5", "d6"} <= set(doc.parameters)
-
-    before = document_state(doc)
-    # LIFO を外して delete_items の undo だけを呼ぶ(名前が衝突する状態を作る足場)。
-    with pytest.raises(ValueError, match="still in use"):
-        verb_handler("delete_items").undo(doc, deletion)
-
-    assert document_state(doc) == before
-    assert kept in {entity.id for entity in get_sketch(doc, third_sketch).entities}
 
 
 # --------------------------------------------------------------------------------------
@@ -182,7 +114,7 @@ def test_undoing_a_translation_restores_the_coordinates_bit_for_bit():
     move_sketch_entities(doc, _whole(sketch_id, rectangle), dx=dx, dy=0.0)
     doc.log.undo(doc)
 
-    assert doc.parameters[_entity_params(doc, sketch_id, rectangle)["x"]] == x
+    assert _entity_params(doc, sketch_id, rectangle)["x"] == x
     assert_matches_replay(doc)
 
 
@@ -228,7 +160,7 @@ def _legacy_rectangle() -> tuple:
 
 
 def test_undoing_the_rotation_of_a_rectangle_without_angle_removes_the_angle_it_added():
-    """落ちたら: 回転が足した angle キーと名前つきの値(d5)が undo 後も残り、以後の図形の名前が再生より1つずれる。"""
+    """落ちたら: 回転が足した angle キーが undo 後も残り、再生した文書と食い違う。"""
     legacy, sketch_id, rectangle = _legacy_rectangle()
 
     move_sketch_entities(legacy, _whole(sketch_id, rectangle), mode="rotate", angle=30.0, center=[0.0, 0.0])
@@ -236,9 +168,6 @@ def test_undoing_the_rotation_of_a_rectangle_without_angle_removes_the_angle_it_
     legacy.log.undo(legacy)
 
     assert "angle" not in _entity_params(legacy, sketch_id, rectangle)
-    assert set(legacy.parameters) == {"d1", "d2", "d3", "d4"}
-    assert_matches_replay(legacy)
-    add_circle(legacy, sketch_id, (0.0, 0.0), 3.0)
     assert_matches_replay(legacy)
 
 
@@ -268,7 +197,7 @@ def test_a_move_logged_without_previous_values_still_undoes_by_moving_back():
     legacy = _reload_with(doc, drop_previous)
     legacy.log.undo(legacy)
 
-    restored = {key: legacy.parameters[ref] for key, ref in _entity_params(legacy, sketch_id, line).items()}
+    restored = _entity_params(legacy, sketch_id, line)
     assert restored == pytest.approx({"x0": 0.0, "y0": 0.0, "x1": 10.0, "y1": 0.0}, abs=1e-12)
 
 

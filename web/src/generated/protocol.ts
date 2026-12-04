@@ -399,7 +399,6 @@ export type Applied =
 export type ServerStateKey =
   | 'bodies'
   | 'sketches'
-  | 'parameters'
   | 'selection'
   | 'optimize'
   | 'log'

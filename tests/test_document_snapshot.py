@@ -102,7 +102,6 @@ def test_a_document_opened_by_replay_leaves_a_snapshot_the_next_open_reads_witho
 
     assert _shapes(restored) == _shapes(replayed)
     assert [vars(sketch) for sketch in restored.document.sketches] == [vars(sketch) for sketch in replayed.document.sketches]
-    assert dict(restored.document.parameters) == dict(replayed.document.parameters)
     assert vars(restored.document.optimize) == vars(replayed.document.optimize)
     assert restored.document.log.numbering() == replayed.document.log.numbering()
     assert restored.state_meta() == replayed.state_meta()
@@ -252,7 +251,7 @@ def test_the_reader_builds_only_duocad_classes(session: Session) -> None:
     _build_document(session, "chain.json")
     captured = document_snapshot.capture(session.document, memo=document_snapshot.Memo(), build_seconds=1.0)
     evil = io.BytesIO()
-    pickle.dump({"bodies": [], "sketches": [], "parameters": {}, "optimize": {}, "x": __import__("os").getcwd}, evil)
+    pickle.dump({"bodies": [], "sketches": [], "optimize": {}, "x": __import__("os").getcwd}, evil)
     captured.state = evil.getvalue()
     captured.blobs = []
     data = captured.pack("digest")

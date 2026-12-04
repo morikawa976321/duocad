@@ -122,8 +122,6 @@ def test_shell_is_logged_undoable_and_replays():
 
     assert operation.verb == "shell_body"
     assert operation.args == {"faces": [top], "thickness": THICKNESS, "body_id": body_id}
-    assert operation.provenance["verb"] == "shell_body"
-    assert len(operation.provenance["new_faces"]) == 5, "内側の壁4枚と底1枚"
     doc.log.to_json()  # JSON化できない値が混ざっていればここで落ちる
 
     doc.log.undo(doc)

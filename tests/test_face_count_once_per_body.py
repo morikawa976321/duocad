@@ -48,8 +48,8 @@ def test_the_cache_does_not_confuse_a_smaller_bodys_count_with_a_larger_bodys(
 
     assert len(result.items) == 2
     assert result.items == [
-        {"body": "cyl", "kind": "face", "index": 1, "provenance": None},
-        {"body": "box", "kind": "face", "index": 6, "provenance": None},
+        {"body": "cyl", "kind": "face", "index": 1},
+        {"body": "box", "kind": "face", "index": 6},
     ]
 
 

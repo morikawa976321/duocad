@@ -90,21 +90,6 @@ def test_a_cube_cut_through_the_middle_gives_two_halves() -> None:
     assert operation.args["plane_point"][2] == CUBE / 2
 
 
-def test_the_cut_faces_are_marked_new_in_the_provenance() -> None:
-    """落ちたら: 切り口の平らな面が由来の記録の new_faces に載らない(面の添字を追えなくなる)。"""
-    doc, cube = _cube()
-
-    operation = split_body(doc, [cube], sketch_id=_offset_sketch(doc, 5.0))
-
-    pieces = operation.provenance["bodies"][0]["pieces"]
-    assert [piece["side"] for piece in pieces] == ["positive", "negative"]
-    for piece in pieces:
-        assert len(piece["new_faces"]) == 1
-        face = query.describe_faces(doc.get_body(piece["body"]).shape)[piece["new_faces"][0] - 1]
-        assert face["kind"] == "plane"
-        assert face["area"] == pytest.approx(CUBE * CUBE)
-
-
 def test_a_slanted_plane_given_by_a_face_cuts_the_body() -> None:
     """落ちたら: 斜めの平らな面で指した平面で切れない(法線が面の外向きでなくなる・体積の合計が合わない)。"""
     doc, cube = _cube()

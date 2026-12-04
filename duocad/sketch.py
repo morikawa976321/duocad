@@ -19,7 +19,6 @@ from uuid import uuid4
 
 from . import datum, kernel_sketch
 from . import naming
-from . import parameters
 from .document import BodyId, Document, unknown_id_message
 from .oplog import Operation, register_verb
 from . import selection
@@ -481,14 +480,14 @@ VERB_ADD_ARC = "add_arc"
 
 # PlaneRef — スケッチを貼る平面への参照
 def base_plane(name: str) -> dict:
-    """基準平面への参照。`{"kind": "base", "name": "XY", "provenance": None}`(JSON化できる素のdict。操作ログの `args` に入る)。"""
+    """基準平面への参照。`{"kind": "base", "name": "XY"}`(JSON化できる素のdict。操作ログの `args` に入る)。"""
     if name not in BASE_PLANES:
         raise ValueError(f"unknown base plane: {name!r} (one of {list(BASE_PLANES)})")
-    return {"kind": "base", "name": name, "provenance": None}
+    return {"kind": "base", "name": name}
 
 
 def face_plane(body_id: BodyId, face_index: int) -> dict:
-    """既存ソリッドの面への参照。`{"kind": "face", "body":.., "index":.., "provenance": None}`。
+    """既存ソリッドの面への参照。`{"kind": "face", "body":.., "index":..}`。
 
     **`sketch_create` へ渡す引数の形**で、スケッチが持つ形ではない。`resolve_plane` を通すと解決済みの姿勢(`frame`)が
     足され、以後**幾何の正はその枠**(`body`/`index` は由来表示だけ。面の添字は形状変更で静かにずれる)。
@@ -497,23 +496,22 @@ def face_plane(body_id: BodyId, face_index: int) -> dict:
         "kind": "face",
         "body": body_id,
         "index": int(face_index),
-        "provenance": None,
     }
 
 
 def sketch_plane(sketch_id: SketchId) -> dict:
-    """既存スケッチの平面への参照。`{"kind": "sketch", "sketch": <SketchId>, "provenance": None}`。
+    """既存スケッチの平面への参照。`{"kind": "sketch", "sketch": <SketchId>}`。
 
     `resolve_plane` を通すと、そのスケッチが**いま持っている姿勢**(`frame`)が焼き付く。参照先が面やオフセット平面に
     貼ったスケッチでも、解き直すのは参照先のスケッチ自身の枠で、その面・基準を辿り直さない。
     """
-    return {"kind": "sketch", "sketch": str(sketch_id), "provenance": None}
+    return {"kind": "sketch", "sketch": str(sketch_id)}
 
 
 def offset_plane(base: Any, distance: float) -> dict:
     """基準平面(base)から法線方向に `distance` だけ離れたオフセット平面への参照。
 
-    `{"kind": "offset", "base": <base|face|sketch のPlaneRef>, "distance": float, "provenance": None}`。
+    `{"kind": "offset", "base": <base|face|sketch のPlaneRef>, "distance": float}`。
     **`sketch_create` へ渡す引数の形**で姿勢は `resolve_plane` が焼き付ける。`base` は `resolve_plane` に渡せる形なら
     何でもよい(ここでは正規化しない)。**`base` は "base"・"face"・"sketch" だけ**(offsetのoffsetは `resolve_plane` が弾く。
     多段の入れ子は「どの段がどの向きか」の負担が増えるだけ。オフセット平面のスケッチを基準にするときは "sketch" で指す)。
@@ -522,15 +520,12 @@ def offset_plane(base: Any, distance: float) -> dict:
         "kind": "offset",
         "base": base,
         "distance": float(distance),
-        "provenance": None,
     }
 
 
 def plane_log_args(plane_ref: dict) -> dict:
-    """PlaneRef から**操作ログへ載せる形**(解決済みの姿勢を落とした素の参照)を作る。
-
-    **`frame` はログへ入れない**。焼き込むと `set_parameter` の `rebuild()` で古い姿勢が復活し、「スケッチ作成**より前**の
-    パラメータ編集には追随する」が壊れる。姿勢は再生のたびに `_do_sketch_create` が解き直す。
+    """PlaneRef から**操作ログへ載せる形**(解決済みの姿勢を落とした素の参照)を作る。姿勢は再生のたびに
+    `_do_sketch_create` が解き直す。
     """
     return {key: value for key, value in plane_ref.items() if key != "frame"}
 
@@ -540,10 +535,10 @@ def plane_log_args(plane_ref: dict) -> dict:
 class Entity:
     """スケッチ上の1図形。
 
-    `params` は**その図形が自分で持つ名前つきの数値**で、値は名前つきの値への参照(`parameters.register_value` が返す名前)。
-    解決済みの数値を返すのは `entity_params()`。
+    `params` は**その図形が自分で持つ数値**(float)。**拘束ソルバは持たない** —— 図形どうしの関係は解かず、
+    値を名前で共有することもない。写しを返すのは `entity_params()`。
 
-    キーは図形ごとに固定する(スカラー1個 = 将来のパラメータ1個になるよう平らに持つ):
+    キーは図形ごとに固定する(スカラー1個ずつ平らに持つ):
 
         point     : cx, cy                               (辺を持たない。領域を割らない)
         line      : x0, y0, x1, y1
@@ -552,34 +547,33 @@ class Entity:
         rectangle : x, y, width, height, angle           (度・反時計回り。基準の角 (x,y) まわり)
         arc       : cx, cy, radius, start_deg, end_deg   (度・反時計回り・X軸から。0度をまたいでよい)
         bezier    : x0, y0, cx1, cy1, cx2, cy2, x1, y1   (始点・制御点1・制御点2・終点)
-
-    **bezier だけは値が素の数値のままでありうる**(`import_svg` だけが作る。制御点座標は人が打ち直す寸法ではなく、
-    ロゴ1枚で数千個の `d1` が SketchPanel の一覧を埋める)。`parameters.resolve` は素の数値をそのまま返す。
     """
 
     id: EntityId
     kind: str
-    params: Dict[str, Any] = field(default_factory=dict)
+    params: Dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.kind not in ENTITY_KINDS:
             raise ValueError(
                 f"kind must be one of {list(ENTITY_KINDS)!r}, got {self.kind!r}"
             )
+        # 写しを持つ(渡した dict が操作ログの args でも共有しない)。保存ファイルの JSON の整数も float に揃える。
+        self.params = {key: float(value) for key, value in self.params.items()}
 
 
 @dataclass
 class Pattern:
     """図形の反復。**1つの反復は1つのオブジェクト**で、nx×ny 個へ展開して持たない(個数や間隔を後から変えられなくなる)。
-    展開は幾何を作るときだけ。`params` のキーは `dx` / `dy` / `nx` / `ny` で、値は名前つきの値への参照。
+    展開は幾何を作るときだけ。`params` のキーは `dx` / `dy` / `nx` / `ny`(円形は `cx` / `cy` / `count` / `total_angle`)の数値。
     格子は (0,0) を含み、そこが `sources` の元の位置。
     """
 
     id: PatternId
     sources: List[EntityId] = field(default_factory=list)
-    params: Dict[str, Any] = field(default_factory=dict)
+    params: Dict[str, float] = field(default_factory=dict)
     kind: str = "rectangular"
-    #: 寸法ではない設定(例: 円形反復の `rotate_copies`)。**`params` に混ぜない**(`params` は `set_parameter` で編集できる数値の置き場)。
+    #: 寸法ではない設定(例: 円形反復の `rotate_copies`)。**`params` に混ぜない**(`params` は数値だけの置き場)。
     options: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -587,6 +581,7 @@ class Pattern:
             raise ValueError(
                 f"kind must be one of {list(PATTERN_KINDS)!r}, got {self.kind!r}"
             )
+        self.params = {key: float(value) for key, value in self.params.items()}
 
 
 @dataclass
@@ -704,8 +699,7 @@ def add_rectangle(
     angle: float = 0.0,
 ) -> EntityId:
     """`corner` を基準の角とする幅 `width`・高さ `height` の長方形を足して EntityId を返す。
-    `angle`(度・反時計回り)は基準の角まわりの傾き。**`angle` は params の最後に置くこと**(`_add_entity` はこの順に
-    `register_value` を呼ぶので、順序を変えると再生で `d<n>` の割り当てが変わる)。
+    `angle`(度・反時計回り)は基準の角まわりの傾き。
     """
     x, y = point_2d(corner, "corner")
     params = {
@@ -728,7 +722,7 @@ def add_arc(
 ) -> EntityId:
     """円弧を足して EntityId を返す。
 
-    **中心・半径・角度で持つ**(3点だと後から編集できず `set_parameter` の外に落ちる)。キーは `cx` / `cy` / `radius` /
+    **中心・半径・角度で持つ**。キーは `cx` / `cy` / `radius` /
     `start_deg` / `end_deg`。角度は度・反時計回り・X軸から。**0度をまたいでよい**(`start_deg=350, end_deg=10` は20度の円弧。
     掃引量は `(end_deg - start_deg) % 360`。`kernel_sketch` 側の実装)。
     """
@@ -746,11 +740,11 @@ def add_arc(
 def entity_params(
     doc: Document, sketch_id: SketchId, entity_id: EntityId
 ) -> Dict[str, float]:
-    """図形の数値パラメータを**解決済みの素の数値**で返す。"""
+    """図形の数値パラメータの写しを返す。"""
     sketch = get_sketch(doc, sketch_id)
     for entity in sketch.entities:
         if entity.id == entity_id:
-            return parameters.resolve_all(doc, entity.params)
+            return dict(entity.params)
     raise KeyError(
         unknown_id_message(
             "entity",
@@ -767,7 +761,7 @@ def resolve_plane(doc: Document, plane: Any) -> dict:
     **面参照・スケッチ参照・offset参照はここで姿勢まで解決して `frame` に焼き付ける**(`kernel_sketch.face_frame` /
     `offset_plane_frame`)。「姿勢をライブに引き直さない」の唯一の入口で、offset参照は `base` を再帰的に解決する。
     `doc` は**いまこの瞬間の形状**から解決するため: 再生(`_do_sketch_create`)では履歴時点の形状に対して解き直すので、
-    スケッチ作成**より前**のパラメータ編集には追随し、**より後**の面取り・フィレットには動かされない。
+    スケッチ作成**より後**の面取り・フィレットには動かされない。
     """
     if isinstance(plane, str):
         return base_plane(plane)
@@ -787,7 +781,6 @@ def resolve_plane(doc: Document, plane: Any) -> dict:
             "kind": "face",
             "body": body_id,
             "index": face_index,
-            "provenance": plane.get("provenance"),
             "frame": kernel_sketch.face_frame(body.shape, face_index),
         }
     if isinstance(plane, dict) and plane.get("kind") == "sketch":
@@ -795,7 +788,6 @@ def resolve_plane(doc: Document, plane: Any) -> dict:
         return {
             "kind": "sketch",
             "sketch": source.id,
-            "provenance": plane.get("provenance"),
             "frame": kernel_sketch.sketch_plane_frame(source.plane),
         }
     if isinstance(plane, dict) and plane.get("kind") == "offset":
@@ -809,7 +801,6 @@ def resolve_plane(doc: Document, plane: Any) -> dict:
             "kind": "offset",
             "base": {key: value for key, value in base_ref.items() if key != "frame"},
             "distance": distance,
-            "provenance": plane.get("provenance"),
             "frame": frame,
         }
     raise ValueError(f"invalid sketch plane: {plane!r}")
@@ -828,15 +819,13 @@ def _add_entity(
     (通すと `regions()` が毎回失敗するか、NaN が同じスケッチの正常な領域まで消し、`OpLog.to_json()` が裸の NaN を吐く。
     図形の削除verbが無いのでundo以外に復旧手段が無い)。
 
-    **モデルとログには別のdictを渡す**(共有すると、パラメータを書き換えた瞬間に唯一の正であるログが書き換わる。
-    `Entity.params` は名前つきの値への参照、ログの `args["params"]` は打った数値そのもの)。
+    **モデルとログには別のdictを渡す**(共有すると、図形を動かした瞬間に唯一の正であるログが書き換わる)。
     **`entity_id` もログの `args` に記録する**(`uuid4` 由来で非決定的。無いと再生のたびに別のIDになり、保存した選択集合が指す先を失う)。
     """
     require_valid_params(kind, params)
     sketch = get_sketch(doc, sketch_id)
     entity_id = new_entity_id()
-    refs = parameters.register_all(doc, params)
-    sketch.entities.append(Entity(id=entity_id, kind=kind, params=refs))
+    sketch.entities.append(Entity(id=entity_id, kind=kind, params=params))
     doc.log.append(
         verb,
         {
@@ -850,7 +839,7 @@ def _add_entity(
 
 
 def require_valid_params(kind: str, params: Dict[str, float]) -> None:
-    """図形の数値が使える値かを検査する。**作成時と `set_parameter` の両方から呼ぶ**(片方だけだと半径0やNaNが後から入る)。"""
+    """図形の数値が使える値かを検査する。作る口(追加・複製・移動)はどれもここを通す(通さないと半径0やNaNが入る)。"""
     for name, value in params.items():
         if not math.isfinite(value):
             raise ValueError(f"{kind}.{name} must be a finite number, got {value!r}")
@@ -862,8 +851,8 @@ def _do_sketch_create(document: Document, operation: Operation) -> None:
     """redo / replay: 記録された SketchId と平面でスケッチを作り直す。
 
     同じIDが既にあるなら `ValueError`(重複すると `get_sketch` がどちらを返すかで指す先が静かに決まる)。
-    **平面は `resolve_plane` で解き直す**: `rebuild()` は履歴を頭から再生するので、スケッチより前のパラメータ編集は
-    反映され、後の面取り・フィレットはまだ適用されていない(「作成時点で固定する」の実体)。
+    **平面は `resolve_plane` で解き直す**: 再生は履歴を頭から進めるので、後の面取り・フィレットはまだ適用されていない
+    (「作成時点で固定する」の実体)。
     """
     args = operation.args
     sketch_id = args["sketch_id"]
@@ -876,22 +865,12 @@ def _do_sketch_create(document: Document, operation: Operation) -> None:
 
 def _undo_sketch_create(document: Document, operation: Operation) -> None:
     sketch_id = operation.args["sketch_id"]
-    sketch = next(
-        (candidate for candidate in document.sketches if candidate.id == sketch_id),
-        None,
-    )
-    if sketch is not None:
-        for entity in sketch.entities:
-            parameters.release_param_refs(document, entity.params)
-        for pattern in sketch.patterns:
-            parameters.release_param_refs(document, pattern.params)
     document.sketches = [s for s in document.sketches if s.id != sketch_id]
 
 
 def add_entities(document: Document, planned: Sequence[tuple]) -> List[EntityId]:
-    """図形を足す。`planned` は `(Sketch, EntityId, 種別, 解決済みの params)` の並びで、作った ID の並びを返す。
-    **全部の ID を先に検査してから**1件ずつ名前つきの値を登録(`parameters.register_all`。キーの並びが `d<n>` の振り順)して足す
-    (足しながら検査すると、2件目で重複したとき1件目だけ書いた文書が残る)。
+    """図形を足す。`planned` は `(Sketch, EntityId, 種別, params)` の並びで、作った ID の並びを返す。
+    **全部の ID を先に検査してから**足す(足しながら検査すると、2件目で重複したとき1件目だけ書いた文書が残る)。
     """
     seen: set = set()
     for sketch, entity_id, _kind, _values in planned:
@@ -900,31 +879,21 @@ def add_entities(document: Document, planned: Sequence[tuple]) -> List[EntityId]
         seen.add(entity_id)
     created: List[EntityId] = []
     for sketch, entity_id, kind, values in planned:
-        refs = parameters.register_all(document, dict(values))
-        sketch.entities.append(Entity(id=entity_id, kind=kind, params=refs))
+        sketch.entities.append(Entity(id=entity_id, kind=kind, params=values))
         created.append(entity_id)
     return created
 
 
 def remove_entities(document: Document, entity_ids, *, sketch_id: Optional[SketchId] = None) -> None:
-    """図形を取り除き、名前つきの値を手放す(`parameters.release_param_refs`)。
-    **手放し忘れると leak する**(`d1 d2 …` の連番が飛び、保存・再生で `set_parameter` の記録した名前が別の値を指す)。
-    素の数値のままの図形(`import_svg` のベジエ)は手放すものが無い。`sketch_id` があればそのスケッチだけ(無ければ KeyError)。
-    """
+    """図形を取り除く。`sketch_id` があればそのスケッチだけ(無ければ KeyError)。"""
     wanted = set(entity_ids)
     sketches = document.sketches if sketch_id is None else [get_sketch(document, sketch_id)]
     for sketch in sketches:
-        remaining = []
-        for entity in sketch.entities:
-            if entity.id in wanted:
-                parameters.release_param_refs(document, entity.params)
-            else:
-                remaining.append(entity)
-        sketch.entities = remaining
+        sketch.entities = [entity for entity in sketch.entities if entity.id not in wanted]
 
 
 def _do_add_entity(document: Document, operation: Operation) -> None:
-    """3つの図形追加verbで共有する再適用(ログの `params` は素の数値。再生時に登録し直し、Entity には参照を入れる)。"""
+    """3つの図形追加verbで共有する再適用。"""
     args = operation.args
     sketch = get_sketch(document, args["sketch_id"])
     add_entities(document, [(sketch, args["entity_id"], args["kind"], dict(args["params"]))])

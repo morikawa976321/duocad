@@ -16,10 +16,6 @@
 出て「保存したものを開くと同じ形になる」が黙って壊れるため。`args["source_name"]` は元のファイル名で
 パスではない。
 
-**取り込んだ図形の数値は名前つきの値に登録しない**(素の数値のまま持つ)。制御点の座標は人が打ち直す
-寸法ではなく、`register_value` に通すとロゴ1枚で数千個の `d1` が生まれる。`parameters.resolve` は
-素の数値をそのまま返すので通る(`sketch.Entity` のdocstring)。
-
 **応答には取り込んだ大きさ(`size_mm`)・領域数・取り込まなかった要素の数を載せる**。単位や倍率が合わないSVGは
 エラーにならず、大きさを返さないと違いに気づけない。
 
@@ -102,13 +98,11 @@ def _import_svg_reporting(
 def _apply_to(doc: Document, sketch_id: SketchId, entities: List[dict]) -> None:
     """既存スケッチ `sketch_id` へ図形を足す(ログには触らない)。
 
-    **モデルとログには別のdictを渡す** —— 同じ参照を共有すると、図形を触った瞬間に
-    唯一の正であるログが黙って書き換わる(`sketch._add_entity` と同じ理由)。
+    `Entity` が params の写しを持つので、図形を触ってもログは書き換わらない。
     """
     sketch = get_sketch(doc, sketch_id)
     sketch.entities.extend(
-        # params は**素の数値のまま**(名前つきの値へ登録しない。モジュールdocstring)。
-        Entity(id=entity["entity_id"], kind=entity["kind"], params=dict(entity["params"]))
+        Entity(id=entity["entity_id"], kind=entity["kind"], params=entity["params"])
         for entity in entities
     )
 
@@ -125,8 +119,6 @@ def _do_import_svg(document: Document, operation: Operation) -> None:
 def _undo_import_svg(document: Document, operation: Operation) -> None:
     """このverbが足した図形だけを取り除く(スケッチごとは消さない —— スケッチは
     このverbが作ったものではなく、他の図形が残っているかもしれない)。
-
-    取り込んだ図形は名前つきの値を持たないので、`remove_entities` が手放すものは無い(そのまま通る)。
     """
     args = operation.args
     remove_entities(document, [entity["entity_id"] for entity in args["entities"]], sketch_id=args["sketch_id"])

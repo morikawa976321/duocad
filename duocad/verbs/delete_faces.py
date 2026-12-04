@@ -29,7 +29,6 @@ def delete_faces(doc: Document, faces: Sequence[int], body_id: BodyId) -> Operat
     previous_shape = body.shape
     body.shape = result["shape"]
     operation = doc.log.append(VERB_DELETE_FACES, {"faces": face_list, "body_id": body.id})
-    operation.provenance = result["provenance"]
     remember(doc, body.id, operation.seq, previous_shape)
     return operation
 

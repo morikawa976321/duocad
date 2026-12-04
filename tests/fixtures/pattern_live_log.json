@@ -108,7 +108,7 @@
         "entities": [
           "entity-cd348ce37b49"
         ],
-        "dx": 10.0,
+        "dx": 12.0,
         "dy": 10.0,
         "nx": 3,
         "ny": 2
@@ -117,16 +117,6 @@
     },
     {
       "seq": 7,
-      "verb": "set_parameter",
-      "args": {
-        "name": "d9",
-        "value": 12.0,
-        "previous": 10.0
-      },
-      "provenance": null
-    },
-    {
-      "seq": 8,
       "verb": "extrude",
       "args": {
         "regions": [
@@ -202,7 +192,7 @@
       }
     },
     {
-      "seq": 9,
+      "seq": 8,
       "verb": "sketch_create",
       "args": {
         "sketch_id": "sketch-53a5940d9224",
@@ -216,7 +206,7 @@
       "provenance": null
     },
     {
-      "seq": 10,
+      "seq": 9,
       "verb": "add_rectangle",
       "args": {
         "sketch_id": "sketch-53a5940d9224",
@@ -233,7 +223,7 @@
       "provenance": null
     },
     {
-      "seq": 11,
+      "seq": 10,
       "verb": "pattern_circular",
       "args": {
         "sketch_id": "sketch-53a5940d9224",
@@ -252,7 +242,7 @@
       "provenance": null
     },
     {
-      "seq": 12,
+      "seq": 11,
       "verb": "extrude",
       "args": {
         "regions": [

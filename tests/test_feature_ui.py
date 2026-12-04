@@ -47,7 +47,6 @@ def _fingerprint(session: Session) -> dict:
         ],
         "selection": session.get_selection(),
         "sketches": len(session.document.sketches),
-        "parameters": dict(session.document.parameters),
     }
 
 

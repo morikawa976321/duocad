@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from typing import List, Sequence, Tuple
 
-from .. import kernel_sketch, parameters
+from .. import kernel_sketch
 from ..document import Document
 from ..oplog import Operation, register_verb
 from .. import selection
@@ -48,7 +48,7 @@ MAX_DISTANCE = 1e5
 def boundary_entities(doc: Document, sketch_id: str, piece: object) -> List[dict]:
     """包んだ面1枚の境界のスケッチ図形。スケッチの楕円と一致する閉じた辺は、その楕円に戻す(R だけで d=0 の楕円など)。"""
     sketch = get_sketch(doc, sketch_id)
-    ellipses = [parameters.resolve_all(doc, entity.params) for entity in sketch.entities if entity.kind == "ellipse"]
+    ellipses = [dict(entity.params) for entity in sketch.entities if entity.kind == "ellipse"]
     return kernel_sketch.face_boundary_entities(sketch.plane, piece, ellipses)
 
 

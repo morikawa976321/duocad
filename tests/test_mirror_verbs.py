@@ -91,13 +91,11 @@ def _add_bezier(session: Session, sketch_id: str, params: dict) -> str:
     """ベジエを直接モデルへ置く(**取り込み専用の種別で、作るverbが無い**。
     `tests/test_move_verbs.py::test_two_control_points_of_one_bezier_both_move` と同じ手順)。
     """
-    from duocad import parameters as parameters_mod
     from duocad.sketch import Entity, get_sketch
 
-    refs = {key: parameters_mod.register_value(session.document, value) for key, value in params.items()}
     entity_id = f"entity-bezier-{len(get_sketch(session.document, sketch_id).entities)}"
     get_sketch(session.document, sketch_id).entities.append(
-        Entity(id=entity_id, kind="bezier", params=refs)
+        Entity(id=entity_id, kind="bezier", params=dict(params))
     )
     return entity_id
 
@@ -423,9 +421,9 @@ def test_redo_of_a_two_body_mirror_leaves_nothing_behind_when_the_second_copy_fa
     assert len(session.document.bodies) == count_before, "1体目だけ足された文書が残っている"
 
 
-def test_a_duplicate_copy_id_leaves_no_entity_and_no_parameter_behind(session: Session) -> None:
-    """落ちたら、鏡映の複製2件のうち2件目の ID が既存と重なるときに1件目だけ足され、名前つきの値も
-    増えたまま残る(`sketch.add_entities` は全部の ID を先に検査する)。"""
+def test_a_duplicate_copy_id_leaves_no_entity_behind(session: Session) -> None:
+    """落ちたら、鏡映の複製2件のうち2件目の ID が既存と重なるときに1件目だけ足されたまま残る
+    (`sketch.add_entities` は全部の ID を先に検査する)。"""
     from duocad.verbs import mirror_sketch as verb
 
     sketch_id = session.sketch_create("XY")["sketch_id"]
@@ -433,13 +431,11 @@ def test_a_duplicate_copy_id_leaves_no_entity_and_no_parameter_behind(session: S
     second = session.add_circle(sketch_id, [3.0, 4.0], 2.0)["entity_id"]
     doc = session.document
     entities_before = len(doc.sketches[0].entities)
-    parameters_before = len(doc.parameters)
 
     with pytest.raises(ValueError, match="already exists"):
         verb._create_mirrors(doc, [(sketch_id, first), (sketch_id, second)], 0.0, 0.0, 1.0, 0.0, ["fresh", first], fresh=True)
 
     assert len(doc.sketches[0].entities) == entities_before
-    assert len(doc.parameters) == parameters_before
 
 
 def test_the_body_mirror_preview_shows_the_copy_and_leaves_the_document_alone(session: Session) -> None:

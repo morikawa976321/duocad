@@ -32,7 +32,7 @@ from OCP.TopoDS import TopoDS_Shape
 
 from . import brep_geometry, worker_process
 
-#: 新しい入力(画面・MCP の確定・プレビュー・寸法変更)の期限[秒](要求待ち・子の起動・受け渡しを含む)。面の編集・フィレット・面取りで共有。
+#: 新しい入力(画面・MCP の確定・プレビュー)の期限[秒](要求待ち・子の起動・受け渡しを含む)。面の編集・フィレット・面取りで共有。
 #: 本人の決定(2026-12-02。docs/FACE_EDIT.md カード e、docs/FILLET_OVERFLOW.md「いつ使うか」)。
 #: 実測: 実物の歯ブラシ立てで、カップの根元の R7 を2本丸めた後の3本目が 29.3 秒、3本同時が 95.8 秒。
 INTERACTIVE_TIMEOUT_S = 40.0
@@ -51,7 +51,6 @@ _ACTIVE: Optional[threading.Event] = None
 _ACTIVE_PREVIEW = False
 _WAITING_FOREGROUND = 0
 _PREVIEW: ContextVar[Optional[threading.Event]] = ContextVar("kernel_preview", default=None)
-_NEW_INPUT: ContextVar[bool] = ContextVar("kernel_new_input", default=False)
 _WORKER: Optional[worker_process.WorkerProcess] = None
 _SPARE: Optional[worker_process.WorkerProcess] = None
 _STARTING_SPARE: Optional[worker_process.WorkerProcess] = None
@@ -134,23 +133,13 @@ def preview_context(cancel: Optional[threading.Event] = None):
         _PREVIEW.reset(token)
 
 
-@contextmanager
-def new_input():
-    """寸法変更の試し再生は、記録済みの操作でも新しい入力として期限を掛ける。"""
-    token = _NEW_INPUT.set(True)
-    try:
-        yield
-    finally:
-        _NEW_INPUT.reset(token)
-
-
 def time_limit(interactive: bool) -> Optional[float]:
-    """新しい入力(確定・プレビュー・寸法変更)は期限あり、記録済み入力の再生は期限なし。"""
-    return INTERACTIVE_TIMEOUT_S if interactive or _NEW_INPUT.get() else None
+    """新しい入力(確定・プレビュー)は期限あり、記録済み入力の再生は期限なし。"""
+    return INTERACTIVE_TIMEOUT_S if interactive else None
 
 
 def run(verb: str, shape: Any, arguments: dict, *, timeout: Optional[float], op: str = "face_edit") -> dict:
-    """子の計算は1件。確定・再生・寸法変更を優先し、実行中のプレビューを中断する。
+    """子の計算は1件。確定・再生を優先し、実行中のプレビューを中断する。
 
     新しいプレビューは実行中の計算を止めず待つ。接続ごとの未開始分の差し替えは呼び出し側で行う。
     期限は呼び出しから数え、符号化・待機・起動・受け渡しを含める。

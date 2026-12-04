@@ -3,21 +3,18 @@
 **複製は実行時に独立した図形として作る**(本人判断 2026-10-18。docs/DESIGN_DECISIONS.md「見えるものはすべてさわれる」):
 複製は1つずつ図形 ID を持ち、選択・移動・削除ができる。元の図形との繋がりは残らない(元を後から動かしても
 複製は付いてこない。拘束ソルバが無いのと同じ流儀)。ログは1行で、作った ID を `created` に持つ(再生で同じ ID になる)。
-複製の数値は `add_entities` が名前つきの値に登録する(`move_sketch_entities` の複製と同じ)。
 
 `nx` / `ny` / `count` は元を含めた個数で、複製が1つもできない指定・元と重なる複製ができる指定は ValueError。
 
 **旧形式(`pattern_id` を持つ行)は再生専用で残す**: 以前は `Pattern` 1個をスケッチに置き、描くたびに展開していた
-(`region.expanded_entities`)。その行を新しい規則で再生すると、複製ぶんの名前つきの値が増えて以後の `d<n>` が
-全部ずれる(記録済みの `set_parameter` が別の値を指す)ので、行の形(`created` の有無)で振り分ける。
-番人は `tests/test_pattern_live_replay.py`。
+(`region.expanded_entities`)。旧形式の行は複製の ID(`created`)を持たないので新しい規則では再生できず、行の形
+(`created` の有無)で振り分ける。番人は `tests/test_pattern_live_replay.py`。
 """
 from __future__ import annotations
 
 import math
 from typing import Any, Callable, Dict, List, Sequence
 
-from .. import parameters
 from ._common import editable_sketch
 from ._sketch_geometry import geometry_signature as _geometry_signature
 from ..document import Document, unknown_id_message
@@ -38,6 +35,17 @@ from ..sketch import (
 
 VERB_PATTERN_RECTANGULAR = "pattern_rectangular"
 VERB_PATTERN_CIRCULAR = "pattern_circular"
+
+
+def is_positive_int(value: Any) -> bool:
+    """1以上の整数か。boolは除外。floatでも整数値なら受ける(反復の個数の検査)。"""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= 1
+    if isinstance(value, float):
+        return math.isfinite(value) and value >= 1 and value == int(value)
+    return False
 
 #: 複製の params を作る関数: (種別, 元の解決済み params) -> 複製の params の並び(元の位置は含めない)
 Placement = Callable[[str, Dict[str, float]], List[Dict[str, float]]]
@@ -85,7 +93,7 @@ def _make_copies(
     sketch = get_sketch(document, sketch_id)
     planned: List[tuple] = []
     for entity in _source_entities(sketch, sketch_id, entity_ids):
-        base = parameters.resolve_all(document, entity.params)
+        base = dict(entity.params)
         for values in place(entity.kind, base):
             if values == base:
                 raise ValueError(f"{verb}: 複製が元の図形 {entity.id!r} と完全に重なる(間隔か角度が0)")
@@ -110,7 +118,7 @@ def _require_entities(entity_ids: Sequence[str], verb: str) -> List[str]:
 def _count_copies(document: Document, sketch_id: str, entity_ids: Sequence[str], place: Placement) -> int:
     sketch = get_sketch(document, sketch_id)
     return sum(
-        len(place(entity.kind, parameters.resolve_all(document, entity.params)))
+        len(place(entity.kind, dict(entity.params)))
         for entity in _source_entities(sketch, sketch_id, entity_ids)
     )
 
@@ -155,7 +163,7 @@ def pattern_rectangular(
 ) -> List[str]:
     """図形群を nx × ny の矩形状に反復し、作った複製の EntityId を返す。隠したスケッチへは足せない。"""
     editable_sketch(doc, sketch_id)
-    if not parameters.is_positive_int(nx) or not parameters.is_positive_int(ny):
+    if not is_positive_int(nx) or not is_positive_int(ny):
         raise ValueError(f"nx/ny must be integers >= 1, got nx={nx!r}, ny={ny!r}")
     nx_i, ny_i = int(nx), int(ny)
     if nx_i * ny_i < 2:
@@ -211,7 +219,7 @@ def pattern_circular(
     - 隠したスケッチへは足せない。
     """
     editable_sketch(doc, sketch_id)
-    if not parameters.is_positive_int(count):
+    if not is_positive_int(count):
         raise ValueError(f"count must be an integer >= 1, got {count!r}")
     count_i = int(count)
     if count_i < 2:
@@ -226,7 +234,7 @@ def pattern_circular(
     sketch = get_sketch(doc, sketch_id)
     step = circular_pattern_step(count_i, angle)
     for entity in _source_entities(sketch, sketch_id, entity_ids):
-        resolved = parameters.resolve_all(doc, entity.params)
+        resolved = dict(entity.params)
         ops = entity_kind_ops(entity.kind)
         ecx, ecy = ops.center_2d(resolved)
         if abs(ecx - cx) > 1e-9 or abs(ecy - cy) > 1e-9:
@@ -288,7 +296,7 @@ def _do_pattern(document: Document, operation: Operation) -> None:
 
 
 def _undo_pattern(document: Document, operation: Operation) -> None:
-    """undo: 作った複製を消す(元の図形は残る。旧形式の行は `Pattern` とそのパラメータを消す)。"""
+    """undo: 作った複製を消す(元の図形は残る。旧形式の行は `Pattern` を消す)。"""
     args = operation.args
     if _is_live_form(operation):
         _remove_live_pattern(document, args["sketch_id"], args["pattern_id"])
@@ -296,8 +304,7 @@ def _undo_pattern(document: Document, operation: Operation) -> None:
     remove_entities(document, args["created"], sketch_id=args["sketch_id"])
 
 
-# 旧形式の行の再生。名前つきの値の振り順(矩形は dx, dy, nx, ny、円形は cx, cy, count, total_angle)が
-# 保存済みの `set_parameter` の名前を決めているので、並びを変えない。
+# 旧形式の行の再生。
 def _install_live_pattern(document: Document, operation: Operation) -> None:
     args = operation.args
     sketch = get_sketch(document, args["sketch_id"])
@@ -315,19 +322,12 @@ def _install_live_pattern(document: Document, operation: Operation) -> None:
         extra = {}
     if any(pattern.id == args["pattern_id"] for pattern in sketch.patterns):
         raise ValueError(f"pattern id already exists: {args['pattern_id']!r}")
-    refs = parameters.register_all(document, {key: float(value) for key, value in values.items()})
-    sketch.patterns.append(Pattern(id=args["pattern_id"], sources=list(args["entities"]), params=refs, **extra))
+    sketch.patterns.append(Pattern(id=args["pattern_id"], sources=list(args["entities"]), params=values, **extra))
 
 
 def _remove_live_pattern(document: Document, sketch_id: str, pattern_id: str) -> None:
     sketch = get_sketch(document, sketch_id)
-    remaining = []
-    for pattern in sketch.patterns:
-        if pattern.id == pattern_id:
-            parameters.release_param_refs(document, pattern.params)
-        else:
-            remaining.append(pattern)
-    sketch.patterns = remaining
+    sketch.patterns = [pattern for pattern in sketch.patterns if pattern.id != pattern_id]
 
 
 register_verb(VERB_PATTERN_RECTANGULAR, do=_do_pattern, undo=_undo_pattern)

@@ -39,7 +39,6 @@ def chamfer(
         VERB_CHAMFER,
         {"edges": edge_list, "distance": stored_distance, "body_id": body.id},
     )
-    operation.provenance = result["provenance"]
     remember(doc, body.id, operation.seq, previous_shape)
     return operation
 

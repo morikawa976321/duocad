@@ -21,10 +21,10 @@ Ctrl+Z / Ctrl+Y では戻らず保存もされない(開き直すと全ボディ
 
 参照の形:
 
-    ShapeRef  : {"body": BodyId, "kind": "face"|"edge"|"vertex", "index": int, "provenance": None}
-    BodyRef   : {"body": BodyId, "kind": "body", "index": None, "provenance": None}
-    RegionRef : {"sketch": SketchId, "index": int, "provenance": None}
-    DatumRef  : {"datum": "origin"|"X"|"Y"|"Z"|"XY"|"XZ"|"YZ", "provenance": None}  (原点の7パーツ。`duocad/datum.py`)
+    ShapeRef  : {"body": BodyId, "kind": "face"|"edge"|"vertex", "index": int}
+    BodyRef   : {"body": BodyId, "kind": "body", "index": None}
+    RegionRef : {"sketch": SketchId, "index": int}
+    DatumRef  : {"datum": "origin"|"X"|"Y"|"Z"|"XY"|"XZ"|"YZ"}  (原点の7パーツ。`duocad/datum.py`)
 
 **添字は現時点のものであって、形が変われば別の実体を指す**(添字の付け替えは契約にしていない)。
 
@@ -82,18 +82,18 @@ class SelectionAmbiguous(ValueError):
 SHAPE_KINDS = ("face", "edge", "vertex")
 
 #: **ソリッドを丸ごと指す種別**(形状最適化の保持/除外ソリッド用)。参照の形は
-#: `{"body": BodyId, "kind": "body", "index": None, "provenance": None}`(`index` は使わない)。
+#: `{"body": BodyId, "kind": "body", "index": None}`(`index` は使わない)。
 #: 「ボディの面を全部選択集合に入れる」案は、1ボディ2835面の文書で選択集合が数百件に膨れるので採らない。
 #: `require_bodies`(部分形状から属するBodyを逆引き)もこの種別を拾うので、指し方が2つでも行き先は1つ。
 BODY_KIND = "body"
 
 BODY_BEARING_KINDS = SHAPE_KINDS + (BODY_KIND,)
 
-#: 領域を種別で絞るときの名前。RegionRef は `kind` キーを持たない(`{sketch, index, provenance}`)ので `"sketch"` キーの有無から導く。
+#: 領域を種別で絞るときの名前。RegionRef は `kind` キーを持たない(`{sketch, index}`)ので `"sketch"` キーの有無から導く。
 REGION_KIND = "region"
 
 #: スケッチの図形そのものを指す種別(`move_sketch_entities` の対象)。参照の形は
-#: `{"sketch": SketchId, "entity": EntityId, "point": str|None, "provenance": None}`。
+#: `{"sketch": SketchId, "entity": EntityId, "point": str|None}`。
 #: `point` が None なら「辺」= 図形1つ全体、文字列ならその点(`sketch.entity_point_keys` のxキー)。
 #: 点と辺で種別を分けないのは、`move_sketch_entities` が両方を1回の呼び出しで食うため。
 #: ShapeRef とは別構造: 図形は `entity_id` で名指しでき、足しても平行移動しても指す先が変わらない。
@@ -182,7 +182,7 @@ def modify_selection(
 ) -> Selection:
     """差分編集(作り直しではない)を行う。
 
-    - 同じ参照を2回 `add` しても重複しない(等価判定は `body`/`kind`/`index`、領域は `sketch`/`index`。`provenance` は見ない)。
+    - 同じ参照を2回 `add` しても重複しない(等価判定は `body`/`kind`/`index`、領域は `sketch`/`index`)。
     - 選択に無い参照の `remove` は空振りでよい。`add` と `remove` に同じ参照があれば **remove が勝つ**。
     - **既に入っている参照を再度 add しても位置は動かさない**(`fillet` の辺リストと半径リストの対応がずれる)。
     - **`remove` は隠したボディ/スケッチを指す参照も外せる**(`add` は隠したものを指せないが、可視性の切替は選択を飛ばさないので、
@@ -655,7 +655,7 @@ def select_body(doc: Document, body_id: BodyId, *, allow_hidden: bool = False) -
     「まだ埋めていない」と「持たない」を見分けられない)。`allow_hidden` は外す側(`modify_selection` の `remove`)だけが立てる。
     """
     body = _visible_body(doc, body_id, allow_hidden=allow_hidden)
-    return {"body": body.id, "kind": BODY_KIND, "index": None, "provenance": None}
+    return {"body": body.id, "kind": BODY_KIND, "index": None}
 
 
 def select_region(doc: Document, sketch_id: str, region_index: int, *, allow_hidden: bool = False) -> dict:
@@ -700,7 +700,6 @@ def select_sketch_entity(
         "sketch": sketch_id,
         "entity": entity_id,
         "point": None if point is None else str(point),
-        "provenance": None,
     }
 
 
@@ -718,7 +717,7 @@ def ref_key(ref: dict) -> tuple:
     | face / edge / vertex | `(kind, body, 整数の index)` |
     | datum | `("datum", 名前)` |
 
-    - **`provenance` は鍵に入れない**。**index は整数に正規化する**(`"3"` と `3` は同じ実体。整数にできない値は `_as_index` が ValueError)。
+    - **鍵に無いキーは見ない**(保存済みの旧ログの参照が持つ `provenance` など)。**index は整数に正規化する**(`"3"` と `3` は同じ実体。整数にできない値は `_as_index` が ValueError)。
     - **`point` は `.get("point")`**(キーの欠落と `None` を畳む。点と辺は別物)。
     - **種別は第1要素だけが持つ**(`ref["kind"]` を別要素として重ねると、鍵から種別を抜く変異を検査で示せなくなる)。
 
@@ -897,4 +896,4 @@ def _shape_ref(body_id: BodyId, kind: str, index: int, count: int) -> dict:
     value = _as_index(index)
     if not 1 <= value <= count:
         raise ValueError(f"{kind} index out of range: {value} (1..{count})")
-    return {"body": body_id, "kind": kind, "index": value, "provenance": None}
+    return {"body": body_id, "kind": kind, "index": value}

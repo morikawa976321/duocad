@@ -56,7 +56,7 @@ from OCP.TopoDS import TopoDS  # noqa: E402
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # noqa: E402
 
 from duocad import document as _document_module  # noqa: E402
-from duocad import kernel, kernel_worker, parameters, query, region  # noqa: E402
+from duocad import kernel, kernel_worker, query, region  # noqa: E402
 from duocad import sketch as _sketch_module  # noqa: E402
 from duocad.document import Document  # noqa: E402
 from duocad.oplog import Operation, OpLog, verb_handler  # noqa: E402
@@ -188,7 +188,7 @@ class _BodyPrints:
         return held[1]
 
 
-_STATE_KEYS = ("bodies", "order", "sketches", "parameters", "optimize")
+_STATE_KEYS = ("bodies", "order", "sketches", "optimize")
 
 
 def state_digest(step: dict) -> str:
@@ -200,7 +200,6 @@ def state_print(document: Document, prints: _BodyPrints) -> dict:
         "bodies": {body.id: prints.of(body) for body in document.bodies},
         "order": [body.id for body in document.bodies],
         "sketches": {item.id: sketch_print(document, item) for item in document.sketches},
-        "parameters": _digest(sorted((k, _r(v, 6)) for k, v in document.parameters.items())),
         "optimize": optimize_print(document),
     }
 
@@ -230,7 +229,6 @@ def replay_steps(path: Path, workdir: Path, *, triangles: bool, detail: bool) ->
     log = OpLog.from_payload(payload)
     session = Session(kernel.DEFAULT_DEVIATION, models_dir=workdir) if triangles else None
     document = session.document if session is not None else Document()
-    # 束ねてから再生する(`Session.open_document` と同じ。`set_parameter` は文書のログを頭から読む)。
     document.log = log
     prints = _BodyPrints(detail)
     known: dict = {}
@@ -348,7 +346,7 @@ def _first_row_difference(old: dict, new: dict) -> Optional[str]:
 def step_difference(old: dict, new: dict) -> tuple:
     """(形・添字の違いの説明の並び, 三角形の違いの説明の並び)。"""
     shape: list = []
-    for key in ("order", "parameters", "optimize"):
+    for key in ("order", "optimize"):
         if old.get(key) != new.get(key):
             shape.append(f"{key} {old.get(key)} -> {new.get(key)}")
     for body_id in sorted(set(old["bodies"]) | set(new["bodies"])):
@@ -533,17 +531,6 @@ class Builder:
             self.note_refusal(verb, error)
             return False
         self.doc.log.append(verb, args)
-        return True
-
-    def set_parameter(self, name: str, value: float) -> bool:
-        before = len(self.doc.log.entries)
-        try:
-            parameters.set_parameter(self.doc, name, value)
-        except Exception as error:  # noqa: BLE001
-            if len(self.doc.log.entries) != before:
-                raise CorruptDocument("set_parameter was refused but left the log")
-            self.note_refusal("set_parameter", error)
-            return False
         return True
 
     def pick(self, items: list, k: int = 1) -> list:
@@ -1187,18 +1174,6 @@ def move_delete(b: Builder) -> bool:
     return b.apply("delete", {}, [body_ref(b.doc.bodies[-1].id)])
 
 
-def move_parameter(b: Builder) -> bool:
-    """寸法の値を変える(ログを頭から再生し直す。後の操作の添字は、変わった形にそのまま掛かる)。"""
-    names = sorted(b.doc.parameters)
-    for name in b.pick(names, 3):
-        value = float(b.doc.parameters[name])
-        if value <= 1.0:
-            continue
-        if b.set_parameter(name, round(value * b.one([0.9, 1.1]), 3)):
-            return True
-    return False
-
-
 #: 続きの操作と重み。重みは連鎖を作る操作(面・辺・頂点を添字で指す)を厚くしてある。
 MOVES: list = [
     ("fillet", 5, lambda b: move_blend(b, "fillet")),
@@ -1219,7 +1194,6 @@ MOVES: list = [
     ("optimize_setup", 1, move_optimize_setup),
     ("rename", 1, move_rename),
     ("delete", 1, move_delete),
-    ("set_parameter", 1, move_parameter),
 ]
 
 
