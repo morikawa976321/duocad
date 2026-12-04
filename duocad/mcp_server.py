@@ -267,10 +267,11 @@ class DocumentTools:
         include_bbox: bool = False,
         include_regions: bool = False,
     ) -> dict:
-        """ボディ一覧・スケッチ一覧とパラメータ一覧。
+        """ボディ一覧とスケッチ一覧(各図形は解決済みの数値 `params`)。
 
-        各図形は `params`(解決済みの数値)と `parameters`(その数値を持つパラメータ名)の
-        **両方**を返す(名前だけでは今の値が分からず、数値だけでは名前つきの寸法を指せない)。
+        **パラメータ名(`d<n>`)とパラメータ表は返さない**: 全部が自動の名前で、名前で値を打ち直す `set_parameter` は
+        公開していないので、AI が使えない。大きな文書では表と名前の対応だけで応答の半分を占め、Claude Code が
+        応答をファイルへ逃がす(docs/AI_INTEGRATION.md「Claude Code(MCP)経由の待ち時間の内訳」。issue #326)。
         `include_regions` は領域の数え上げに計算コストがあるので任意。
         """
         document = self.session.document
@@ -302,7 +303,6 @@ class DocumentTools:
                     "entity_id": entity.id,
                     "kind": entity.kind,
                     "params": sketch.entity_params(document, sk.id, entity.id),
-                    "parameters": dict(entity.params),
                 }
                 for entity in sk.entities
             ]
@@ -330,7 +330,6 @@ class DocumentTools:
             "visible_count": sum(1 for body in bodies if body["visible"]),
             "bodies": bodies,
             "sketches": sketches_out,
-            "parameters": dict(document.parameters),
             "can_undo": self.session.can_undo,
             "can_redo": document.log.can_redo,
             # **`Session.applied_count` を使う**(`len(log.entries)` ではない)。ログの長さは
@@ -900,7 +899,7 @@ class McpServer:
             }
         return {
             "content": [
-                {"type": "text", "text": wire.dumps(payload, indent=2)}
+                {"type": "text", "text": wire.dumps(payload, separators=(",", ":"))}
             ],
             "isError": False,
         }

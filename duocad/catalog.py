@@ -386,8 +386,8 @@ COMMANDS: tuple[Command, ...] = (
         category="query",
         description=(
             "開いている文書のボディ一覧(body_id・名前・種別・可視性・面数・体積)と"
-            "スケッチ・パラメータ一覧を返す。set_visible や describe_shape、"
-            "pattern_* を呼ぶ前に、どのボディ・図形・寸法名が"
+            "スケッチ一覧(各図形の種類と数値)を返す。set_visible や describe_shape、"
+            "pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
             "存在するかを知るために最初に呼ぶ。"
             "document_open が false なら人が文書を開いていない(トップ画面)ので、"
             "形を変えるツールは断られる。人に画面で新規か既存の文書を開いてもらうこと。"

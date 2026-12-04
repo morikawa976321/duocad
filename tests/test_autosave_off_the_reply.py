@@ -19,14 +19,15 @@ from session_support import browser as _browser
 
 
 def _reference(log: OpLog, created) -> str:
-    """覚える仕組みの無い素朴な書き方(`to_json` が変える前の実装そのもの)。"""
+    """覚える仕組みの無い素朴な書き方。空白なしの JSON で、`operations` の中だけ1行に1操作。"""
     payload: dict = {"version": log.FORMAT_VERSION}
     if created is not None:
         payload["created"] = created
     if log._numbering:
         payload["numbering"] = dict(log._numbering)
-    payload["operations"] = [asdict(operation) for operation in log.entries]
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+    lines = [json.dumps(asdict(operation), ensure_ascii=False, separators=(",", ":")) for operation in log.entries]
+    body = "[\n" + ",\n".join(lines) + "\n]" if lines else "[]"
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"operations":' + body + "}"
 
 
 def _log_with_a_big_operation() -> OpLog:
