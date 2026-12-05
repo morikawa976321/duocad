@@ -357,6 +357,22 @@ def is_test(path: str) -> bool:
     return path.startswith("tests/") and posixpath.basename(path).startswith("test_") and path.endswith(".py")
 
 
+def test_names(text: str) -> set[str]:
+    """テストファイルに def で書いたテスト(`test_x`・`TestY::test_z`)。引数で増やした分は数えない。"""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            names.add(node.name)
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            names.update(f"{node.name}::{item.name}" for item in node.body
+                         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"))
+    return names
+
+
 def static_dependents(graph: Graph, changed: set[str], through=lambda path: True) -> set[str]:
     """変えたファイルを(静的に)使うファイル。終端の辺は、変わったのがそのファイル自身のときだけ遡る。
     through(path) が偽のファイルには入るが、その先へは遡らない。"""
@@ -428,7 +444,7 @@ class Selection:
     whole: set[str] = field(default_factory=set)
     #: 個別に回すノードID
     nodes: set[str] = field(default_factory=set)
-    #: 変えたテストファイル。記録に無いテスト(足したテスト)を回すために集める
+    #: 集めて、記録に無いテストを回すファイル(変えたテストファイルと、記録の後に足したテストを持つファイル)
     collect: set[str] = field(default_factory=set)
     #: 凍結中の形状最適化(tests/topopt/)で関係したもの。--topopt のときだけ whole に入る
     frozen: set[str] = field(default_factory=set)
@@ -583,6 +599,17 @@ def select(graph: Graph, deps: Deps, changed: set[str], versions: dict[str, tupl
     for test, dirs in graph.scans.items():
         if any(path.split("/")[0] in dirs for path in changed):
             selection.take_file(test, f"{'・'.join(sorted(dirs))} の下を走査している", include_frozen)
+
+    # 記録の後に足され、まだ一度も回っていないテスト(別のセッションのコミットなど、この差分に無いもの)は、一度回して記録に載せる。
+    recorded: dict[str, set[str]] = {}
+    for nodeid in deps.tests:
+        path, name = nodeid.split("::", 1)
+        recorded.setdefault(path, set()).add(name.split("[", 1)[0])
+    for path in sorted(texts):
+        if (is_test(path) and path not in selection.whole and (not path.startswith(FROZEN) or include_frozen)
+                and test_names(texts[path]) - recorded.get(path, set())):
+            selection.collect.add(path)
+            selection.why.setdefault(path, "記録の後に足した")
     return selection
 
 
@@ -685,9 +712,6 @@ def main(argv: list[str] | None = None) -> int:
         return _pytest([*topopt, *passthrough])
 
     changed, gone = changed_files(args.base)
-    if not changed:
-        print(f"{args.base} から変えたファイルがありません(コミット済みの変更なら --base <変える前の ref>)。", file=sys.stderr)
-        return 0
     texts = read_repo()
     graph = build_graph(texts, gone)
     selection = select(graph, deps, changed, versions_of({p for p in changed if p.endswith(".py")}, args.base, texts),
@@ -698,15 +722,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         return _pytest([*topopt, *passthrough])
 
+    if not changed and not selection.files():
+        print(f"{args.base} から変えたファイルがありません(コミット済みの変更なら --base <変える前の ref>)。", file=sys.stderr)
+        return 0
     frozen = f"(凍結中の tests/topopt/ の {len(selection.frozen)} ファイルは --topopt で)" if selection.frozen and not args.topopt else ""
     added = selection.collect - selection.whole
     print(f"変更 {len(changed)} ファイル → テスト {len(selection.nodes)} 件 + ファイル丸ごと {len(selection.whole)} 本"
-          + (f" + 変えたテストファイル {len(added)} 本の足したテスト" if added else "") + frozen, file=sys.stderr)
+          + (f" + 記録に無いテストを {len(added)} 本のファイルから" if added else "") + frozen, file=sys.stderr)
     if args.list:
         for target in sorted(selection.whole) + sorted(selection.nodes):
             print(f"{target}\t{selection.why.get(target, '')}")
         for path in sorted(added):
-            print(f"{path}\t記録に無いテスト(足したテスト)")
+            print(f"{path}\t記録に無いテストだけ({selection.why.get(path, '変えたテストファイル')})")
         return 0
     files = sorted(path for path in selection.files() if (ROOT / path).is_file())
     if not files:

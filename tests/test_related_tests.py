@@ -67,6 +67,13 @@ def test_a_changed_test_file_runs_the_changed_and_added_tests_and_failures_until
     assert selection.collect == {"tests/test_y.py"}  # 記録に無い test_new は集めて回す(tests/deps_recorder.keep_selected)
 
 
+def test_a_test_missing_from_the_record_is_collected_even_if_nothing_it_runs_changed():
+    """別のセッションがコミットした、まだ一度も回っていないテストは、この差分に関係なく一度回す。"""
+    texts = {**TEXTS, "tests/test_x.py": "def test_a():\n    pass\n\n\nclass TestNew:\n    def test_it(self):\n        pass\n"}
+    assert _select({"duocad/b.py": B.replace("return TOL", "return -TOL")}, texts=texts).collect == {"tests/test_x.py"}
+    assert _select({"duocad/b.py": B.replace("return TOL", "return -TOL")}).collect == set()
+
+
 def test_a_changed_ts_file_runs_only_the_evaluators_that_import_it():
     texts = {"web/src/keys.ts": "export const k = 1\n", "web/src/other.ts": "export const o = 1\n",
              "tests/eval_keys.mjs": "import { k } from '../web/src/keys.ts'\n",
