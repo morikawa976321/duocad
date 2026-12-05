@@ -20,6 +20,7 @@ from duocad.catalog import COMMANDS
 from duocad.document import Body
 from duocad.entry import entry_for
 from duocad.mcp_server import DocumentTools, McpServer
+from duocad.oplog import verb_handler
 from duocad.selection import set_visible
 from duocad.server import Session
 from document_support import BOX_X, BOX_Y, BOX_Z
@@ -753,10 +754,39 @@ def test_describe_document_lists_sketches_and_their_entities(empty_session: Sess
     sketches = {sketch["sketch_id"]: sketch for sketch in payload["sketches"]}
     assert sketch_id in sketches
     assert sketches[sketch_id]["plane"]["name"] == "XY"
-    entities = sketches[sketch_id]["entities"]
-    assert [entity["entity_id"] for entity in entities] == [entity_id]
-    assert entities[0]["kind"] == "circle"
-    assert entities[0]["params"]["diameter"] == 20.0
+    assert sketches[sketch_id]["by_kind"] == {"circle": 1}
+    assert sketches[sketch_id]["entities"] == {
+        "circle": {"cols": ["entity_id", "cx", "cy", "diameter"], "rows": [[entity_id, 0, 0, 20]]}
+    }
+
+
+def test_entity_table_keeps_values_under_their_columns_when_old_rectangles_lack_angle(empty_session: Session):
+    """落ちたら: `angle` を持たない時代の長方形が混ざると、表の値が列からずれて、AI が別の数を幅や角度と読む。"""
+    server = McpServer(DocumentTools(empty_session))
+    document = empty_session.document
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    legacy = document.log.append(
+        "add_rectangle",
+        {
+            "sketch_id": sketch_id,
+            "entity_id": "entity-legacy-rect",
+            "kind": "rectangle",
+            "params": {"x": 1.0, "y": 2.0, "width": 10.0, "height": 4.0},
+        },
+    )
+    verb_handler("add_rectangle").do(document, legacy)
+    line = call(server, "add_line", {"sketch_id": sketch_id, "p0": [0, 0], "p1": [5, 0]})["entity_id"]
+    current = call(
+        server, "add_rectangle", {"sketch_id": sketch_id, "corner": [3, 4], "width": 6, "height": 7, "angle": 30}
+    )["entity_id"]
+
+    described = call(server, "describe_document")["sketches"][0]
+
+    assert described["by_kind"] == {"rectangle": 2, "line": 1}
+    rectangles = described["entities"]["rectangle"]
+    assert rectangles["cols"] == ["entity_id", "x", "y", "width", "height", "angle"]
+    assert rectangles["rows"] == [["entity-legacy-rect", 1, 2, 10, 4, None], [current, 3, 4, 6, 7, 30]]
+    assert described["entities"]["line"]["rows"] == [[line, 0, 0, 5, 0]]
 
 
 def test_numbers_returned_to_ai_are_rounded(empty_session: Session):
@@ -765,9 +795,9 @@ def test_numbers_returned_to_ai_are_rounded(empty_session: Session):
     sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
     call(server, "add_circle", {"sketch_id": sketch_id, "center": [0.1 + 0.2, 1 / 3], "diameter": 2.0})
 
-    params = call(server, "describe_document")["sketches"][0]["entities"][0]["params"]
+    circles = call(server, "describe_document")["sketches"][0]["entities"]["circle"]
 
-    assert params == {"cx": 0.3, "cy": 0.333333333, "diameter": 2}
+    assert circles["rows"][0][1:] == [0.3, 0.333333333, 2]
 
 
 def test_region_counts_are_opt_in(empty_session: Session):

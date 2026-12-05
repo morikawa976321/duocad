@@ -30,7 +30,8 @@
 
 ## 呼び方の型
 
-1. `describe_document` で `body_id` / スケッチ / 図形と数値を知る。手前の部品を隠すなら `set_visible(body_id, false)`
+1. `describe_document` で `body_id` / スケッチ / 図形と数値を知る（図形はスケッチごとに種類別の表 `entities.<種類>` =
+   `{cols, rows}` と件数 `by_kind`。行の先頭が `entity_id`、値の無い所は `null`）。手前の部品を隠すなら `set_visible(body_id, false)`
    （人間の画面からも消える。**可視性は操作ログに載らないので `undo` では戻らない** —— 戻すのは `set_visible(body_id, true)`）
 2. `set_selection`（`refs` か `predicate`）→ 必要なら `measure` で確認
    - `measure` は**測るだけ**（verb ではない）。頂点・直線の辺・平らな面・スケッチの点・スケッチの線分・領域・原点の7パーツ（点・軸・平面）を2つ置くと `between.distance`
