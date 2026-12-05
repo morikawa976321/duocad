@@ -1,11 +1,10 @@
 /**
  * ホバー中・選択中の辺と頂点の描画(`solidFeatures.ts` が何を描くかを決め、ここは描き方だけを持つ)。
  *
- * 1つの印を複数の描画で重ねる: 隠れた部分(手前に何かある所)は細く薄く、見えている部分は暗い縁 → 本体 → (ホバー中の
- * 選択済みだけ)芯。縁があるので、明るい面・橙に塗った選択面・色つきの軸線の上でも輪郭が残る。
+ * 1つの印を複数の描画で重ねる: 隠れた部分(手前に何かある所)は細く薄く、見えている部分は本体 → (ホバー中だけ)芯。
+ * 頂点の印だけは本体の下に暗い縁を敷く: 白っぽい原点の球の上では、橙の四角が明るさで分かれない(約 1.1:1)。
  *
  * 辺は状態ごとに全部の折れ線を1つのジオメトリへまとめる(フィレット対象を一括で選んでも描画呼び出しが増えない)。
- * まとめるので、縁は全部引いてから本体を引け、辺どうしの継ぎ目に縁の切れ込みが出ない。
  */
 import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
@@ -14,8 +13,8 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 
 import { withLineDepthBias } from './sketchLine'
 import {
-  DEPTH_BIAS_LAYER, FEATURE_MARK_CASING_COLOR, FEATURE_MARK_CASING_PX, FEATURE_MARK_CORE_PX, FEATURE_MARK_HIDDEN_OPACITY,
-  FEATURE_MARK_HIDDEN_PX, FEATURE_MARK_WIDTH_PX, HIGHLIGHT_COLOR, HOVER_LIGHTEN, LAYER, PICK_EDGE_COLOR, VERTEX_MARK_PX,
+  DEPTH_BIAS_LAYER, FEATURE_MARK_CORE_PX, FEATURE_MARK_HIDDEN_OPACITY, FEATURE_MARK_HIDDEN_PX, FEATURE_MARK_WIDTH_PX,
+  HIGHLIGHT_COLOR, HOVER_LIGHTEN, LAYER, PICK_EDGE_COLOR, VERTEX_MARK_CASING_COLOR, VERTEX_MARK_CASING_PX, VERTEX_MARK_PX,
   lighten, withDepthBias,
 } from './viewportConstants'
 
@@ -100,17 +99,12 @@ export function createFeatureMarks(clippingPlanes: THREE.Plane[]): FeatureMarks 
     return material
   }
 
-  // 順序: 隠れた部分 → 全状態の縁 → ホバー → 選択 → 選択済みのホバー → 芯。
-  // 縁を全部先に引き、芯を最後に引くので、別のボディの同じ場所の辺(片方を選択・片方をホバー)でも橙の中に芯が残る。
-  const casing = (state: MarkState): Pass => ({
-    order: 1,
-    material: lineMaterial(FEATURE_MARK_CASING_COLOR, FEATURE_MARK_WIDTH_PX[state] + FEATURE_MARK_CASING_PX),
-  })
+  // 順序: 隠れた部分 → (頂点の縁) → ホバー → 選択 → 選択済みのホバー → 芯。
+  // 芯を最後に引くので、別のボディの同じ場所の辺(片方を選択・片方をホバー)でも橙の中に芯が残る。
   const bodyOrder: Record<MarkState, number> = { hover: 2, selected: 3, both: 4 }
   const edgePassesOf = (state: MarkState): Pass[] => {
     const passes: Pass[] = [
       { order: 0, material: hiddenLineMaterial(markColor(state)) },
-      casing(state),
       { order: bodyOrder[state], material: lineMaterial(markColor(state), FEATURE_MARK_WIDTH_PX[state]) },
     ]
     if (state !== 'selected') passes.push({ order: 5, material: lineMaterial(HOVER_COLOR, FEATURE_MARK_CORE_PX) })
@@ -125,7 +119,7 @@ export function createFeatureMarks(clippingPlanes: THREE.Plane[]): FeatureMarks 
     const size = VERTEX_MARK_PX * 2 + (state === 'selected' ? 0 : 2)
     const passes: Pass[] = [
       { order: 6, material: hiddenPointMaterial(markColor(state)) },
-      { order: 7, material: pointMaterial(FEATURE_MARK_CASING_COLOR, size + FEATURE_MARK_CASING_PX) },
+      { order: 7, material: pointMaterial(VERTEX_MARK_CASING_COLOR, size + VERTEX_MARK_CASING_PX) },
       { order: 6 + bodyOrder[state], material: pointMaterial(markColor(state), size) },
     ]
     if (state !== 'selected') passes.push({ order: 11, material: pointMaterial(HOVER_COLOR, VERTEX_MARK_PX) })
