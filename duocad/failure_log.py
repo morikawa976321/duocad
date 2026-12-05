@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import gzip
 import hashlib
 import json
@@ -30,9 +29,12 @@ from .paths import REPO_ROOT
 RECORDS = "records"
 DOCUMENTS = "documents"
 STEPS = "steps"
+#: STEP を `steps/` に分けた文書の名前の末尾(`documents/<digest>` に続く)。STEP を中に持つ文書は `.json.gz` のまま。
+#: 名前で分けるので、読むときに置き場の名前へ戻すのはこちらだけ(元の文書の文字列が同じ形を含んでいても取り違えない)。
+SPLIT_SUFFIX = ".steps.json.gz"
 
-#: 控えの文書で `embedded_step.ARG` の値の代わりに置く、`steps/` の中のファイル名。ファイルの中身は値の base64 を解いた
-#: gzip のバイト列そのもので、名前はその sha256。`.` は base64 に無いので、この形を知らない duocad が開けば展開の失敗で断る。
+#: 分けた文書で `embedded_step.ARG` の値の代わりに置く、`steps/` の中のファイル名。ファイルの中身は値の base64 を解いた
+#: gzip のバイト列そのもので、名前はその sha256。
 _STEP_REFERENCE = re.compile(r'"steps/([0-9a-f]{64})\.step\.gz"')
 _GZIP_MAGIC = b"\x1f\x8b"
 
@@ -124,17 +126,13 @@ def _write(directory: Path, *, phase: str, verb: str, args: dict, document: Any,
     with _LOCK:
         documents = directory / DOCUMENTS
         documents.mkdir(parents=True, exist_ok=True)
-        stored = documents / f"{digest}.json.gz"
-        if not stored.exists():
+        whole, split = documents / f"{digest}.json.gz", documents / f"{digest}{SPLIT_SUFFIX}"
+        if not (whole.exists() or split.exists()):
             kept, steps = _without_steps(text, document.log.entries)
-            # STEP を先に置く: 途中で止まっても、文書が無い STEP を指すことはない(余った STEP が残るだけ)。
+            # STEP を先に置く: 途中で止まっても、文書が指す STEP が無い状態にはならない(どこからも指されない STEP が残るだけ)。
             for name, data in steps.items():
-                step = directory / STEPS / f"{name}.step.gz"
-                if not step.exists():
-                    step.parent.mkdir(parents=True, exist_ok=True)
-                    temporary = _temporary(step)
-                    temporary.write_bytes(data)
-                    temporary.replace(step)
+                _place_step(directory / STEPS / f"{name}.step.gz", data)
+            stored = split if steps else whole
             temporary = _temporary(stored)
             with gzip.open(temporary, "wt", encoding="utf-8") as handle:
                 handle.write(kept)
@@ -175,8 +173,11 @@ def _write(directory: Path, *, phase: str, verb: str, args: dict, document: Any,
 def _without_steps(text: str, operations: Iterable) -> tuple:
     """(STEP の本文を `steps/` のファイル名に置き換えた文書, {名前: そのファイルに書くバイト列})。
 
-    置き換えは文書の文字列の上で行う(`to_json` の書式に頼らない)。読み戻して元と1字でも違えば、置き換えずに返す。
+    置き換えは文書の文字列の上で行う(`to_json` の書式に頼らない)。置き場の名前と同じ形の文字列を元から含む文書と、
+    読み戻して元と1字でも違う文書は、置き換えずに返す。
     """
+    if _STEP_REFERENCE.search(text):
+        return text, {}
     steps: dict = {}
     kept = text
     for operation in operations:
@@ -185,7 +186,7 @@ def _without_steps(text: str, operations: Iterable) -> tuple:
             continue
         try:
             data = base64.b64decode(packed, validate=True)
-        except binascii.Error:
+        except ValueError:  # binascii.Error も、ASCII でない文字の ValueError もここ
             continue
         if not data.startswith(_GZIP_MAGIC):
             continue
@@ -196,6 +197,22 @@ def _without_steps(text: str, operations: Iterable) -> tuple:
     if steps and _with_steps(kept, steps.__getitem__) != text:
         return text, {}
     return kept, steps
+
+
+def _place_step(target: Path, data: bytes) -> None:
+    if target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _temporary(target)
+    temporary.write_bytes(data)
+    try:
+        temporary.replace(target)
+    except PermissionError:
+        # Windows では、別のプロセスが同じ名前へ同時に置き換えると片方が断られる(4プロセスで120回中6回、実測)。
+        # 中身は名前で決まるので、先に置かれた方を使う。
+        temporary.unlink(missing_ok=True)
+        if not target.exists():
+            raise
 
 
 def _with_steps(text: str, read: Callable[[str], bytes]) -> str:
@@ -221,8 +238,12 @@ def load_records(directory: Path) -> list:
 
 
 def document_text(directory: Path, digest: str) -> str:
-    """失敗した時点の文書(記録したときの `to_json` と同じ文字列。STEP の本文は `steps/` から戻す)。"""
+    """失敗した時点の文書(記録したときの `to_json` と同じ文字列。STEP を分けた文書は `steps/` から本文を戻す)。"""
     directory = Path(directory)
-    with gzip.open(directory / DOCUMENTS / f"{digest}.json.gz", "rt", encoding="utf-8") as handle:
+    split = directory / DOCUMENTS / f"{digest}{SPLIT_SUFFIX}"
+    if not split.exists():
+        with gzip.open(directory / DOCUMENTS / f"{digest}.json.gz", "rt", encoding="utf-8") as handle:
+            return handle.read()
+    with gzip.open(split, "rt", encoding="utf-8") as handle:
         text = handle.read()
     return _with_steps(text, lambda name: (directory / STEPS / f"{name}.step.gz").read_bytes())

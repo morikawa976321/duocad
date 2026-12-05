@@ -121,12 +121,19 @@ def test_a_step_is_kept_once_outside_the_documents(tmp_path) -> None:
         assert failure_log.document_text(tmp_path, entry["document"]) == texts[entry["document"]]
 
 
-def test_a_document_kept_with_its_step_inside_still_reads(tmp_path) -> None:
-    """STEP を文書の中に持ったまま書いた控えも、そのまま読める。落ちたら、既存の控えが再生できなくなる。"""
-    text = '{"version":4,"operations":[\n{"args":{"' + embedded_step.ARG + '":"' + embedded_step.pack("ISO-10303-21;") + '"}}\n]}'
+def test_a_document_kept_with_its_step_inside_reads_as_written(tmp_path) -> None:
+    """STEP を文書の中に持つ控え(この形の前に書いたもの・置き場の名前と同じ形の文字列を元から含むもの)は、書いたとおりに読める。
+    落ちたら、既存の控えが再生できないか、名前を取り違えて別の文書を返すか、記録そのものが失われる。"""
+    reference = "steps/" + "0" * 64 + ".step.gz"
+    packed = embedded_step.pack("ISO-10303-21;")
+    old = '{"version":4,"operations":[\n{"args":{"' + embedded_step.ARG + '":"' + packed + '","name":"' + reference + '"}}\n]}'
     (tmp_path / failure_log.DOCUMENTS).mkdir()
-    (tmp_path / failure_log.DOCUMENTS / "old.json.gz").write_bytes(gzip.compress(text.encode("utf-8")))
-    assert failure_log.document_text(tmp_path, "old") == text
+    (tmp_path / failure_log.DOCUMENTS / "old.json.gz").write_bytes(gzip.compress(old.encode("utf-8")))
+    assert failure_log.document_text(tmp_path, "old") == old
+    document = Document()
+    document.log.append("import_step", {"source_name": reference, embedded_step.ARG: packed, "body_ids": ["b1"]})
+    failure_log.record(tmp_path, phase="apply", verb="fillet", args={}, document=document, error=brep_checks.KernelFailure("壊れた形"))
+    assert failure_log.document_text(tmp_path, failure_log.load_records(tmp_path)[0]["document"]) == document.log.to_json()
 
 
 def test_a_failed_preview_is_kept_once_as_a_preview(tmp_path) -> None:
