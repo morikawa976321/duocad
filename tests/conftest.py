@@ -11,9 +11,9 @@ from duocad.topopt import trace
 from document_support import document_with_box
 from session_support import session_with_box
 
-#: 全件を並べるワーカー数。縛るのは CPU(14コア)ではなくメモリで、別のセッションが同時に回しても空きに収まる数にする
-#: (4本でピーク 3.2 GB、8本で 4.9 GB・時間は 15 秒しか縮まない。2026-10-24 実測、docs/DEV_NOTES.md「環境」)。
-WORKERS_FOR_THE_WHOLE_SUITE = 4
+#: 全件を並べるワーカー数(2026-12-06 本人決定)。縛るのは CPU(14コア)ではなくメモリ: 4本 2分18秒・4.9 GB、
+#: 6本 1分45秒・6.0 GB、8本 1分33秒・7.1 GB(2026-12-06 実測、docs/DEV_NOTES.md「環境」)。
+WORKERS_FOR_THE_WHOLE_SUITE = 6
 
 #: 形状最適化だけを守るテスト。開発も製品での公開も凍結中なので、既定の実行では集めない(docs/STABLE.md「安定版で出さない機能」)。
 FROZEN_TOPOPT = Path(__file__).resolve().parent / "topopt"

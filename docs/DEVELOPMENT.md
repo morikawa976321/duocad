@@ -193,7 +193,7 @@ Vite の開発サーバは設定 JSON も HTTP プロキシも持たず、別オ
 
 サーバもブラウザも要らない。実STEPを読む重いテストは含まない。ただし `tests/eval_*.mjs` を走らせる検査と `tests/test_protocol.py` の型検査は Node 23.6 以上と `web/node_modules` を使うので、先に §1.1 の `npm install --prefix web` を済ませる（無いと素の clone で20件余りが落ちる）。
 
-- **全件は4ワーカーで並べて走る**（pytest-xdist。`pyproject.toml` の `addopts` の `-n auto --dist worksteal`）。ファイルやテストを
+- **全件は6ワーカーで並べて走る**（pytest-xdist。`pyproject.toml` の `addopts` の `-n auto --dist worksteal`）。ファイルやテストを
   名指ししたときは直列（ワーカーの立ち上げに毎回約10秒かかり、1ファイルなら直列の方が速い）。ワーカー数は `tests/conftest.py` の
   `WORKERS_FOR_THE_WHOLE_SUITE`、その場で変えるなら `-n 8` / `-n 0`。`pytest-xdist` の入っていない `.venv` では `-n` を読めずに
   止まるので、`uv sync --frozen --extra gpu` で入れる。
