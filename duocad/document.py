@@ -11,9 +11,9 @@ ID重複の `add_body` は ValueError(黙って無視すると取り消しや再
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Optional
-from uuid import uuid4
 
 BodyId = str
 
@@ -51,9 +51,52 @@ def unknown_id_message(
     return f"no such {kind}: {missing!r}{scope} (existing: {listed})"
 
 
-def new_body_id() -> BodyId:
-    """新しいBodyId(再生時は記録済みのIDを使うのでここは通らない)。持ち主がこのモジュールなのは、verb側だと `io_step` が verbs/ を引き層が逆になるため。"""
-    return f"body-{uuid4().hex[:12]}"
+#: ID の種類 → (頭の1文字, 通し番号の種類)。番号は名前の番号(`naming`)とは別に、`OpLog` が種類ごとに数える
+#: (undo しても下げない・保存に載る)。文書の外では一意でない —— 別の文書や写しには同じ ID がある。
+_ID_KINDS = {"body": ("b", "body_id"), "sketch": ("s", "sketch_id"), "entity": ("e", "entity_id")}
+#: 番号は18桁まで。それより長いものは ID として数えない(`int` の桁数の上限で文書を開けなくなるのを防ぐ。1つずつ振る番号は届かない)。
+_SHORT_ID = re.compile(r"([bse])([1-9][0-9]{0,17})")
+
+
+def new_id(doc: "Document", kind: str) -> str:
+    """新しい ID(`b12` のような、種類ごとの通し番号)。再生は記録済みの ID を使うのでここを通らない。"""
+    prefix, counter = _ID_KINDS[kind]
+    return f"{prefix}{doc.log.allocate_id_number(counter)}"
+
+
+def new_body_id(doc: "Document") -> BodyId:
+    """新しいBodyId。持ち主がこのモジュールなのは、verb側だと `io_step` が verbs/ を引き層が逆になるため。"""
+    return new_id(doc, "body")
+
+
+def note_ids_in_use(doc: "Document") -> None:
+    """保存に番号の欄が無い種類について、ログに記録された ID の番号を使用済みにする(開いた直後)。
+    番号の欄を落とした保存(番号を知らない版・手で書いたファイル)でも、同じ ID をもう一度振らない。
+
+    欄のある種類は保存した値を信じる(名前が ID と同じ形 `b2` でも番号を進めない)。今ある要素でなくログを見るのは、
+    消した図形も undo で戻るので、その番号も使用済みにするため。欄の無い文書で名前が ID と同じ形なら、番号が飛ぶだけ。
+    """
+    saved = doc.log.numbering()
+    counters = {prefix: counter for prefix, counter in _ID_KINDS.values() if counter not in saved}
+    if not counters:
+        return
+    highest: dict = {}
+    pending: list = [operation.args for operation in doc.log.entries]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            match = _SHORT_ID.fullmatch(value)
+            if match and match[1] in counters:
+                counter = counters[match[1]]
+                highest[counter] = max(highest.get(counter, 0), int(match[2]))
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list) and value and not isinstance(value[0], (int, float)):
+            # 数で始まる並び(メッシュの頂点・三角形、座標)は ID を含まない。数十万件を1つずつ見ない。
+            pending.extend(value)
+    for counter, number in highest.items():
+        doc.log.note_number(counter, number)
 
 
 @dataclass(frozen=True)

@@ -297,7 +297,7 @@ def _place(
 
 def _place_new(doc: Document, build: Build) -> _Placement:
     result = build(None, ())
-    created = new_body_id()
+    created = new_body_id(doc)
     numbered = _add_numbered_body(doc, created, result["shape"])
     return _Placement(created, numbered=numbered, previous={created: None})
 

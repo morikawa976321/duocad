@@ -501,6 +501,7 @@ def test_a_dimension_derived_from_what_the_person_said_passes_through():
         "t-2mmの板になるよう押し出して",
         "x_10だけずらして",
         "R3-R5で丸めて",
+        "b2の角をR3で丸めて",
         "wall-5ミリにして",
         "半径は三ミリで角を丸めて",
         "直径を十ミリにして",
@@ -524,6 +525,8 @@ def test_a_quantity_written_as_a_notation_or_in_kanji_is_not_taken_for_none_give
     [
         "sketch-1c72a3c7ab12の角を丸めておいて",
         "entity-75aaを丸めて",
+        "e12を丸めて",
+        "b2の角を丸めて",
         "Bracket-2の角を丸めて",
         "二度と同じ失敗をしないように角を処理して",
         "四角いボディの角を処理して",

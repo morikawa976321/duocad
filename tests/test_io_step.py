@@ -82,7 +82,7 @@ def test_export_from_empty_document_raises_and_writes_no_file(tmp_path):
 
 def _add_solid_body(doc: Document, name: str, box) -> str:
     """テスト用に `kind="solid"` のBodyを直接足す(既定 `visible=True`)。"""
-    body_id = new_body_id()
+    body_id = new_body_id(doc)
     doc.add_body(Body(id=body_id, name=name, kind="solid", shape=box))
     return body_id
 
@@ -315,7 +315,7 @@ def test_replaying_a_log_imported_before_the_check_still_opens(tmp_path):
     document = Document()
     for text in (_box_and_a_loose_face_step(tmp_path), _step_with_a_broken_face_reference(tmp_path)):
         document.log.append(
-            "import_step", {"source_name": "old.step", embedded_step.ARG: embedded_step.pack(text), "body_ids": [new_body_id()]}
+            "import_step", {"source_name": "old.step", embedded_step.ARG: embedded_step.pack(text), "body_ids": [new_body_id(document)]}
         )
 
     reopened = Document()

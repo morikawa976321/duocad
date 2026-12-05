@@ -125,7 +125,7 @@ def _count_copies(document: Document, sketch_id: str, entity_ids: Sequence[str],
 
 def _bake(document: Document, verb: str, sketch_id: str, entity_ids: List[str], place: Placement, shaped: dict) -> List[str]:
     """新しい ID で複製を作り、ログに1行足す。"""
-    new_ids = [new_entity_id() for _ in range(_count_copies(document, sketch_id, entity_ids, place))]
+    new_ids = [new_entity_id(document) for _ in range(_count_copies(document, sketch_id, entity_ids, place))]
     created = _make_copies(document, sketch_id, entity_ids, place, new_ids, verb=verb)
     document.log.append(verb, {"sketch_id": sketch_id, "entities": list(entity_ids), **shaped, "created": list(created)})
     return created

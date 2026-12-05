@@ -32,7 +32,7 @@ from . import (
 from .autosave import Autosave
 from .workspace import CommandState, NoCommand, Workspace, merge_args, shape_ref_bodies, stageable, stageable_verb_names
 from . import document_snapshot
-from .document import Document
+from .document import Document, note_ids_in_use
 from .document_store import DocumentStore, _RESERVED_WINDOWS_NAMES
 from .entry import entries, entry_for, preview_fallback_for
 from .measure import inspect_selection, measure_selection
@@ -1403,6 +1403,7 @@ class Session:
             started = time.perf_counter()
             log.replay(document)
             build_seconds = time.perf_counter() - started
+        note_ids_in_use(document)
 
         # 開けたものが編集中のファイルになる。再生が落ちたときはここまで来ないので現在名も差し替わらない。
         self._replace_document(

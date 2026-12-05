@@ -187,9 +187,30 @@ Vite の開発サーバは設定 JSON も HTTP プロキシも持たず、別オ
 
 ### pytest（コア・MCPの契約）
 
+**作業中は、変えたコードを実行するテストだけを回す。全件は develop → main の前（`tools/gate.ps1`）に回す。**
+
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe tools\related_tests.py              # 作業ツリーの変更（未コミット・未追跡）に関係するテスト
+.\.venv\Scripts\python.exe tools\related_tests.py --base HEAD~3  # コミット済みの変更も含める
+.\.venv\Scripts\python.exe tools\related_tests.py --list       # 選んだテストと理由を出すだけ
+.\.venv\Scripts\python.exe -m pytest -q                        # 全件
 ```
+
+- **選び方**（`tools/related_tests.py`）: pytest は毎回、各テストが実行したリポジトリの中の関数を
+  `.pytest_cache/duocad/test-deps.json` に記録する（`tests/deps_recorder.py`。回したテストの分だけ書き換える）。
+  変えた `.py` を関数の単位で base と比べ（docstring・コメント・行の位置は見ない）、変わった関数を前に実行していたテストを選ぶ。
+  関数の外（import・定数・クラスの属性）を変えたら、その名前を読む関数を実行したテストを選ぶ。名前は、そのファイルから
+  `from x import 名前` / `x.名前` で受け取った先まで辿り、別のところから受け取った同じ名前は数えない。
+  テストのファイルを変えたら、変えたテストと足したテスト（記録に無いもの）を回す。落ちたテストは通るまで毎回回す。
+- **子プロセスの中の実行は記録に写らない。** kernel_worker・interference_worker などの子と話したテストは、子の入口から import で
+  辿れるファイルを変えたら選ぶ（kernel のどこを変えても 270 件ほどが入る。広めに倒している）。
+- **`.py` 以外**（`tests/*.mjs`・`web/`・`tests/fixtures/`・docs）は、テストが文字列に書いたファイル名と TS の相対 import で辿る。
+  `test_ts_evaluators.py` は関係する評価口だけを回す。glob などでフォルダを走査するテストは、文字列に書いたトップのフォルダ
+  （`"duocad"`、`"web"`）の下を変えたら丸ごと回す。
+- **全件になるのは** `pyproject.toml`・`uv.lock`・`tests/conftest.py` を変えたときと、記録がまだ無いとき。
+- **拾えないもの**: 文字列を組み立てて開くファイル、記録した後に増えた呼び出しの経路のうち変えた関数を通らないもの。
+  これらは gate の全件で拾う。
+- 選んだテストの見積もり（記録した秒の和）が 20 秒を超えたら 4 ワーカー、それ以下は直列で回す。
 
 サーバもブラウザも要らない。実STEPを読む重いテストは含まない。ただし `tests/eval_*.mjs` を走らせる検査と `tests/test_protocol.py` の型検査は Node 23.6 以上と `web/node_modules` を使うので、先に §1.1 の `npm install --prefix web` を済ませる（無いと素の clone で20件余りが落ちる）。
 

@@ -82,7 +82,7 @@ def mirror_body(
     point = plane_args["plane_point"]
     normal = plane_args["plane_normal"]
 
-    new_ids = copy_ids(len(bodies), None, verb="mirror_body")
+    new_ids = copy_ids(doc, len(bodies), None, verb="mirror_body")
     names = add_transformed_copies(
         doc,
         bodies,
@@ -108,7 +108,7 @@ def _do_mirror_body(document: Document, operation: Operation) -> None:
     bodies = [document.get_body(body_id) for body_id in args["bodies"]]
     point = [float(value) for value in args["plane_point"]]
     normal = [float(value) for value in args["plane_normal"]]
-    new_ids = copy_ids(len(bodies), list(args.get("created") or []), verb="mirror_body")
+    new_ids = copy_ids(document, len(bodies), list(args.get("created") or []), verb="mirror_body")
     add_transformed_copies(
         document,
         bodies,

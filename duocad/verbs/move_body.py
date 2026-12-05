@@ -220,7 +220,7 @@ def move_body(
 
     numbered: dict = {}
     if copy:
-        new_ids = copy_ids(len(bodies), None, verb="move_body")
+        new_ids = copy_ids(doc, len(bodies), None, verb="move_body")
         names = add_transformed_copies(
             doc, bodies, lambda shape: transform(shape, True), new_ids, allocate=True
         )
@@ -269,7 +269,7 @@ def _do_move_body(document: Document, operation: Operation) -> None:
     bodies = [document.get_body(body_id) for body_id in args["bodies"]]
     transform = _shape_transform(args)
     if args.get("copy"):
-        new_ids = copy_ids(len(bodies), list(args.get("created") or []), verb="move_body")
+        new_ids = copy_ids(document, len(bodies), list(args.get("created") or []), verb="move_body")
         add_transformed_copies(
             document, bodies, lambda shape: transform(shape, True), new_ids, args.get("numbers"),
             names=args.get("names"),

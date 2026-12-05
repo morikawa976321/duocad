@@ -19,7 +19,7 @@ def _box(size: float, ox: float = 0.0) -> object:
 
 
 def _setup(session: Session) -> tuple[str, str]:
-    target_id, tool_id = new_body_id(), new_body_id()
+    target_id, tool_id = new_body_id(session.document), new_body_id(session.document)
     session.document.add_body(Body(id=target_id, name="target", kind="solid", shape=_box(20.0)))
     session.document.add_body(Body(id=tool_id, name="tool", kind="solid", shape=_box(7.0, 2.0)))
     _select(session, [{"body": tool_id, "kind": "face", "index": 1}])

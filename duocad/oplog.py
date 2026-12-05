@@ -95,6 +95,8 @@ class OpLog:
         #: 自動で振った名前の通し番号の、種類(`naming.BODY` 等)ごとの最大値。一度振った番号は
         #: 再利用しないので undo でも戻さず、保存にも載せる(載せないと開き直した文書が同じ番号をもう一度振る)。
         self._numbering: Dict[str, int] = {}
+        #: まだ操作に載っていない ID の番号(`allocate_id_number`)。次の `append` で `_numbering` へ移す。
+        self._reserved: Dict[str, int] = {}
         #: 大きな操作の JSON(`_operation_json`)。id(操作) -> (操作, args, 文字列, ファイルに書くバイト列)。
         self._serialized: Dict[int, tuple] = {}
 
@@ -123,6 +125,9 @@ class OpLog:
             verb=verb,
             args=dict(args or {}),
         )
+        for kind, number in self._reserved.items():
+            self._numbering[kind] = max(self._numbering.get(kind, 0), number)
+        self._reserved.clear()
         self._entries.append(operation)
         self._cursor = len(self._entries)
         return operation
@@ -161,6 +166,15 @@ class OpLog:
         self._numbering[kind] = number
         return number
 
+    def allocate_id_number(self, kind: str) -> int:
+        """ID の番号を振る。`_numbering`(保存に載る)へ移すのは操作が積まれたとき —— 断られた操作は文書のファイルを変えない。
+
+        振った番号は断られても再び振らない(欠番は害にならない。同じ番号を2度振るのを避ける方が単純)。
+        """
+        number = max(self._numbering.get(kind, 0), self._reserved.get(kind, 0)) + 1
+        self._reserved[kind] = number
+        return number
+
     def numbering(self) -> Dict[str, int]:
         """通し番号の写し(スナップショットが載せる。`to_json` の `numbering` と同じ中身)。"""
         return dict(self._numbering)
@@ -181,6 +195,7 @@ class OpLog:
         self._entries[:] = entries
         self._cursor = cursor
         self._numbering = dict(numbering)
+        self._reserved = {}
 
     def to_json(self, created: Optional[float] = None) -> str:
         """現在有効なエントリ全部をJSON文字列へシリアライズする。

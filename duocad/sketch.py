@@ -15,11 +15,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-from uuid import uuid4
 
 from . import datum, kernel_sketch
 from . import naming
-from .document import BodyId, Document, unknown_id_message
+from .document import BodyId, Document, new_id, unknown_id_message
 from .oplog import Operation, register_verb
 from . import selection
 from .entry import entry
@@ -29,9 +28,9 @@ EntityId = str
 PatternId = str
 
 
-def new_entity_id() -> EntityId:
-    """新しい図形のID(**再生時は記録済みのIDをそのまま使う**のでここは通らない)。"""
-    return f"entity-{uuid4().hex[:12]}"
+def new_entity_id(doc: Document) -> EntityId:
+    """新しい図形のID。番号は文書全体で1本(スケッチごとではない): スケッチを書き違えた参照は、別の図形を指さずに見つからない。"""
+    return new_id(doc, "entity")
 
 
 BASE_PLANES = ("XY", "XZ", "YZ")
@@ -621,7 +620,7 @@ def sketch_create(doc: Document, plane: Any, *, verb: str = VERB_SKETCH_CREATE) 
     (UI側のEnter要否は verb 名ごとに1つ(`tests/test_ui_command_wiring.py`)なので、`sketch_create` に引数を足すと即適用だった挙動が変わる)。
     """
     plane_ref = resolve_plane(doc, plane)
-    sketch_id = f"sketch-{uuid4().hex[:12]}"
+    sketch_id = new_id(doc, "sketch")
     number = naming.allocate(doc, naming.SKETCH)
     # モデルとログには別のdictを渡す(共有すると、由来スロットを後から埋めた瞬間に唯一の正であるログが書き換わる)。
     # モデルは解決済みの姿勢つき、ログは素の参照だけ(`plane_log_args`)。
@@ -820,11 +819,11 @@ def _add_entity(
     図形の削除verbが無いのでundo以外に復旧手段が無い)。
 
     **モデルとログには別のdictを渡す**(共有すると、図形を動かした瞬間に唯一の正であるログが書き換わる)。
-    **`entity_id` もログの `args` に記録する**(`uuid4` 由来で非決定的。無いと再生のたびに別のIDになり、保存した選択集合が指す先を失う)。
+    **`entity_id` もログの `args` に記録する**(再生で振り直すと番号が進んでいて別のIDになり、後の操作や保存した選択集合が指す先を失う)。
     """
     require_valid_params(kind, params)
     sketch = get_sketch(doc, sketch_id)
-    entity_id = new_entity_id()
+    entity_id = new_entity_id(doc)
     sketch.entities.append(Entity(id=entity_id, kind=kind, params=params))
     doc.log.append(
         verb,

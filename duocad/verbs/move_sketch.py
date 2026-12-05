@@ -404,7 +404,7 @@ def move_sketch_entities(
 
     logged = {**args}
     if copy:
-        new_ids = [new_entity_id() for _ in _entities_to_copy(normalized)]
+        new_ids = [new_entity_id(doc) for _ in _entities_to_copy(normalized)]
         created = _copy(doc, normalized, transform, new_ids, fresh=True)
     else:
         created = []
