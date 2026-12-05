@@ -88,6 +88,11 @@ export const PICK_EDGE_COLOR = 0xbfd4ea
  */
 export const EDGE_PICK_PIXELS = 6
 /**
+ * ソリッドの辺の当たり半径[CSS px]。スケッチの線・原点の軸(`EDGE_PICK_PIXELS`)とは分ける: そちらを広げると、
+ * スケッチで置く点が線へ吸い付く距離まで変わる。
+ */
+export const SOLID_EDGE_PICK_PIXELS = 9
+/**
  * スケッチの点マーカー・角・交点・中点(共通)の当たり半径[CSS px]。
  * 点・角・交点は辺より優先度が高い(`sketchEntityAt` が点→角/交点→中点→辺の順で試す)ので、
  * 辺の当たり半径より大きくても辺の掴みやすさは壊れない。
@@ -101,8 +106,20 @@ export const SKETCH_CURSOR_CROSS_COLOR = '#ffc848'
 export const SKETCH_CURSOR_SNAP_COLOR = '#5fd97a'
 /** ウィンドウ選択と見なすドラッグの最小距離[画素]。`CLICK_MOVE_LIMIT_PX` と同じ値にして、クリックでもドラッグでもない画素を作らない。 */
 export const BOX_SELECT_MIN_PX = 6
-/** 頂点マーカーの半径[CSS px]。`EDGE_PICK_PIXELS` より細くする(太いと、辺を狙うクリックが端点のマーカーに吸われる)。 */
-export const VERTEX_PIXELS = 4
+/** 頂点の当たり半径[CSS px]。`SOLID_EDGE_PICK_PIXELS` より細くする(太いと、辺を狙うクリックが端点に吸われる)。 */
+export const VERTEX_PIXELS = 7
+/** ホバー中・選択中の頂点の印の半径[CSS px]。 */
+export const VERTEX_MARK_PX = 4
+/** ホバー中・選択中の辺の太さ[CSS px](`featureMarks.ts`)。`both` は選択済みがカーソルの下。 */
+export const FEATURE_MARK_WIDTH_PX = { hover: 3, selected: 4, both: 6 } as const
+/** `both` の中央に重ねる芯の太さ[CSS px](選択の橙の中にホバーの色が見える)。 */
+export const FEATURE_MARK_CORE_PX = 2
+/** 印の縁の色と、本体より太らせる量[CSS px](片側はこの半分)。 */
+export const FEATURE_MARK_CASING_COLOR = 0x10141a
+export const FEATURE_MARK_CASING_PX = 2.5
+/** 手前に何かある部分の印の太さ[CSS px]と不透明度。 */
+export const FEATURE_MARK_HIDDEN_PX = 1.5
+export const FEATURE_MARK_HIDDEN_OPACITY = 0.6
 /**
  * 同じ細かさのソリッドの的とスケッチの的(辺とスケッチ線、頂点とスケッチの点)が「重なって見える」とみなす画面距離の差
  * [CSS px]。差がこれ以内ならソリッドが勝ち、離れていれば近い方が勝つ(`screenPick.ts` の `rankByOverlap`)。
@@ -231,9 +248,13 @@ export const LAYER = {
    * ゴーストは奥行きを書くので、これより後に深度検査つきで描くものはゴーストの奥で消える。
    */
   ghost: 5,
-  edge: 10,
   region: 11,
   sketchLine: 12,
+  /**
+   * ホバー中・選択中の辺と頂点(`featureMarks.ts`。この中の順序は小数で足す)。押し出した元のスケッチの線は辺に
+   * ぴったり重なるので、線より手前に置く。
+   */
+  featureMark: 12.5,
   sketchPoint: 13,
   /** 測定の線と札(`measureAnnotation.ts`)。深度を書かないので、描く順序で全部の手前に出す。 */
   measure: 14,
@@ -286,6 +307,11 @@ export const DEPTH_BIAS_LAYER = {
    * ボディと奥行きを争うと、同じ辺が実線と破線に明滅する。太さ2pxの線の片側(1px)が斜めの面に掛かっても勝つよう、`sketch` の2倍寄せる。
    */
   ghostEdge: 2,
+  /**
+   * ホバー中・選択中の辺と頂点。太線は両側の面に半分ずつ掛かり、凹んだ角では面が手前へせり上がるので、他より大きく
+   * 寄せる(寄せないと線の半分が「隠れている」側になる)。寄せた量より薄い壁の裏の線は、手前の線と同じに描かれる。
+   */
+  featureMark: 4,
 } as const
 
 /**

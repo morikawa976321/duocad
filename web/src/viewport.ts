@@ -65,7 +65,7 @@ import {
   BOX_SEEN_STEP_PX, EDGE_COLOR, EDGE_PICK_PIXELS, FOV_DEFAULT, FOV_MAX, FOV_MIN, FOV_ORTHO, HIGHLIGHT_COLOR, HOME_VIEW_OFFSET,
   HOVER_LIGHTEN, LAYER, OPTIMIZE_EXCLUDE_COLOR, OPTIMIZE_FIXTURE_COLOR, OPTIMIZE_PRESERVE_COLOR, PICK_OVERLAP_PIXELS,
   EMPTY_SKETCH_HALF_WIDTH, SKETCH_FIT_MARGIN,
-  SKETCH_HANDLE_PIXELS, VERTEX_PIXELS, WORLD_UP, isSelectableFov, lighten, type BodyMeshes,
+  SKETCH_HANDLE_PIXELS, SOLID_EDGE_PICK_PIXELS, VERTEX_PIXELS, WORLD_UP, isSelectableFov, lighten, type BodyMeshes,
 } from './viewportConstants'
 
 export { FOV_DEFAULT, FOV_ORTHO, isSelectableFov }
@@ -1714,7 +1714,7 @@ export function createViewport(container: HTMLElement): Viewport {
       const mesh = entry.body.mesh
       if (!mesh.visible || mesh.geometry.boundingSphere === null) continue
       sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld)
-      if (occlusion.sphereNear(sphere, x, y, EDGE_PICK_PIXELS, project)) near.push(bodyId)
+      if (occlusion.sphereNear(sphere, x, y, SOLID_EDGE_PICK_PIXELS, project)) near.push(bodyId)
     }
     return near
   }
@@ -2253,7 +2253,7 @@ export function createViewport(container: HTMLElement): Viewport {
 
     const lines: Array<RankedCandidate<PickCandidate>> = [...sketchCandidates.lines]
     if (pickKinds.has('edge')) {
-      for (const candidate of features.edgeCandidates(offsetX, offsetY, EDGE_PICK_PIXELS, project, section.signedDistance())) {
+      for (const candidate of features.edgeCandidates(offsetX, offsetY, SOLID_EDGE_PICK_PIXELS, project, section.signedDistance())) {
         if (!edgeShapePickable(candidate.kind)) continue
         lines.push({
           item: {
@@ -2278,7 +2278,8 @@ export function createViewport(container: HTMLElement): Viewport {
         })
       }
     }
-    const lineHit = firstVisible(rankByOverlap(EDGE_PICK_PIXELS, PICK_OVERLAP_PIXELS, lines))
+    // 並べる半径は広い方(各候補はそれぞれの半径で絞ってある)
+    const lineHit = firstVisible(rankByOverlap(SOLID_EDGE_PICK_PIXELS, PICK_OVERLAP_PIXELS, lines))
     if (lineHit !== null) return { ...nothing, ...lineHit.hit }
 
     // 面と領域。面に当たる画素では面が勝つ(同じ細かさならソリッドが先。押し出した元のスケッチの領域は押し出した面と
