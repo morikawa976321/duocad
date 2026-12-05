@@ -569,6 +569,10 @@ COMMANDS: tuple[Command, ...] = (
                 'スケッチの図形は {"sketch": sketch_id, "entity": entity_id, "point": null}'
                 "(point に x0 などの点の名前を入れるとその点だけ)、"
                 '原点の7パーツは {"datum": "origin"|"X"|"Y"|"Z"|"XY"|"XZ"|"YZ"}(測定・スケッチを貼る平面に使える)。'
+                "同じボディ・スケッチのものはまとめて書ける: "
+                '{"body": body_id, "faces"|"edges"|"vertices": [番号, ...]}、'
+                '{"sketch": sketch_id, "regions": [番号, ...]}、{"sketch": sketch_id, "entities": [entity_id, ...]}'
+                "(1件ずつを書いた順に並べたのと同じ。1件ずつの形と混ぜてよい)。"
                 "predicate とは同時に渡せない",
                 required=False,
                 ws=False,
@@ -591,8 +595,8 @@ COMMANDS: tuple[Command, ...] = (
             "選択の過不足を差分で直すときに呼ぶ。"
         ),
         params=(
-            Param("add", "array", "選択に足す参照の配列", required=False),
-            Param("remove", "array", "選択から外す参照の配列", required=False),
+            Param("add", "array", "選択に足す参照の配列(書き方は set_selection の refs と同じ。まとめ書きも使える)", required=False),
+            Param("remove", "array", "選択から外す参照の配列(書き方は set_selection の refs と同じ。まとめ書きも使える)", required=False),
         ),
         session="modify_selection",
         ws="special",
@@ -605,7 +609,7 @@ COMMANDS: tuple[Command, ...] = (
             "選択の参照ごとに、あれば外し無ければ足すときに呼ぶ"
             "(画面でクリックして付け外しするのと同じ操作)。"
         ),
-        params=(Param("refs", "array", "付け外しする参照の配列"),),
+        params=(Param("refs", "array", "付け外しする参照の配列(書き方は set_selection の refs と同じ。まとめ書きも使える)"),),
         session="toggle_selection",
         ws="special",
         note="WSでは `client_op` を添えるので個別に捌く",

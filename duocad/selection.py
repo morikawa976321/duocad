@@ -36,7 +36,7 @@ import json
 import math
 import numbers
 from dataclasses import dataclass, field
-from typing import Iterable, List, NoReturn, Optional, Sequence
+from typing import Any, Iterable, List, NoReturn, Optional, Sequence
 
 from . import datum, meshbody
 from .document import BodyId, Document
@@ -164,7 +164,7 @@ def set_selection(
         raise ValueError("set_selection needs exactly one of refs or predicate")
 
     if refs is not None:
-        items = _unique_refs(_coerce_refs(doc, refs))
+        items = _unique_refs(_coerce_refs(doc, expand_grouped_refs(refs)))
     else:
         from . import predicates
 
@@ -191,8 +191,8 @@ def modify_selection(
     重複は `ref_key` の集合引きで落とす(総当たりだと画面全体のドラッグ(実測2835面)で約0.8秒)。
     不正な参照は落ちて、選択を変更しない。
     """
-    add_list = list(add)
-    remove_list = list(remove)
+    add_list = expand_grouped_refs(add)
+    remove_list = expand_grouped_refs(remove)
     # 全参照を検査してから書き換える(途中で落ちると選択が壊れる)。`bodies`/`counts` は add/remove で共有する。
     bodies: dict = {}
     counts: dict = {}
@@ -223,7 +223,7 @@ def toggle_selection(doc: Document, refs: Iterable[dict]) -> Selection:
     - 足す側(選択に無い参照)は `modify_selection` の `add` と同じ門を通る。外す側(選択に入っている参照)は通さない
       (隠したボディの面も外せる)。並びの規則・失敗の契約は `modify_selection` と同じ。
     """
-    ref_list = list(refs)
+    ref_list = expand_grouped_refs(refs)
     for ref in ref_list:
         _check_form(ref)
     # 選択の中を鍵で引くのは正規化(`_coerce_refs`)より前なので、点の図形の2つの書き方をここで揃える
@@ -270,6 +270,62 @@ def remove_items(doc: Document, items: Iterable[dict]) -> Selection:
     selection = get_selection(doc)
     selection.items = [item for item in selection.items if ref_key(item) not in dropped]
     return selection
+
+
+#: まとめ書きの参照のキー → 展開した1件の種別。親は面・辺・頂点なら `body`、領域・図形なら `sketch`。
+_BODY_GROUPS = {"faces": "face", "edges": "edge", "vertices": "vertex"}
+_SKETCH_GROUPS = ("regions", "entities")
+
+
+def expand_grouped_refs(refs: Iterable[Any]) -> List[Any]:
+    """まとめ書きの参照(`{"body": B, "edges": [2, 5]}` / `{"sketch": S, "entities": [E1, E2]}` など)を、1件ずつの参照へ
+    書いた順のまま展開する。まとめ書きでない参照は検査せずにそのまま通す(形・存在・範囲は後の門が見る)。
+
+    AI が同じボディ・スケッチの参照を何十件も書くと、同じ ID とキー名の繰り返しが出力の大半になるための口。
+    展開した後の選択の中身・順序・応答は、同じものを1件ずつ書いたときと同じ。
+    """
+    out: List[Any] = []
+    for ref in refs:
+        if not isinstance(ref, dict):
+            out.append(ref)
+            continue
+        keys = [key for key in (*_BODY_GROUPS, *_SKETCH_GROUPS) if key in ref]
+        if not keys:
+            _reject_list_in_single_ref(ref)
+            out.append(ref)
+            continue
+        if len(keys) > 1:
+            raise ValueError(f"a grouped ref takes one list, got {keys}: write one group per ref")
+        key = keys[0]
+        parent = "body" if key in _BODY_GROUPS else "sketch"
+        extra = sorted(set(ref) - {parent, key})
+        if extra:
+            raise ValueError(f'a grouped ref is {{"{parent}": id, "{key}": [...]}} only, got extra key(s) {extra}')
+        if parent not in ref:
+            raise ValueError(f'a grouped ref with "{key}" is missing "{parent}"')
+        values = ref[key]
+        if not isinstance(values, list):
+            raise ValueError(f'"{key}" must be a list, got {type(values).__name__}')
+        owner = ref[parent]
+        if key in _BODY_GROUPS:
+            out.extend({"body": owner, "kind": _BODY_GROUPS[key], "index": value} for value in values)
+        elif key == "regions":
+            out.extend({"sketch": owner, "index": value} for value in values)
+        else:
+            out.extend({"sketch": owner, "entity": value, "point": None} for value in values)
+    return out
+
+
+def _reject_list_in_single_ref(ref: dict) -> None:
+    """1件の参照の `index` / `entity` に配列を入れた書き方を、まとめ書きの直し方つきで断る。"""
+    if isinstance(ref.get("entity"), list):
+        raise ValueError('"entity" takes one id: write a list as {"sketch": sketch_id, "entities": [...]}')
+    if isinstance(ref.get("index"), list):
+        plural = {"face": "faces", "edge": "edges", "vertex": "vertices"}.get(ref.get("kind"))
+        if plural is not None:
+            raise ValueError(f'"index" takes one number: write a list as {{"body": body_id, "{plural}": [...]}}')
+        if "sketch" in ref:
+            raise ValueError('"index" takes one number: write a list as {"sketch": sketch_id, "regions": [...]}')
 
 
 def _unique_refs(refs: Iterable[dict]) -> List[dict]:
