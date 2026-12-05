@@ -2462,7 +2462,8 @@ export function createViewport(container: HTMLElement): Viewport {
     const fixed = (values: number[]) => values.map((value) => Math.round(value * 1e6) + 0).join(',')
     return point === null
       ? ''
-      : `${pickGeneration},${point.x},${point.y},` +
+      : // 画素比も入れる: 当たり半径は画素比で変わるが、描画の上限(2)を超える範囲の変化は寸法の作り直しを起こさない。
+        `${pickGeneration},${point.x},${point.y},${window.devicePixelRatio},` +
           `${fixed(camera.position.toArray())},${fixed(camera.quaternion.toArray())},` +
           // `zoom` も入れる: 正投影のドリーは `zoom` だけを動かすので、無いとホイールで寄っても当たるものが変わらない。
           `${camera.zoom}`

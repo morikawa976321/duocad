@@ -400,6 +400,8 @@ export interface BodyMeshes {
  * 外れた頂点は外側へ写り、寄って見るほど線がシェーダーで描くグリッドの軸から横へずれる
  * (`planeGrid.ts` の `hit - viewDir * uDepthBias` と同じ寄せ方)。
  * `transformed`(ローカル座標)は動かさないので、描画のズレがレイ検査へ漏れない。
+ * 寄せるのは `gl_Position` だけ: `mvPosition` を書き換えると、後段の断面のクリップまで寄せた位置で判定し、
+ * 切り口のすぐ奥(残す側)の点の印が消える。
  *
  * `customProgramCacheKey` を層ごとに変える: 変えないと、層の違うプログラムが1つに共有されて
  * 後から作った方のバイアスが効かない。
@@ -416,13 +418,14 @@ export function withDepthBias<T extends THREE.Material>(material: T, layer: numb
       marker,
       `${marker}
 	float depthBiasMm = ${bias} * 2.0 / projectionMatrix[1][1];
+	vec4 biasedPosition = mvPosition;
 	if (isPerspectiveMatrix(projectionMatrix)) {
 		depthBiasMm *= -mvPosition.z;
-		mvPosition.xyz *= max(1.0 - depthBiasMm / length(mvPosition.xyz), 0.0);
+		biasedPosition.xyz *= max(1.0 - depthBiasMm / length(mvPosition.xyz), 0.0);
 	} else {
-		mvPosition.z += depthBiasMm;
+		biasedPosition.z += depthBiasMm;
 	}
-	gl_Position = projectionMatrix * mvPosition;`,
+	gl_Position = projectionMatrix * biasedPosition;`,
     )
   }
   material.customProgramCacheKey = () => `duocad-depth-bias-${bias}`

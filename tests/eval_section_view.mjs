@@ -57,3 +57,12 @@ section.dispose()
 assert.equal(meshes().length, 0)
 geometry.dispose()
 console.log('sectionView.ts: lifecycle passed')
+
+// 深度の寄せ(withDepthBias)は描く位置だけを動かす。mvPosition を書き換えると断面のクリップがずれ、切り口のすぐ奥の点の印が消える。
+const { withDepthBias } = await import('../web/src/viewportConstants.ts')
+const shader = { vertexShader: '#include <project_vertex>' }
+withDepthBias(new THREE.PointsMaterial(), 4).onBeforeCompile(shader)
+const writesViewPosition = /mvPosition(\.\w+)?\s*[-+*/]?=[^=]/
+assert.match('mvPosition.xyz *= 0.5;', writesViewPosition)
+assert.ok(shader.vertexShader.includes('gl_Position = projectionMatrix * biasedPosition'), '深度の寄せが入っていない')
+assert.doesNotMatch(shader.vertexShader, writesViewPosition, 'mvPosition を書き換えている')
