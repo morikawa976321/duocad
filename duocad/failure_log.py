@@ -3,28 +3,40 @@
 残すのは文書(操作ログ)・選択・verb・引数・例外・コミット。入力の誤りとして断ったもの(`classify` が None)は残さない。
 同じ文書・同じ verb・同じ引数・同じ例外は1件にまとめ、回数と最後に起きた時刻を更新する(プレビューは引数を打つたびに走る)。
 文書は中身のハッシュで1回だけ gzip で置く(同じ文書の失敗が何件あっても1つ)。
+文書が抱える STEP の本文は文書から抜き、`steps/` に1回だけ置く(同じ STEP を抱えた文書が何件あっても1つ)。
 
 **記録の失敗で verb の失敗を隠さない**: `record` は例外を投げない(書けなければ標準エラーへ1行出して捨てる)。
 """
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
 import traceback
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Iterable, Optional
 
-from . import brep_checks, kernel_worker, selection
+from . import brep_checks, embedded_step, kernel_worker, selection
 from .paths import REPO_ROOT
 
 RECORDS = "records"
 DOCUMENTS = "documents"
+STEPS = "steps"
+#: STEP を `steps/` に分けた文書の名前の末尾(`documents/<digest>` に続く)。STEP を中に持つ文書は `.json.gz` のまま。
+#: 名前で分けるので、読むときに置き場の名前へ戻すのはこちらだけ(元の文書の文字列が同じ形を含んでいても取り違えない)。
+SPLIT_SUFFIX = ".steps.json.gz"
+
+#: 分けた文書で `embedded_step.ARG` の値の代わりに置く、`steps/` の中のファイル名。ファイルの中身は値の base64 を解いた
+#: gzip のバイト列そのもので、名前はその sha256。
+_STEP_REFERENCE = re.compile(r'"steps/([0-9a-f]{64})\.step\.gz"')
+_GZIP_MAGIC = b"\x1f\x8b"
 
 #: 起きた場所(例外を投げた duocad の一番内側のフレーム)がこの名前で始まるモジュールの ValueError は、カーネルの失敗とみなす。
 #: それ以外(verbs/・catalog・selection など)の ValueError は入力の検査で断ったものとして残さない。
@@ -114,11 +126,16 @@ def _write(directory: Path, *, phase: str, verb: str, args: dict, document: Any,
     with _LOCK:
         documents = directory / DOCUMENTS
         documents.mkdir(parents=True, exist_ok=True)
-        stored = documents / f"{digest}.json.gz"
-        if not stored.exists():
+        whole, split = documents / f"{digest}.json.gz", documents / f"{digest}{SPLIT_SUFFIX}"
+        if not (whole.exists() or split.exists()):
+            kept, steps = _without_steps(text, document.log.entries)
+            # STEP を先に置く: 途中で止まっても、文書が指す STEP が無い状態にはならない(どこからも指されない STEP が残るだけ)。
+            for name, data in steps.items():
+                _place_step(directory / STEPS / f"{name}.step.gz", data)
+            stored = split if steps else whole
             temporary = _temporary(stored)
             with gzip.open(temporary, "wt", encoding="utf-8") as handle:
-                handle.write(text)
+                handle.write(kept)
             temporary.replace(stored)
         records = directory / RECORDS
         records.mkdir(parents=True, exist_ok=True)
@@ -153,6 +170,56 @@ def _write(directory: Path, *, phase: str, verb: str, args: dict, document: Any,
     return target
 
 
+def _without_steps(text: str, operations: Iterable) -> tuple:
+    """(STEP の本文を `steps/` のファイル名に置き換えた文書, {名前: そのファイルに書くバイト列})。
+
+    置き換えは文書の文字列の上で行う(`to_json` の書式に頼らない)。置き場の名前と同じ形の文字列を元から含む文書と、
+    読み戻して元と1字でも違う文書は、置き換えずに返す。
+    """
+    if _STEP_REFERENCE.search(text):
+        return text, {}
+    steps: dict = {}
+    kept = text
+    for operation in operations:
+        packed = operation.args.get(embedded_step.ARG)
+        if not isinstance(packed, str):
+            continue
+        try:
+            data = base64.b64decode(packed, validate=True)
+        except ValueError:  # binascii.Error も、ASCII でない文字の ValueError もここ
+            continue
+        if not data.startswith(_GZIP_MAGIC):
+            continue
+        name = hashlib.sha256(data).hexdigest()
+        if name not in steps:
+            steps[name] = data
+            kept = kept.replace(f'"{packed}"', f'"steps/{name}.step.gz"')
+    if steps and _with_steps(kept, steps.__getitem__) != text:
+        return text, {}
+    return kept, steps
+
+
+def _place_step(target: Path, data: bytes) -> None:
+    if target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _temporary(target)
+    temporary.write_bytes(data)
+    try:
+        temporary.replace(target)
+    except PermissionError:
+        # Windows では、別のプロセスが同じ名前へ同時に置き換えると片方が断られる(4プロセスで120回中6回、実測)。
+        # 中身は名前で決まるので、先に置かれた方を使う。
+        temporary.unlink(missing_ok=True)
+        if not target.exists():
+            raise
+
+
+def _with_steps(text: str, read: Callable[[str], bytes]) -> str:
+    """`_without_steps` の逆。`read` は名前からファイルのバイト列を返す。"""
+    return _STEP_REFERENCE.sub(lambda found: '"' + base64.b64encode(read(found.group(1))).decode("ascii") + '"', text)
+
+
 def _temporary(target: Path) -> Path:
     """書き換え中の一時ファイル。プロセスとスレッドごとに名前を分ける(同じ置き場を2つのサーバが使っても書き込みが衝突しない。
     回数の更新はプロセスをまたいで失われうるが、記録そのものは残る)。"""
@@ -171,5 +238,12 @@ def load_records(directory: Path) -> list:
 
 
 def document_text(directory: Path, digest: str) -> str:
-    with gzip.open(Path(directory) / DOCUMENTS / f"{digest}.json.gz", "rt", encoding="utf-8") as handle:
-        return handle.read()
+    """失敗した時点の文書(記録したときの `to_json` と同じ文字列。STEP を分けた文書は `steps/` から本文を戻す)。"""
+    directory = Path(directory)
+    split = directory / DOCUMENTS / f"{digest}{SPLIT_SUFFIX}"
+    if not split.exists():
+        with gzip.open(directory / DOCUMENTS / f"{digest}.json.gz", "rt", encoding="utf-8") as handle:
+            return handle.read()
+    with gzip.open(split, "rt", encoding="utf-8") as handle:
+        text = handle.read()
+    return _with_steps(text, lambda name: (directory / STEPS / f"{name}.step.gz").read_bytes())
