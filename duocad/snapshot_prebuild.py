@@ -77,6 +77,7 @@ class Prebuilder:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
+        self._closing = threading.Lock()  # `_close`
         self._queue: Deque[str] = collections.deque()
         self._building: Dict[str, _Build] = {}
         self._claimed: Set[str] = set()
@@ -100,9 +101,8 @@ class Prebuilder:
         for build in builds:
             build.cancel.set()
         for worker in workers:
-            worker.close()
-        for build in builds:
-            build.done.set()
+            self._close(worker)
+        # 待っている人(`wait_for`)はここで起こさない。起こすのは、子を閉じ終えた筋だけ
 
     def wait_for(self, name: str, timeout: float = WAIT_SECONDS) -> None:
         """人が `name` を開く直前に呼ぶ。戻ったら、人の側で開いてよい。
@@ -245,7 +245,13 @@ class Prebuilder:
         with self._lock:
             if worker in self._workers:
                 self._workers.remove(worker)
-        worker.close()
+        self._close(worker)
+
+    def _close(self, worker: worker_process.WorkerProcess) -> None:
+        """子を閉じて、止まってから戻る。`stop` と筋が同じ子を同時に閉じると、`WorkerProcess.close` の後から来たほうは
+        止まるのを待たずに戻るので、1つずつにする。"""
+        with self._closing:
+            worker.close()
 
 
 # ------------------------------------------------------------------------------------------------
