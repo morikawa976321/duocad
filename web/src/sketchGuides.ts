@@ -16,7 +16,7 @@ import {
   guideMidpointTargets, guidePointTargets, guideSketchCrossings, type GuideMidpoint, type GuideTarget,
 } from './sketchGuideTargets'
 import { buildSketchLine, createSketchLineMaterial, type SketchFatLine } from './sketchLine'
-import { EDGE_PICK_PIXELS, HOVER_LIGHTEN, LAYER, PICK_EDGE_COLOR, SKETCH_HANDLE_PIXELS, lighten } from './viewportConstants'
+import { edgePickRadius, HOVER_LIGHTEN, LAYER, PICK_EDGE_COLOR, handlePickRadius, lighten } from './viewportConstants'
 import type { SketchDraw, SketchGuideHit, SketchGuides } from './viewportTypes'
 
 type Frame = SketchDraw['frame']
@@ -93,7 +93,7 @@ export function createSketchGuideLayer(): SketchGuideLayer {
     project: ScreenProjector,
     best: { target: GuideTarget; distSq: number } | null,
   ): { target: GuideTarget; distSq: number } | null {
-    const limit = SKETCH_HANDLE_PIXELS * SKETCH_HANDLE_PIXELS
+    const limit = handlePickRadius() * handlePickRadius()
     for (const target of targets) {
       if (!project.project(planePoint(frame.origin, frame.u, frame.v, target.u, target.v), projected)) continue
       const d = distSq(x, y, projected.x, projected.y)
@@ -136,7 +136,7 @@ export function createSketchGuideLayer(): SketchGuideLayer {
     lineAt(x, y, frame, raw, resolution, project) {
       if (guides === null) return null
       const lines = linesFor(frame, resolution)
-      const limit = EDGE_PICK_PIXELS * EDGE_PICK_PIXELS
+      const limit = edgePickRadius() * edgePickRadius()
       let bestEntity = -1
       let bestDistSq = Infinity
       for (let entity = 0; entity < lines.length; entity += 1) {

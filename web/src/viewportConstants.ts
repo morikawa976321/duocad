@@ -81,23 +81,29 @@ export const DEBUG_ANCHOR_LOAD_COLOR = 0xff5c2e
 export const EDGE_COLOR = 0x3f4a56
 /** 選べる辺。面の境界線(`EDGE_COLOR`)と見分けがつく明るさにする。 */
 export const PICK_EDGE_COLOR = 0xbfd4ea
-/**
- * 辺の当たり判定の太さ[CSS px]。画面上の距離で判定する(`screenPick.ts` / `viewport.ts` の
- * `pickLinesAt`)ので、ズーム・画角・投影の切替で掴みやすさが変わらない。
- * `SKETCH_HANDLE_PIXELS`・`VERTEX_PIXELS` と同じ物差しの上にあり、大小関係がそのまま優先順位になる。
+/*
+ * 当たり半径は**画面の実画素**で持つ: OS の表示の拡大率やブラウザのズームで当たりが広がらない。判定の座標
+ * (`offsetX` と射影)は CSS px なので、下の関数が割り戻して返す(別モニタへの移動で実行中に変わるので毎回読む)。
+ * 画面上の距離で判定する(`screenPick.ts` / `viewport.ts` の `pickLinesAt`)ので、3D の拡大・画角・投影の切替でも
+ * 掴みやすさは変わらない。4つの半径は同じ物差しの上にあり、大小関係がそのまま優先順位になる。
  */
-export const EDGE_PICK_PIXELS = 6
+const cssFromDevicePx = (devicePx: number): number => devicePx / (globalThis.devicePixelRatio || 1)
+
+/** スケッチの線と原点の軸の当たり半径[CSS px で返す]。 */
+export const edgePickRadius = (): number => cssFromDevicePx(8)
 /**
- * ソリッドの辺の当たり半径[CSS px]。スケッチの線・原点の軸(`EDGE_PICK_PIXELS`)とは分ける: そちらを広げると、
+ * ソリッドの辺の当たり半径。スケッチの線・原点の軸(`edgePickRadius`)とは分ける: そちらを広げると、
  * スケッチで置く点が線へ吸い付く距離まで変わる。
  */
-export const SOLID_EDGE_PICK_PIXELS = 9
+export const solidEdgePickRadius = (): number => cssFromDevicePx(11)
 /**
- * スケッチの点マーカー・角・交点・中点(共通)の当たり半径[CSS px]。
+ * スケッチの点マーカー・角・交点・中点(共通)と原点の点の当たり半径。
  * 点・角・交点は辺より優先度が高い(`sketchEntityAt` が点→角/交点→中点→辺の順で試す)ので、
  * 辺の当たり半径より大きくても辺の掴みやすさは壊れない。
  */
-export const SKETCH_HANDLE_PIXELS = 7
+export const handlePickRadius = (): number => cssFromDevicePx(9)
+/** スケッチの点マーカーを描く半径[CSS px]。 */
+export const SKETCH_HANDLE_MARK_PX = 7
 /** スケッチ線の太さ[CSS px]。 */
 export const SKETCH_LINE_WIDTH_PX = 1.5
 /** スケッチ点入力待ちの十字(未スナップ)。 */
@@ -106,8 +112,8 @@ export const SKETCH_CURSOR_CROSS_COLOR = '#ffc848'
 export const SKETCH_CURSOR_SNAP_COLOR = '#5fd97a'
 /** ウィンドウ選択と見なすドラッグの最小距離[画素]。`CLICK_MOVE_LIMIT_PX` と同じ値にして、クリックでもドラッグでもない画素を作らない。 */
 export const BOX_SELECT_MIN_PX = 6
-/** 頂点の当たり半径[CSS px]。`SOLID_EDGE_PICK_PIXELS` より細くする(太いと、辺を狙うクリックが端点に吸われる)。 */
-export const VERTEX_PIXELS = 7
+/** 立体の頂点の当たり半径。`solidEdgePickRadius` より小さくする(大きいと、辺を狙うクリックが端点に吸われる)。 */
+export const vertexPickRadius = (): number => cssFromDevicePx(9)
 /** ホバー中・選択中の頂点の印の半径[CSS px]。 */
 export const VERTEX_MARK_PX = 4
 /** ホバー中・選択中の辺の太さ[CSS px](`featureMarks.ts`)。`both` は選択済みがカーソルの下。 */
@@ -121,13 +127,13 @@ export const FEATURE_MARK_CASING_PX = 2.5
 export const FEATURE_MARK_HIDDEN_PX = 1.5
 export const FEATURE_MARK_HIDDEN_OPACITY = 0.6
 /**
- * 同じ細かさのソリッドの的とスケッチの的(辺とスケッチ線、頂点とスケッチの点)が「重なって見える」とみなす画面距離の差
- * [CSS px]。差がこれ以内ならソリッドが勝ち、離れていれば近い方が勝つ(`screenPick.ts` の `rankByOverlap`)。
+ * 同じ細かさのソリッドの的とスケッチの的(辺とスケッチ線、頂点とスケッチの点)が「重なって見える」とみなす画面距離の差。
+ * 差がこれ以内ならソリッドが勝ち、離れていれば近い方が勝つ(`screenPick.ts` の `rankByOverlap`)。
  * 押し出した元のスケッチの線は押し出した辺とぴったり重なる(差 0)ので、線の太さ程度あれば足りる。
  */
-export const PICK_OVERLAP_PIXELS = 2
+export const pickOverlap = (): number => cssFromDevicePx(2.5)
 /**
- * 矩形選択で線(辺・スケッチの線)が見えているかを見る間隔[CSS px]。当たり半径(`EDGE_PICK_PIXELS`)と同じ:
+ * 矩形選択で線(辺・スケッチの線)が見えているかを見る間隔[CSS px]。当たり半径と同じくらい:
  * それより短く見えている部分は、クリックでもほぼ狙えない。
  */
 export const BOX_SEEN_STEP_PX = 6

@@ -261,7 +261,7 @@ export interface PickShapes {
 
 /**
  * 1つのクリックで取れるもの。通常モードの優先は細かさが先(点 → 線 → 面)、同じ細かさならソリッドが先
- * (重なって見えるとき。`PICK_OVERLAP_PIXELS`)。見えないもの(非表示・立体の裏)は取れない(`occlusion.ts`)。
+ * (重なって見えるとき。`pickOverlap`)。見えないもの(非表示・立体の裏)は取れない(`occlusion.ts`)。
  * 当たった1つだけが非null(スケッチモードの `sketchEntity`・`region`・`point` は一緒に返り、優先は `App.svelte` が決める)。
  */
 export interface PickEvent {
