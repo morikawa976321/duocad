@@ -54,7 +54,8 @@ def unknown_id_message(
 #: ID の種類 → (頭の1文字, 通し番号の種類)。番号は名前の番号(`naming`)とは別に、`OpLog` が種類ごとに数える
 #: (undo しても下げない・保存に載る)。文書の外では一意でない —— 別の文書や写しには同じ ID がある。
 _ID_KINDS = {"body": ("b", "body_id"), "sketch": ("s", "sketch_id"), "entity": ("e", "entity_id")}
-_SHORT_ID = re.compile(r"([bse])([1-9][0-9]*)")
+#: 番号は18桁まで。それより長いものは ID として数えない(`int` の桁数の上限で文書を開けなくなるのを防ぐ。1つずつ振る番号は届かない)。
+_SHORT_ID = re.compile(r"([bse])([1-9][0-9]{0,17})")
 
 
 def new_id(doc: "Document", kind: str) -> str:
@@ -69,19 +70,23 @@ def new_body_id(doc: "Document") -> BodyId:
 
 
 def note_ids_in_use(doc: "Document") -> None:
-    """ログに記録された ID の番号を使用済みにする(開いた直後)。番号の欄を落とした保存でも、同じ ID をもう一度振らない。
+    """保存に番号の欄が無い種類について、ログに記録された ID の番号を使用済みにする(開いた直後)。
+    番号の欄を落とした保存(番号を知らない版・手で書いたファイル)でも、同じ ID をもう一度振らない。
 
-    今ある要素でなくログを見る: 消した図形も undo で戻るので、その番号も使用済みにする。名前など ID でない文字列が
-    同じ形(`b2`)でも、番号が飛ぶだけで害は無い。
+    欄のある種類は保存した値を信じる(名前が ID と同じ形 `b2` でも番号を進めない)。今ある要素でなくログを見るのは、
+    消した図形も undo で戻るので、その番号も使用済みにするため。欄の無い文書で名前が ID と同じ形なら、番号が飛ぶだけ。
     """
-    counters = {prefix: counter for prefix, counter in _ID_KINDS.values()}
+    saved = doc.log.numbering()
+    counters = {prefix: counter for prefix, counter in _ID_KINDS.values() if counter not in saved}
+    if not counters:
+        return
     highest: dict = {}
     pending: list = [operation.args for operation in doc.log.entries]
     while pending:
         value = pending.pop()
         if isinstance(value, str):
             match = _SHORT_ID.fullmatch(value)
-            if match:
+            if match and match[1] in counters:
                 counter = counters[match[1]]
                 highest[counter] = max(highest.get(counter, 0), int(match[2]))
         elif isinstance(value, dict):

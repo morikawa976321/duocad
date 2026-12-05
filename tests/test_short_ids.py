@@ -78,3 +78,13 @@ def test_a_number_of_any_length_in_the_log_is_noted() -> None:
     note_ids_in_use(doc)
 
     assert new_body_id(doc) == "b100000000001"
+
+
+def test_a_name_shaped_like_a_huge_id_does_not_stop_the_document_opening() -> None:
+    """名前が ID の形で桁が `int` の上限を超えても、開くときの走査で例外にしない。"""
+    doc = Document()
+    doc.log.append("rename", {"target": "s1", "name": "b" + "1" * 4301, "previous": "スケッチ1"})
+
+    note_ids_in_use(doc)
+
+    assert new_body_id(doc) == "b1"
