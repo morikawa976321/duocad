@@ -69,7 +69,16 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
-from . import kernel_chains, kernel_interference, kernel_meshing, kernel_overflow, kernel_overflow_faces, kernel_tight, meshbody
+from . import (
+    kernel_chains,
+    kernel_interference,
+    kernel_meshing,
+    kernel_nudge,
+    kernel_overflow,
+    kernel_overflow_faces,
+    kernel_tight,
+    meshbody,
+)
 
 from . import (
     brep_checks as _brep_checks,
@@ -1193,7 +1202,7 @@ def fillet_edges(shape: "TopoDS_Shape", radii: dict) -> dict:
     **必ず `IsDone()` を確認する**。OCCTのフィレットは例外を投げずに失敗し、半径に対して単調でない
     (20mm立方体の全辺で実測: r=3.0 成功 / r=10.0 `IsDone()=False` / r=10.5 成功 / r=30.0 `IsDone()=False`)。
 
-    **限界値ちょうどの半径は通らず、限界未満では微小な平面が残る**(20mm立方体の上面4辺で
+    **限界値ちょうどの半径は OCCT を通らず、限界未満では微小な平面が残る**(20mm立方体の上面4辺で
     r=9.99 は成功して 0.02mm 角の面が残り、r=10.0 は `IsDone()=False`。20×10×20 の長辺2本でも
     r=4.999 成功 / 5.0 失敗。面取りも距離 4.99 成功 / 5.0 失敗)。**参照している面の面積を厳密に
     0にする状況はフィレット・面取りでは作れない** —— 回帰題材が要るなら切削(対象面より大きい
@@ -1208,9 +1217,12 @@ def fillet_edges(shape: "TopoDS_Shape", radii: dict) -> dict:
     (`kernel_overflow.absorb`。Fusion 360 と同じく、はみ出しは崖の面で切れ、当たった形は貫通する。docs/FILLET_OVERFLOW.md)。
     吸収が引き受けない形(角で連なりが出会う選び方など)では、OCCT の結果か失敗をそのまま返す。
 
+    **ここまでで断られた半径は、±0.0001〜0.0002mm ずらして掛け直す**(`kernel_nudge`)。ずらして通ったときだけ戻り値に
+    `"used_radii"` が付く。どれも通らなければ、指定の半径の失敗を投げる。
+
     戻り値(`"shape"` 以外はJSON化できる素の値):
         {"shape": <TopoDS_Shape>, "provenance": {...}, "volume_before": float,
-         "volume_after": float}
+         "volume_after": float, "used_radii": [[辺の添字, 半径], ...](ずらしたときだけ)}
     """
     return remembered("fillet", (shape,), _value_key(radii), lambda: _blend_edges(shape, radii, verb="fillet"))
 
@@ -1232,34 +1244,44 @@ def _blend_edges(shape: "TopoDS_Shape", values: dict, verb: str) -> dict:
 
     edge_map = _brep_topology._edge_map(shape)
     volume_before = _brep_geometry.volume(shape)
-    maker = (
-        BRepFilletAPI_MakeFillet(shape)
-        if verb == "fillet"
-        else BRepFilletAPI_MakeChamfer(shape)
-    )
     edge_indices: List[int] = []
-    for raw_index, raw_value in values.items():
+    for raw_index in values:
         index = int(raw_index)
-        maker.Add(float(raw_value), _brep_topology._edge_at(edge_map, index))
+        _brep_topology._edge_at(edge_map, index)  # 添字の誤りは、掛け直しの対象にせずここで断る
         edge_indices.append(index)
 
     if verb != "fillet":
+        maker = BRepFilletAPI_MakeChamfer(shape)
+        for index, raw_value in zip(edge_indices, values.values()):
+            maker.Add(float(raw_value), _brep_topology._edge_at(edge_map, index))
         return _built_blend(shape, maker, values, verb, edge_indices, volume_before)
 
+    radii = {int(i): float(v) for i, v in values.items()}
+    return kernel_nudge.with_nudges(
+        radii, lambda adjusted: _fillet_at(shape, edge_map, adjusted, edge_indices, volume_before)
+    )
+
+
+def _fillet_at(
+    shape: "TopoDS_Shape", edge_map: Any, radii: dict, edge_indices: List[int], volume_before: float
+) -> dict:
+    """`radii`(`{辺の添字: 半径}`。辺を足す順)ちょうどで丸める。断るときは ValueError。"""
     # フィレットは OCCT の結果を先に試し、失敗したとき・丸める辺に関係の無い面まで変えたとき(別の形に当たった)だけ、
     # はみ出しを吸収する作り方(`kernel_overflow`)へ回す。経緯と比べた案は docs/FILLET_OVERFLOW.md。
-    radii = {int(i): float(v) for i, v in values.items()}
+    maker = BRepFilletAPI_MakeFillet(shape)
+    for index, radius in radii.items():
+        maker.Add(radius, _brep_topology._edge_at(edge_map, index))
     native: Optional[dict] = None
     clash = kernel_chains.fillet_consumes_face(shape, edge_map, radii)
     if clash is not None:
         failure = ValueError(
             f"fillet radius {radii[clash[0]]:g} on edge {clash[0]} would consume the whole planar face next to it "
             f"(it reaches exactly as far as the face's edge {clash[1]}): 面を過不足なく食い尽くす半径は OCCT がプロセスごと"
-            "落ちることがある。半径をわずかにずらすこと"
+            "落ちることがあるので、この半径ではそのまま掛けない"
         )
     else:
         try:
-            native = _built_blend(shape, maker, values, verb, edge_indices, volume_before)
+            native = _built_blend(shape, maker, radii, "fillet", edge_indices, volume_before)
         except ValueError as error:
             failure = error
         else:

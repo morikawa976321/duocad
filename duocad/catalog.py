@@ -984,11 +984,17 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         name="fillet",
-        returns=(Result("body_id", "string"), Result("changed_bodies", "string[]")),
+        returns=(
+            Result("body_id", "string"),
+            Result("changed_bodies", "string[]"),
+            Result("used_radius?", "number | number[]"),
+            Result("warning?", "string"),
+        ),
         category="feature",
         description=(
             "選択の辺を丸めるときに呼ぶ。"
             "半径は1つの数値か、選択順に対応する配列。"
+            "指定の半径ちょうどでは丸められないときは 0.0002mm までずらして丸め、使った半径を used_radius と warning で返す。"
         ),
         params=(
             Param(

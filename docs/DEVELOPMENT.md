@@ -547,6 +547,7 @@ OCCT・STEP・STL の罠の索引は [docs/CAD_LIBRARY_PITFALLS.md](CAD_LIBRARY_
 - **OCCTのフィレットは例外を投げずに失敗し、「通ったのに壊れている」帯がある**（20mm立方体・全辺、2026-09-18 実測:
   r=9.9 成功、r=10.0 は `IsDone()=False`、**r=10.5 と 11.0 は `IsDone()` が真なのに `BRepCheck` が偽**で体積が
   4251.51 から 9246.46 へ増える。半径に対して単調ではない）→ verbのラッパで **`IsDone()` / 空でない / 体積>0 / `BRepCheck`** の4つとも通す。
+  断られた半径は少しずらして掛け直すので、duocad の r=10.0 は 9.9999 で通る（`duocad/kernel_nudge.py`）。
 - **STEP往復の体積は bit-exact ではない**（相対 約8e-16）→ 比較は `math.isclose(rel_tol=1e-6)`。
 
 ### 現行verbの制約

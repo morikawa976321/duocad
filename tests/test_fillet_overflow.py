@@ -274,7 +274,7 @@ def test_absorbed_fillet_is_logged_undone_and_replayed():
 def test_rounding_every_edge_of_a_cube_past_its_limit_is_still_refused():
     """角で連なりが出会う選び方は吸収しない(辺ごとの肉の和では Fusion の角にならない)。OCCT の失敗の理由をそのまま返す。"""
     cube = BRepPrimAPI_MakeBox(20.0, 20.0, 20.0).Shape()
-    every = {edge["index"]: 10.0 for edge in query.describe_edges(cube)}
+    every = {edge["index"]: 30.0 for edge in query.describe_edges(cube)}
 
     with pytest.raises(ValueError, match="IsDone is false.*meet at a corner"):
         kernel.fillet_edges(cube, every)

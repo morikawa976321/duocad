@@ -24,7 +24,8 @@ from duocad import (
 
 #: 20mm立方体・全辺フィレットの実測（上のdocstring参照）
 RADIUS_OK = 3.0
-RADIUS_FAILS_LOW = 10.0
+#: 限界の 10.0 ちょうどは使わない(`kernel_nudge` が 9.9999 で通す)。
+RADIUS_FAILS = 30.0
 RADIUS_ODD_BUT_OK = 10.5
 
 FILLET_R3_KINDS = {"plane": 6, "cylinder_partial": 12, "other": 8}
@@ -101,7 +102,7 @@ def test_fillet_on_a_circular_edge_produces_torus():
     assert kinds_of(doc, body_id) == HOLE_FILLET_KINDS
 
 
-@pytest.mark.parametrize("radius", [RADIUS_FAILS_LOW])
+@pytest.mark.parametrize("radius", [RADIUS_FAILS])
 def test_a_failing_fillet_raises_and_leaves_nothing_behind(radius: float):
     """`IsDone()=False` を例外にし、文書もログも変えない。"""
     doc = Document()
