@@ -71,6 +71,7 @@ from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
 from . import (
     kernel_chains,
+    kernel_fillet_faults,
     kernel_interference,
     kernel_meshing,
     kernel_nudge,
@@ -1219,7 +1220,8 @@ def fillet_edges(shape: "TopoDS_Shape", radii: dict) -> dict:
     吸収が引き受けない形(角で連なりが出会う選び方など)では、OCCT の結果か失敗をそのまま返す。
 
     **ここまでで断られた半径は、±0.0001〜0.0002mm ずらして掛け直す**(`kernel_nudge`)。ずらして通ったときだけ戻り値に
-    `"used_radii"` が付く。どれも通らなければ、指定の半径の失敗を投げる。
+    `"used_radii"` が付く。どれも通らなければ、指定の半径の失敗を投げる。失敗の文面の末尾には、連なりを1つずつ掛け直した
+    結果が付く(`kernel_fillet_faults`)。
 
     戻り値(`"shape"` 以外はJSON化できる素の値):
         {"shape": <TopoDS_Shape>, "provenance": {...}, "volume_before": float,
@@ -1258,9 +1260,10 @@ def _blend_edges(shape: "TopoDS_Shape", values: dict, verb: str) -> dict:
         return _built_blend(shape, maker, values, verb, edge_indices, volume_before)
 
     radii = {int(i): float(v) for i, v in values.items()}
-    return kernel_nudge.with_nudges(
-        radii, lambda adjusted: _fillet_at(shape, edge_map, adjusted, edge_indices, volume_before)
-    )
+    with kernel_fillet_faults.annotating(shape, edge_map, radii):
+        return kernel_nudge.with_nudges(
+            radii, lambda adjusted: _fillet_at(shape, edge_map, adjusted, edge_indices, volume_before)
+        )
 
 
 def _fillet_at(

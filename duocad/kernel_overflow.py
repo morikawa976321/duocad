@@ -285,7 +285,7 @@ def _material(
     """2面の間の辺(群)を半径 `radius` で丸める肉と、それが凹(足す)か。"""
     point, normals, concave, inside = probe
 
-    # くさびの側から球が触れる点までの距離は radius·tan(φ/2)(φ は外向き法線のなす角。`kernel_chains._fillet_reach`)。
+    # くさびの側から球が触れる点までの距離は radius·tan(φ/2)(φ は外向き法線のなす角。`kernel_chains.fillet_reach`)。
     # 箱はそれより十分広くとる: 箱の壁で肉が切れると、柱の外に出た部分として捨てられずに残る。
     cosine = max(-1.0, min(1.0, normals[0].Dot(normals[1])))
     reach = radius * math.tan(min(math.acos(cosine), math.pi - 0.05) / 2.0)

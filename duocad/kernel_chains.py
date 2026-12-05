@@ -179,7 +179,7 @@ def _outward_plane_normal(face: TopoDS_Shape) -> Optional[Tuple[float, float, fl
     return _brep_geometry._face_normal(face)
 
 
-def _fillet_reach(radius: float, faces: list) -> float:
+def fillet_reach(radius: float, faces: list) -> float:
     """半径 `radius` のフィレットが、辺の両側の面の中へ使う幅(接線までの距離)。
 
     辺をはさむ2つの**平面**の外向き法線のなす角を φ とすると `radius * tan(φ/2)`(直角の辺は φ=90 度で `radius`、
@@ -293,7 +293,7 @@ def _normal_at(face, edge, parameter: float) -> Optional[gp_Vec]:
 def fillet_consumes_face(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Optional[Tuple[int, int]]:
     """フィレットが辺の隣の平面の面を過不足なく食い尽くすものを探す。あれば `(辺の添字, 反対側の辺の添字)`。
 
-    フィレットは辺から面の中へ幅 `w`(`_fillet_reach`。直角の辺では半径そのもの)を使う。その幅が、同じ面の別の辺
+    フィレットは辺から面の中へ幅 `w`(`fillet_reach`。直角の辺では半径そのもの)を使う。その幅が、同じ面の別の辺
     (辺と頂点を共有しない辺)までの距離と一致すると面を過不足なく食い尽くし、OCCT は `IsDone()=False` で断るか、
     **ネイティブの access violation でプロセスごと落ちる**(Python の例外にならず `except` で捕まらない)。
     落ちる実測: `BRepPrimAPI_MakeBox` の箱の上面を厚さ 2 で抜き、縁(厚さ 2 の環状の面)の外側の辺を半径 2 で丸める
@@ -341,7 +341,7 @@ def fillet_consumes_face(shape: TopoDS_Shape, edge_map, radii: Dict[int, float])
         box = Bnd_Box()
         BRepBndLib.Add_s(edge, box)
         mine = vertices_of(edge)
-        reach = _fillet_reach(float(radius), faces)
+        reach = fillet_reach(float(radius), faces)
         for face in faces:
             if BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
                 continue
