@@ -1286,7 +1286,7 @@ def _fillet_at(
         )
     elif fold is not None:
         failure = ValueError(
-            f"fillet radius {radii[fold[0]]:g} on edge {fold[0]} is larger than the bend of edge {fold[1]} and would run "
+            f"fillet radius {fold[1]:g} at edge {fold[0]} is larger than the bend of that edge and would run "
             "off the planar face next to it: 辺の曲がりより大きい丸めが、その曲がりの所で隣の平らな面をはみ出す形は OCCT が"
             "プロセスごと落ちることがあるので、この半径ではそのまま掛けない"
         )

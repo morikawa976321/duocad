@@ -145,7 +145,7 @@ def _try_alone(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Option
         return Fault(f"辺 {clash[0]} の丸めが辺 {clash[1]} まで届いて面を食い尽くすので、OCCT には掛けていない", [])
     fold = kernel_chains.fillet_folds_off_face(shape, edge_map, maker, radii)
     if fold is not None:
-        return Fault(f"辺 {fold[1]} の曲がりで平らな面をはみ出すので、OCCT には掛けていない", [])
+        return Fault(f"辺 {fold[0]} の曲がりで半径 {fold[1]:g} の丸めが平らな面をはみ出すので、OCCT には掛けていない", [])
     try:
         maker.Build()
     except Exception:  # noqa: BLE001  OCCTは例外でも失敗しうる
