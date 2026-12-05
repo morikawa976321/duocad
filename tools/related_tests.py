@@ -597,13 +597,21 @@ def changed_files(base: str) -> tuple[set[str], set[str]]:
         changed.add(path)
         if status.startswith("D"):
             gone.add(path)
-    changed.update(_git("ls-files", "--others", "--exclude-standard").splitlines())
+    changed.update(_untracked())
     return changed, gone
+
+
+def _untracked() -> list[str]:
+    """未追跡のファイル。ただし追跡しているファイルが1つも無いトップのフォルダの中は数えない
+    (pytest の --basetemp を Git Bash が書き換えて、リポジトリ直下に一時フォルダが落ちることがある)。"""
+    tops = {path.split("/", 1)[0] for path in _git("ls-files").splitlines() if "/" in path}
+    return [path for path in _git("ls-files", "--others", "--exclude-standard").splitlines()
+            if "/" not in path or path.split("/", 1)[0] in tops]
 
 
 def read_repo() -> dict[str, str]:
     texts = {}
-    paths = set(_git("ls-files").splitlines()) | set(_git("ls-files", "--others", "--exclude-standard").splitlines())
+    paths = set(_git("ls-files").splitlines()) | set(_untracked())
     for path in paths:
         if path.endswith((".py", *TS_SUFFIXES)):
             try:
