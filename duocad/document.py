@@ -80,7 +80,7 @@ def note_ids_in_use(doc: "Document") -> None:
     while pending:
         value = pending.pop()
         if isinstance(value, str):
-            match = _SHORT_ID.fullmatch(value) if len(value) <= 12 else None
+            match = _SHORT_ID.fullmatch(value)
             if match:
                 counter = counters[match[1]]
                 highest[counter] = max(highest.get(counter, 0), int(match[2]))

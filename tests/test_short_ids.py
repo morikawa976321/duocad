@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from duocad.document import Document, new_body_id, note_ids_in_use
 from duocad.server import Session
 from session_support import pad, select
 
@@ -67,3 +68,13 @@ def test_a_deleted_id_that_undo_brings_back_is_not_handed_out_again(session: Ses
     session.add_circle(sketch_id, [10.0, 0.0], 4.0)
 
     assert _entity_ids(session) == ["e1", "e2"]
+
+
+def test_a_number_of_any_length_in_the_log_is_noted() -> None:
+    """番号の桁数で走査から外すと、桁の増えた ID をもう一度振る。"""
+    doc = Document()
+    doc.log.append("add_solid_body", {"body_id": "b100000000000", "name": "b99999999999", "brep": "..."})
+
+    note_ids_in_use(doc)
+
+    assert new_body_id(doc) == "b100000000001"
