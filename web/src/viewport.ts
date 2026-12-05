@@ -62,10 +62,10 @@ import {
 } from './viewportTypes'
 import {
   BACKGROUND_COLOR, BASE_COLOR, BASE_PLANES, BOX_SELECT_MIN_PX, CLICK_MOVE_LIMIT_PX,
-  BOX_SEEN_STEP_PX, EDGE_COLOR, EDGE_PICK_PIXELS, FOV_DEFAULT, FOV_MAX, FOV_MIN, FOV_ORTHO, HIGHLIGHT_COLOR, HOME_VIEW_OFFSET,
-  HOVER_LIGHTEN, LAYER, OPTIMIZE_EXCLUDE_COLOR, OPTIMIZE_FIXTURE_COLOR, OPTIMIZE_PRESERVE_COLOR, PICK_OVERLAP_PIXELS,
+  BOX_SEEN_STEP_PX, EDGE_COLOR, edgePickRadius, FOV_DEFAULT, FOV_MAX, FOV_MIN, FOV_ORTHO, HIGHLIGHT_COLOR, HOME_VIEW_OFFSET,
+  HOVER_LIGHTEN, LAYER, OPTIMIZE_EXCLUDE_COLOR, OPTIMIZE_FIXTURE_COLOR, OPTIMIZE_PRESERVE_COLOR, pickOverlap,
   EMPTY_SKETCH_HALF_WIDTH, SKETCH_FIT_MARGIN,
-  SKETCH_HANDLE_PIXELS, VERTEX_PIXELS, WORLD_UP, isSelectableFov, lighten, type BodyMeshes,
+  handlePickRadius, solidEdgePickRadius, vertexPickRadius, WORLD_UP, isSelectableFov, lighten, type BodyMeshes,
 } from './viewportConstants'
 
 export { FOV_DEFAULT, FOV_ORTHO, isSelectableFov }
@@ -1081,8 +1081,8 @@ export function createViewport(container: HTMLElement): Viewport {
 
   // ------------------------------------------------ 当たり判定の共有部品(screen pick)
   //
-  // 当たり半径の定数(`EDGE_PICK_PIXELS` / `SKETCH_HANDLE_PIXELS` / `VERTEX_PIXELS`)は画面上の
-  // 半径[CSS px]として使う。Raycaster の world threshold だと注視点と対象の奥行き差で
+  // 当たり半径(`edgePickRadius` など)は画面上の半径として使う(実画素で持ち、CSS px へ直して返す)。
+  // Raycaster の world threshold だと注視点と対象の奥行き差で
   // 実際の screen 半径が変わり、斜めから見た線は 3D 垂線距離ぶん楕円状に当たる。
   // 折れ線の歩き方と、狙われた3Dの点(遮蔽の判定に使う)は `polylinePick.ts`。
 
@@ -1434,9 +1434,9 @@ export function createViewport(container: HTMLElement): Viewport {
     const u = frameVector(frame.u)
     const v = frameVector(frame.v)
     const originUv: [number, number] = [-origin.dot(u), -origin.dot(v)]
-    if (originGizmo.pointAt(offsetX, offsetY, SKETCH_HANDLE_PIXELS, project) !== null) return { name: 'origin', at: originUv }
+    if (originGizmo.pointAt(offsetX, offsetY, handlePickRadius(), project) !== null) return { name: 'origin', at: originUv }
     const axis = originGizmo
-      .axesAt(offsetX, offsetY, EDGE_PICK_PIXELS, project)
+      .axesAt(offsetX, offsetY, edgePickRadius(), project)
       .sort((a, b) => a.hit.distSq - b.hit.distSq)[0]
     if (axis === undefined) return null
     const direction = new THREE.Vector3(...DATUM_AXIS_DIRECTIONS[axis.name as 'X' | 'Y' | 'Z'])
@@ -1478,11 +1478,11 @@ export function createViewport(container: HTMLElement): Viewport {
         distSq: distSq(screen.x, screen.y, offsetX, offsetY),
       })
     }
-    return pickNearestWithinRadius(SKETCH_HANDLE_PIXELS, candidates)
+    return pickNearestWithinRadius(handlePickRadius(), candidates)
   }
 
   /**
-   * 直線区間の中点(`entityMidpoints`)を、本物の点と同じ半径(`SKETCH_HANDLE_PIXELS`)で1段低い優先度
+   * 直線区間の中点(`entityMidpoints`)を、本物の点と同じ半径(`handlePickRadius`)で1段低い優先度
    * (点・角・交点より下、辺より上)で拾う。`snapDirection` は
    * カーソル強調が画面角度を出すのに使う。`sketchEntityAt` の点パス・角パスの後、辺パスの前からだけ呼ぶこと。
    */
@@ -1508,7 +1508,7 @@ export function createViewport(container: HTMLElement): Viewport {
         })
       }
     }
-    return pickNearestWithinRadius(SKETCH_HANDLE_PIXELS, candidates)
+    return pickNearestWithinRadius(handlePickRadius(), candidates)
   }
 
   /**
@@ -1532,7 +1532,7 @@ export function createViewport(container: HTMLElement): Viewport {
     const handle = pickPointsAt(
       offsetX,
       offsetY,
-      SKETCH_HANDLE_PIXELS,
+      handlePickRadius(),
       target.handleMeshes,
       (mesh): SketchEntityHit | null => {
         const { entityId, point } = mesh.userData
@@ -1548,7 +1548,7 @@ export function createViewport(container: HTMLElement): Viewport {
     return pickLinesAt(
       offsetX,
       offsetY,
-      EDGE_PICK_PIXELS,
+      edgePickRadius(),
       target.handleLines,
       (line): SketchEntityHit | null => {
         const entityId = line.userData.entityId
@@ -1654,11 +1654,11 @@ export function createViewport(container: HTMLElement): Viewport {
     const wantPoints = pickKinds.has('sketchPoint')
     const wantLines = pickKinds.has('sketchLine')
     if (!wantPoints && !wantLines) return { points, lines }
-    const pointLimit = SKETCH_HANDLE_PIXELS * SKETCH_HANDLE_PIXELS
-    const lineLimit = EDGE_PICK_PIXELS * EDGE_PICK_PIXELS
+    const pointLimit = handlePickRadius() * handlePickRadius()
+    const lineLimit = edgePickRadius() * edgePickRadius()
     for (const [sketchId, scene] of sketchLayer.entries()) {
       if (scene.editing) continue
-      if (!occlusion.sphereNear(scene.sphere, x, y, SKETCH_HANDLE_PIXELS, project)) continue
+      if (!occlusion.sphereNear(scene.sphere, x, y, handlePickRadius(), project)) continue
       if (wantPoints) {
         for (const item of scene.pickPoints) {
           const hit = screenHitOfPoint(x, y, item.point, project)
@@ -1714,7 +1714,7 @@ export function createViewport(container: HTMLElement): Viewport {
       const mesh = entry.body.mesh
       if (!mesh.visible || mesh.geometry.boundingSphere === null) continue
       sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld)
-      if (occlusion.sphereNear(sphere, x, y, EDGE_PICK_PIXELS, project)) near.push(bodyId)
+      if (occlusion.sphereNear(sphere, x, y, solidEdgePickRadius(), project)) near.push(bodyId)
     }
     return near
   }
@@ -2227,7 +2227,7 @@ export function createViewport(container: HTMLElement): Viewport {
     const sketchCandidates = solidOnly ? { points: [], lines: [] } : sketchPickCandidates(offsetX, offsetY, project)
     const points: Array<RankedCandidate<PickCandidate>> = [...sketchCandidates.points]
     if (pickKinds.has('vertex')) {
-      for (const candidate of features.vertexCandidates(offsetX, offsetY, VERTEX_PIXELS, project, section.keepsFilter())) {
+      for (const candidate of features.vertexCandidates(offsetX, offsetY, vertexPickRadius(), project, section.keepsFilter())) {
         points.push({
           item: { hit: { vertex: candidate.ref }, point: candidate.point, slack: occlusion.slack(candidate.point, project.height) },
           distSq: candidate.distSq,
@@ -2237,7 +2237,7 @@ export function createViewport(container: HTMLElement): Viewport {
       }
     }
     if (pickKinds.has('datumPoint')) {
-      const origin = originGizmo.pointAt(offsetX, offsetY, SKETCH_HANDLE_PIXELS, project)
+      const origin = originGizmo.pointAt(offsetX, offsetY, handlePickRadius(), project)
       if (origin !== null) {
         points.push({
           item: { hit: { datum: origin.name }, point: origin.hit.point, slack: occlusion.slack(origin.hit.point, project.height) },
@@ -2248,12 +2248,12 @@ export function createViewport(container: HTMLElement): Viewport {
         })
       }
     }
-    const pointHit = firstVisible(rankByOverlap(Math.max(VERTEX_PIXELS, SKETCH_HANDLE_PIXELS), PICK_OVERLAP_PIXELS, points))
+    const pointHit = firstVisible(rankByOverlap(Math.max(vertexPickRadius(), handlePickRadius()), pickOverlap(), points))
     if (pointHit !== null) return { ...nothing, ...pointHit.hit }
 
     const lines: Array<RankedCandidate<PickCandidate>> = [...sketchCandidates.lines]
     if (pickKinds.has('edge')) {
-      for (const candidate of features.edgeCandidates(offsetX, offsetY, EDGE_PICK_PIXELS, project, section.signedDistance())) {
+      for (const candidate of features.edgeCandidates(offsetX, offsetY, solidEdgePickRadius(), project, section.signedDistance())) {
         if (!edgeShapePickable(candidate.kind)) continue
         lines.push({
           item: {
@@ -2268,7 +2268,7 @@ export function createViewport(container: HTMLElement): Viewport {
       }
     }
     if (pickKinds.has('datumAxis')) {
-      for (const axis of originGizmo.axesAt(offsetX, offsetY, EDGE_PICK_PIXELS, project)) {
+      for (const axis of originGizmo.axesAt(offsetX, offsetY, edgePickRadius(), project)) {
         lines.push({
           item: { hit: { datum: axis.name }, point: axis.hit.point, slack: occlusion.slack(axis.hit.point, project.height) },
           distSq: axis.hit.distSq,
@@ -2278,7 +2278,8 @@ export function createViewport(container: HTMLElement): Viewport {
         })
       }
     }
-    const lineHit = firstVisible(rankByOverlap(EDGE_PICK_PIXELS, PICK_OVERLAP_PIXELS, lines))
+    // 並べる半径は広い方(各候補はそれぞれの半径で絞ってある)
+    const lineHit = firstVisible(rankByOverlap(solidEdgePickRadius(), pickOverlap(), lines))
     if (lineHit !== null) return { ...nothing, ...lineHit.hit }
 
     // 面と領域。面に当たる画素では面が勝つ(同じ細かさならソリッドが先。押し出した元のスケッチの領域は押し出した面と
@@ -2461,7 +2462,8 @@ export function createViewport(container: HTMLElement): Viewport {
     const fixed = (values: number[]) => values.map((value) => Math.round(value * 1e6) + 0).join(',')
     return point === null
       ? ''
-      : `${pickGeneration},${point.x},${point.y},` +
+      : // 画素比も入れる: 当たり半径は画素比で変わるが、描画の上限(2)を超える範囲の変化は寸法の作り直しを起こさない。
+        `${pickGeneration},${point.x},${point.y},${window.devicePixelRatio},` +
           `${fixed(camera.position.toArray())},${fixed(camera.quaternion.toArray())},` +
           // `zoom` も入れる: 正投影のドリーは `zoom` だけを動かすので、無いとホイールで寄っても当たるものが変わらない。
           `${camera.zoom}`

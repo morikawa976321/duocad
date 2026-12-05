@@ -92,13 +92,18 @@ export function createOriginGizmo(): OriginGizmo {
   const disposables: Array<{ dispose(): void }> = []
   const parts: Part[] = []
 
-  const pointMaterial = new THREE.MeshBasicMaterial({ color: ORIGIN_GIZMO_NEUTRAL_COLOR })
+  // 点の球は奥行きを書かない: 書くと、原点を通る辺・原点の頂点の強調(`featureMarks.ts`)が球の裏扱いになる。
+  const pointMaterial = new THREE.MeshBasicMaterial({ color: ORIGIN_GIZMO_NEUTRAL_COLOR, transparent: true, depthWrite: false })
   disposables.push(pointMaterial)
   const pointGeometry = new THREE.SphereGeometry(ORIGIN_GIZMO_POINT_RADIUS_MM, 12, 8)
   disposables.push(pointGeometry)
   const pointMesh = new THREE.Mesh(pointGeometry, pointMaterial)
   pointMesh.raycast = () => {}
-  group.add(pointMesh)
+  // 内側の `Group` で groupOrder を 0 にして、格子より後に描く(奥行きを書かないので、先に描くと格子に上塗りされる)
+  const pointGroup = new THREE.Group()
+  pointMesh.renderOrder = LAYER.originGizmo
+  pointGroup.add(pointMesh)
+  group.add(pointGroup)
   parts.push({ name: 'origin', material: pointMaterial, color: ORIGIN_GIZMO_NEUTRAL_COLOR, opacity: null })
 
   const axisEnds = new Map<DatumName, [THREE.Vector3, THREE.Vector3]>()

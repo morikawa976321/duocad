@@ -4,16 +4,15 @@
  * 辺・頂点はサーバから取り寄せる(`DocumentView.edges` / `vertices`。状態の配信には入らない)ので、届いたボディの分だけ
  * 指せる。画面はカーソルの近くのボディの分を頼む(`viewport.ts` の `onPickDataWanted`)。
  *
- * **普段は描かない**: 見た目の辺はボディの境界線(`bodyMesh.ts` の `EdgesGeometry`)が受け持つ。全ボディの辺を
- * 深度検査なしで描くと裏の辺まで全部透けて見える。描くのはホバー中・選択中の辺と頂点だけで、それは深度検査をしない
- * (選んだものは裏に回っても見える。AI が選んだ裏のものを人が確かめられる)。
+ * **普段は描かない**: 見た目の辺はボディの境界線(`bodyMesh.ts` の `EdgesGeometry`)が受け持つ。描くのはホバー中・
+ * 選択中の辺と頂点だけで、裏に回った部分も薄く描く(選んだものは裏に回っても見える。AI が選んだ裏のものを人が
+ * 確かめられる)。描き方は `featureMarks.ts`。
  */
 import * as THREE from 'three'
 
+import { createFeatureMarks, markColor, type MarkState } from './featureMarks'
 import { closestOnPolyline, screenHitOfPoint, type PickPolyline, type ScreenHit, type ScreenProjector } from './polylinePick'
 import type { EdgeGeometry, VertexGeometry } from './session'
-import { HIGHLIGHT_COLOR, HOVER_LIGHTEN, LAYER, PICK_EDGE_COLOR, VERTEX_PIXELS, lighten } from './viewportConstants'
-import { variantCache } from './viewportMaterials'
 import type { EdgeRef, VertexRef } from './viewportTypes'
 
 /** 1ボディぶんの辺(`EdgesPayload` の中身)。 */
@@ -209,51 +208,13 @@ export function createSolidFeatures(deps: SolidFeaturesDeps): SolidFeatures {
   }
 
   // ------------------------------------------------------------ 描く(ホバー中・選択中だけ)
-  type MarkState = 'plain' | 'selected'
-  const edgeMaterials = variantCache(
-    (state: MarkState, hovered: boolean) => `${state}:${hovered ? 1 : 0}`,
-    (state, hovered) => {
-      const base = state === 'selected' ? HIGHLIGHT_COLOR : PICK_EDGE_COLOR
-      return new THREE.LineBasicMaterial({
-        color: hovered ? lighten(base, HOVER_LIGHTEN) : base,
-        depthTest: false,
-        clippingPlanes: deps.clipPlanes,
-      })
-    },
-  )
-  const vertexMaterials = variantCache(
-    (state: MarkState, hovered: boolean) => `${state}:${hovered ? 1 : 0}`,
-    (state, hovered) => {
-      const base = state === 'selected' ? HIGHLIGHT_COLOR : PICK_EDGE_COLOR
-      return new THREE.PointsMaterial({
-        color: hovered ? lighten(base, HOVER_LIGHTEN) : base,
-        size: VERTEX_PIXELS * 2,
-        sizeAttenuation: false,
-        depthTest: false,
-        clippingPlanes: deps.clipPlanes,
-      })
-    },
-  )
+  const marks = createFeatureMarks(deps.clipPlanes)
+  object.add(marks.object)
+  /** 描いている辺・頂点(鍵 -> 状態)。 */
+  let drawnEdges = new Map<string, MarkState>()
+  let drawnVertices = new Map<string, MarkState>()
 
-  /** 描いたものを外して捨てる(ジオメトリだけ。材質は共有のキャッシュ)。 */
-  const batch = {
-    add<T extends THREE.Line | THREE.Points>(drawn: T): T {
-      object.add(drawn)
-      return drawn
-    },
-    remove(drawn: THREE.Object3D): void {
-      object.remove(drawn)
-      if (drawn instanceof THREE.Line || drawn instanceof THREE.Points) drawn.geometry.dispose()
-    },
-    clear(): void {
-      for (const drawn of [...object.children]) this.remove(drawn)
-      drawnEdges.clear()
-      drawnVertices.clear()
-    },
-  }
-  /** 描いている辺・頂点(鍵 -> 線)。欲しい集合が変わるたびに足し引きする。 */
-  const drawnEdges = new Map<string, THREE.Line>()
-  const drawnVertices = new Map<string, THREE.Points>()
+  const stateOf = (hovered: boolean, selected: boolean): MarkState => (selected ? (hovered ? 'both' : 'selected') : 'hover')
 
   let hoverEdge: EdgeRef | null = null
   let hoverVertex: VertexRef | null = null
@@ -281,68 +242,39 @@ export function createSolidFeatures(deps: SolidFeaturesDeps): SolidFeatures {
       for (const index of chain ?? [hoverEdge.edgeIndex]) hovered.add(edgeKey(hoverEdge.bodyId, index))
     }
     const selected = new Set(selectedEdges.map((ref) => edgeKey(ref.bodyId, ref.edgeIndex)))
-    const wanted = new Set([...hovered, ...selected])
-    for (const [key, line] of drawnEdges) {
-      if (wanted.has(key)) continue
-      batch.remove(line)
-      drawnEdges.delete(key)
+    const polylines: Record<MarkState, Float32Array[]> = { hover: [], selected: [], both: [] }
+    drawnEdges = new Map()
+    for (const key of new Set([...selected, ...hovered])) {
+      const [bodyId, index] = key.split('|')
+      const edge = edgeEntry({ bodyId, edgeIndex: Number(index) })
+      // 2点(=6要素)未満は線にならない
+      if (edge === undefined || edge.points.length < 6) continue
+      const state = stateOf(hovered.has(key), selected.has(key))
+      drawnEdges.set(key, state)
+      polylines[state].push(edge.points)
     }
-    for (const key of wanted) {
-      let line = drawnEdges.get(key)
-      if (line === undefined) {
-        const [bodyId, index] = key.split('|')
-        const edge = edgeEntry({ bodyId, edgeIndex: Number(index) })
-        // 2点(=6要素)未満は線にならない
-        if (edge === undefined || edge.points.length < 6) continue
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(edge.points, 3))
-        geometry.computeBoundingSphere()
-        line = new THREE.Line(geometry, edgeMaterials.get('plain', false))
-        line.renderOrder = LAYER.edge // 深度を書かないぶん、描く順序で面より手前に出す
-        drawnEdges.set(key, batch.add(line))
-      }
-      line.material = edgeMaterials.get(selected.has(key) ? 'selected' : 'plain', hovered.has(key))
-    }
+    marks.setEdges(polylines)
 
-    const vertexKey = (ref: VertexRef) => `${ref.bodyId}|${ref.vertexIndex}`
     const hoveredVertex = hoverVertex === null ? '' : vertexKey(hoverVertex)
     const selectedVertexKeys = new Set(selectedVertices.map(vertexKey))
-    const wantedVertices = new Set([...selectedVertexKeys, ...(hoveredVertex === '' ? [] : [hoveredVertex])])
-    for (const [key, points] of drawnVertices) {
-      if (wantedVertices.has(key)) continue
-      batch.remove(points)
-      drawnVertices.delete(key)
+    const points: Record<MarkState, THREE.Vector3[]> = { hover: [], selected: [], both: [] }
+    drawnVertices = new Map()
+    for (const key of new Set([...selectedVertexKeys, ...(hoveredVertex === '' ? [] : [hoveredVertex])])) {
+      const [bodyId, index] = key.split('|')
+      const point = vertexPoint({ bodyId, vertexIndex: Number(index) })
+      if (point === null) continue
+      const state = stateOf(key === hoveredVertex, selectedVertexKeys.has(key))
+      drawnVertices.set(key, state)
+      points[state].push(point)
     }
-    for (const key of wantedVertices) {
-      let points = drawnVertices.get(key)
-      if (points === undefined) {
-        const [bodyId, index] = key.split('|')
-        const point = vertexPoint({ bodyId, vertexIndex: Number(index) })
-        if (point === null) continue
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([point.x, point.y, point.z]), 3))
-        geometry.computeBoundingSphere()
-        points = new THREE.Points(geometry, vertexMaterials.get('plain', false))
-        points.renderOrder = LAYER.region // 深度を書かないので、描く順序で辺より手前に出す
-        drawnVertices.set(key, batch.add(points))
-      }
-      points.material = vertexMaterials.get(selectedVertexKeys.has(key) ? 'selected' : 'plain', key === hoveredVertex)
-    }
+    marks.setVertices(points)
     deps.invalidate()
   }
 
+  const vertexKey = (ref: VertexRef) => `${ref.bodyId}|${ref.vertexIndex}`
+
   function vertexPoint(ref: VertexRef): THREE.Vector3 | null {
     return vertexData.get(ref.bodyId)?.vertices.find((vertex) => vertex.index === ref.vertexIndex)?.point ?? null
-  }
-
-  function dropDrawn(bodyId: string): void {
-    for (const map of [drawnEdges, drawnVertices] as Array<Map<string, THREE.Object3D>>) {
-      for (const [key, drawn] of map) {
-        if (!key.startsWith(`${bodyId}|`)) continue
-        batch.remove(drawn)
-        map.delete(key)
-      }
-    }
   }
 
   function setEdges(bodyId: string, data: BodyEdges | null): boolean {
@@ -364,9 +296,8 @@ export function createSolidFeatures(deps: SolidFeaturesDeps): SolidFeatures {
       }
       edgeData.set(bodyId, { source: data, edges, sphere: sphereOf(all) })
     }
-    // 形(精度)が変わったので連なりと描いた線を捨てる(連なりは版つきで届き直す)
+    // 形(精度)が変わったので連なりを捨てる(版つきで届き直す)
     chainsOf.delete(bodyId)
-    dropDrawn(bodyId)
     redraw()
     return true
   }
@@ -383,7 +314,6 @@ export function createSolidFeatures(deps: SolidFeaturesDeps): SolidFeatures {
       for (const vertex of vertices) flat.push(vertex.point.x, vertex.point.y, vertex.point.z)
       vertexData.set(bodyId, { source: data, vertices, sphere: sphereOf(flat) })
     }
-    dropDrawn(bodyId)
     redraw()
     return true
   }
@@ -461,17 +391,11 @@ export function createSolidFeatures(deps: SolidFeaturesDeps): SolidFeatures {
       return a.lerp(b, t)
     },
     drawnColor(ref) {
-      const drawn =
-        'edgeIndex' in ref
-          ? drawnEdges.get(edgeKey(ref.bodyId, ref.edgeIndex))
-          : drawnVertices.get(`${ref.bodyId}|${ref.vertexIndex}`)
-      const material = drawn?.material as { color?: THREE.Color } | undefined
-      return material?.color ? material.color.getHex() : null
+      const state = 'edgeIndex' in ref ? drawnEdges.get(edgeKey(ref.bodyId, ref.edgeIndex)) : drawnVertices.get(vertexKey(ref))
+      return state === undefined ? null : markColor(state)
     },
     dispose() {
-      batch.clear()
-      edgeMaterials.dispose()
-      vertexMaterials.dispose()
+      marks.dispose()
     },
   }
 }

@@ -9,7 +9,7 @@ import { variantCache } from './viewportMaterials'
 import type { SketchDraw, SketchEntityHit } from './viewportTypes'
 import {
   DEPTH_BIAS_LAYER, HOVER_LIGHTEN, LAYER, REGION_COLOR, REGION_SELECTED_COLOR, SKETCH_COLOR,
-  SKETCH_GHOST_COLOR, SKETCH_GHOST_WARN_COLOR, SKETCH_HANDLE_COLOR, SKETCH_HANDLE_PIXELS,
+  SKETCH_GHOST_COLOR, SKETCH_GHOST_WARN_COLOR, SKETCH_HANDLE_COLOR, SKETCH_HANDLE_MARK_PX,
   SKETCH_SELECTED_COLOR, lighten, withDepthBias,
 } from './viewportConstants'
 
@@ -85,7 +85,7 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
   const sketchGhostWarnMaterial = createSketchLineMaterial(SKETCH_GHOST_WARN_COLOR, sketchLineResolution)
   /** 点の印(取っ手・点の図形・点の幽霊)の材質。線と同じく透明の側で描く(理由は `createSketchLineMaterial`)。 */
   const sketchPointMaterial = (parameters: THREE.PointsMaterialParameters): THREE.PointsMaterial =>
-    new THREE.PointsMaterial({ size: SKETCH_HANDLE_PIXELS * 2, sizeAttenuation: false, transparent: true, ...parameters })
+    new THREE.PointsMaterial({ size: SKETCH_HANDLE_MARK_PX * 2, sizeAttenuation: false, transparent: true, ...parameters })
   // 点の図形の幽霊(折れ線を持たないので取っ手と同じ大きさの印で描く)
   const ghostPointMaterialOf = (color: number) => sketchPointMaterial({ color, depthTest: false })
   const sketchGhostPointMaterial = ghostPointMaterialOf(SKETCH_GHOST_COLOR)
