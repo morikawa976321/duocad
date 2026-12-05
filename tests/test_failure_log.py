@@ -1,12 +1,15 @@
 """verb の失敗の記録(`duocad/failure_log.py`)と体積の上下限の検査。"""
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import sys
 
 import pytest
 
-from duocad import brep_checks, failure_log
+from duocad import brep_checks, embedded_step, failure_log
+from duocad.document import Document
 from duocad.paths import REPO_ROOT
 from duocad.server import Session
 from session_support import SIDE, box, select
@@ -92,6 +95,38 @@ def test_volume_bounds(mode: str, after: float, ok: bool) -> None:
     else:
         with pytest.raises(brep_checks.KernelFailure):
             brep_checks._require_volume_bounds(mode, 100.0, 50.0, after, mode)
+
+
+def test_a_step_is_kept_once_outside_the_documents(tmp_path) -> None:
+    """STEP を抱えた文書の2つの状態で失敗すると、STEP は `steps/` に1つだけ置き、文書の控えには持たず、読み戻すと元の文書になる。
+    落ちたら、失敗のたびに同じ STEP が積み上がるか、控えから失敗した時点の文書を再生できない。"""
+    step = "ISO-10303-21;\nDATA;\n" + "#1=CARTESIAN_POINT('',(1.,2.,3.));\n" * 2000
+    packed = embedded_step.pack(step)
+    document = Document()
+    document.log.append("import_step", {"source_name": "part.step", embedded_step.ARG: packed, "body_ids": ["b1"]})
+    texts = {}
+    for radius in (1.0, 2.0):
+        document.log.append("fillet", {"radius": radius})
+        text = document.log.to_json()
+        texts[hashlib.sha256(text.encode("utf-8")).hexdigest()] = text
+        failure_log.record(tmp_path, phase="apply", verb="fillet", args={"radius": radius}, document=document,
+                           error=brep_checks.KernelFailure("壊れた形"))
+    stored = list((tmp_path / failure_log.STEPS).iterdir())
+    assert len(stored) == 1 and gzip.decompress(stored[0].read_bytes()).decode("utf-8") == step, "gunzip で STEP に戻ること"
+    for path in (tmp_path / failure_log.DOCUMENTS).iterdir():
+        assert packed not in gzip.decompress(path.read_bytes()).decode("utf-8")
+    records = failure_log.load_records(tmp_path)
+    assert len(records) == 2
+    for entry in records:
+        assert failure_log.document_text(tmp_path, entry["document"]) == texts[entry["document"]]
+
+
+def test_a_document_kept_with_its_step_inside_still_reads(tmp_path) -> None:
+    """STEP を文書の中に持ったまま書いた控えも、そのまま読める。落ちたら、既存の控えが再生できなくなる。"""
+    text = '{"version":4,"operations":[\n{"args":{"' + embedded_step.ARG + '":"' + embedded_step.pack("ISO-10303-21;") + '"}}\n]}'
+    (tmp_path / failure_log.DOCUMENTS).mkdir()
+    (tmp_path / failure_log.DOCUMENTS / "old.json.gz").write_bytes(gzip.compress(text.encode("utf-8")))
+    assert failure_log.document_text(tmp_path, "old") == text
 
 
 def test_a_failed_preview_is_kept_once_as_a_preview(tmp_path) -> None:
