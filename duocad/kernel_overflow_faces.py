@@ -273,11 +273,11 @@ def _outer_only(face: TopoDS_Shape) -> TopoDS_Shape:
 def original_face(cut_by: TopoDS_Shape, kept: TopoDS_Shape, along, siblings: list, edge_faces) -> Optional[TopoDS_Shape]:
     """辺 `along` の両側 (`kept`, `cut_by`) のうち `cut_by` が前の丸めの面なら、それが切った元の面。違えば None。
 
-    `siblings` は同じ連なりのほかの辺の両側の組。`kept` と同じ面を片側に持つ組のもう一方の面 Y(延長できる面)のうち、`cut_by`
-    から接線の辺をたどって着き、`cut_by` が Y の延長の肉の側(凹の辺なら空気側、凸なら物体側)にあり、丸めと同じ向きに曲がる
-    (`_curves_as_a_rounding`)ものが1つなら、それを返す。
-    複数なら平面だけに絞る(前の丸めがトーラス・円柱なら、それも延長できる面として候補に残りうる)。凸の辺は角で
-    もう1つの平面にも接線でつながる(箱の上の辺を丸めた続きの辺)ので、元の面が1つに決まらず None になる。
+    `siblings` は同じ連なりのほかの辺の両側の組。`kept` と同じ面を片側に持つ組のもう一方の面 Y(延長できる面)のうち、凹の辺で
+    つながり、`cut_by` から接線の辺をたどって着き、`cut_by` が Y の延長の空気側にあり、窪んでいる(`_hollow`)ものが1つなら、
+    それを返す。複数なら平面だけに絞る(前の丸めがトーラス・円柱なら、それも延長できる面として候補に残りうる)。
+    凸の辺は置き換えない: 角丸を回る縁が角の先の面を選ばずに終わると、手前の平面だけが候補になり、肉が角から外れた
+    (開口の縁が板の縦の角丸を回って終わる形)。
     """
     # 丸めの面は平面にならない。平面どうしの浅い折れ目(板の上面が 3° 折れる所に立つ柱の根元)を前の丸めと取り違えると、
     # 支える面を入れ替えて丸め全体が失敗した(sol レビューの反例)。
@@ -293,23 +293,21 @@ def original_face(cut_by: TopoDS_Shape, kept: TopoDS_Shape, along, siblings: lis
             if any(joined(other, known, edge_faces) for known in candidates):
                 continue
             kind = ChFi3d.DefineConnectType_s(TopoDS.Edge_s(edge), TopoDS.Face_s(other), TopoDS.Face_s(same), 1.0e-6, False)
-            if kind not in (ChFiDS_TypeOfConcavity.ChFiDS_Concave, ChFiDS_TypeOfConcavity.ChFiDS_Convex):
+            if kind != ChFiDS_TypeOfConcavity.ChFiDS_Concave:
                 continue
-            concave = kind == ChFiDS_TypeOfConcavity.ChFiDS_Concave
-            if not _curves_as_a_rounding(cut_by, along, concave) or not _smoothly_reaches(cut_by, other, same, edge_faces):
+            if not _hollow(cut_by, along) or not _smoothly_reaches(cut_by, other, same, edge_faces):
                 continue
-            side = _signed_distance(other, _middle(along))
-            if (side > COPLANAR_TOLERANCE) if concave else (side < -COPLANAR_TOLERANCE):
+            if _signed_distance(other, _middle(along)) > COPLANAR_TOLERANCE:
                 candidates.append(other)
     if len(candidates) > 1:
         candidates = [face for face in candidates if outward_plane(face) is not None]
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _curves_as_a_rounding(face: TopoDS_Shape, along, concave: bool) -> bool:
-    """辺 `along` の中点で、`face` に辺の凹凸と同じ向きの曲がりがあるか(凹の辺を丸めた面は窪み、凸なら膨らむ)。
+def _hollow(face: TopoDS_Shape, along) -> bool:
+    """辺 `along` の中点で、`face` が窪んで曲がる向きを持つか(凹の辺を丸めた面は窪む)。
 
-    出っ張りの膨らんだ側面を凹の辺の前の丸めと読むと、片側だけが入れ替わって、丸め足りない形を断らずに返した
+    出っ張りの膨らんだ側面を前の丸めと読むと、片側だけが入れ替わって、丸め足りない形を断らずに返した
     (直接つながる R10 と R5 の側面で、約 3 mm³ 欠けた。sol レビューの反例)。
     """
     curve = BRepAdaptor_Curve(TopoDS.Edge_s(along))
@@ -320,8 +318,7 @@ def _curves_as_a_rounding(face: TopoDS_Shape, along, concave: bool) -> bool:
         return True
     # OCCT の主曲率の符号は面の du×dv の向きに付く。面の向きを掛けると、外向き法線の側へ曲がる(窪み)のが正。
     sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
-    bends = (sign * props.MaxCurvature(), sign * props.MinCurvature())
-    return max(bends) > 1.0e-9 if concave else min(bends) < -1.0e-9
+    return max(sign * props.MaxCurvature(), sign * props.MinCurvature()) > 1.0e-9
 
 
 def _smoothly_reaches(start: TopoDS_Shape, target: TopoDS_Shape, wall: TopoDS_Shape, edge_faces) -> bool:
