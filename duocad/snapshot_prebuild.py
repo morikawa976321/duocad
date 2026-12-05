@@ -10,7 +10,8 @@
 - 子は文書を **開いて、画面が最初に受け取るものを測り、スナップショットへ預けるだけ**(`Session.prepare_warm`。文書の JSON は書かない)。
   再生も測定も速かった文書には「速い」の印(`document_snapshot.light_marker`)を預け、次の起動でまた調べないようにする。
 - 対象は、鍵の合うスナップショットが無い・測った控えが揃っていない(`partial`)文書。いま開いている文書は飛ばす(離れるときに預ける)。
-  先読み中の文書を人が開いたら、その子の結果を待つ(`Prebuilder.wait_for`)。まだ順番の来ていない文書を人が開いたら、人の再生に任せて列から外す。
+  先読み中の文書を人が開いたら、その子の結果を待つ。ただし控えから開ける(`partial`)文書は、子を止めて人の側で開く
+  (`Prebuilder.wait_for`)。まだ順番の来ていない文書を人が開いたら、人の再生に任せて列から外す。
 - 起動直後はサーバ自身の準備(import・子の先立て)と競合するので `START_DELAY_SECONDS` 待ってから始める。
   子は `WORKERS` 本まで並べ(文書ごとに別の子)、列の先頭から1文書ずつ取る。
 """
@@ -46,6 +47,14 @@ class _Lane:
     worker: Optional[worker_process.WorkerProcess] = None
 
 
+class _Build:
+    """子が作っている最中の1文書。"""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()  # 筋がこの文書から手を離した(止めた場合は、子が止まった後)
+        self.cancel = threading.Event()  # 子ごと止める
+
+
 class Prebuilder:
     """サーバが持つ先読みの係。`start()` で裏のスレッドが子を立てて文書を再生させ、`stop()` で子ごと止める。"""
 
@@ -68,8 +77,9 @@ class Prebuilder:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
+        self._closing = threading.Lock()  # `_close`
         self._queue: Deque[str] = collections.deque()
-        self._building: Dict[str, threading.Event] = {}
+        self._building: Dict[str, _Build] = {}
         self._claimed: Set[str] = set()
         self._workers: List[worker_process.WorkerProcess] = []
         #: 子に作らせた文書の数・失敗した数(テストと診断が見る)。
@@ -87,24 +97,33 @@ class Prebuilder:
         self._stop.set()
         with self._lock:
             workers = list(self._workers)
-            events = list(self._building.values())
+            builds = list(self._building.values())
+        for build in builds:
+            build.cancel.set()
         for worker in workers:
-            worker.close()
-        for event in events:
-            event.set()
+            self._close(worker)
+        # 待っている人(`wait_for`)はここで起こさない。起こすのは、子を閉じ終えた筋だけ
 
     def wait_for(self, name: str, timeout: float = WAIT_SECONDS) -> None:
-        """`name` を子が再生している最中なら、終わるまで待つ(人が同じ文書を開いたとき。重ねて再生しない)。
+        """人が `name` を開く直前に呼ぶ。戻ったら、人の側で開いてよい。
         まだ順番が来ていなければ列から外す。人が開いた文書は、列を作っている最中でも、以後の先読みの対象から外す
-        (人の再生で開き、離れるときに預ける。子が同じ文書を重ねて再生しない)。"""
+        (人の側で開き、離れるときに預ける。子が同じ文書を重ねて再生しない)。
+
+        子が作っている最中は、終わるまで待つ(重ねて再生しない)。ただし控えから開ける(`partial`: 測った控えが欠けているだけ)
+        なら、子を止めて、止まってから戻る(待つと子の起動のぶん遅い。docs/PERFORMANCE.md「起動後の先読み」)。止まるのを
+        待たないと、子が人の書いた控えを開く前の中身で書き換え、使った時刻も戻しうる。
+        """
         with self._lock:
             self._claimed.add(name)
             if name in self._queue:
                 self._queue.remove(name)
                 return
-            event = self._building.get(name)
-        if event is not None:
-            event.wait(timeout)
+            build = self._building.get(name)
+        if build is None:
+            return
+        if self._status(self._store.models_dir / name) == "partial":
+            build.cancel.set()
+        build.done.wait(timeout)
 
     def run_once(self) -> None:
         """待たずに今すぐ1巡する(テスト)。"""
@@ -158,7 +177,7 @@ class Prebuilder:
                 name = self._queue.popleft()
                 if name in self._claimed:
                     continue  # 列を作っている間に、人が開いた
-                self._building[name] = threading.Event()
+                self._building[name] = _Build()
                 return name
             return None
 
@@ -174,37 +193,40 @@ class Prebuilder:
                         continue  # 開いている文書は自動保存が預ける
                     if self._status(self._store.models_dir / name) not in ("missing", "partial"):
                         continue  # 列に並んでいる間に、人の操作で預けられた
-                    if not self._build(lane, name):
+                    if not self._build(lane, name, self._building[name].cancel):
                         return
                 finally:
                     with self._lock:
-                        event = self._building.pop(name, None)
-                    if event is not None:
-                        event.set()
+                        build = self._building.pop(name, None)
+                    if build is not None:
+                        build.done.set()
         finally:
             self._discard(lane)
 
-    def _build(self, lane: _Lane, name: str) -> bool:
-        """1文書を子に作らせる。続けてよければ True(開けない文書は数えて続ける。子が落ちた・出来なかったら、続けない場合がある)。"""
+    def _build(self, lane: _Lane, name: str, cancel: threading.Event) -> bool:
+        """1文書を子に作らせる。続けてよければ True(開けない文書は数えて続ける。子が落ちた・出来なかったら、続けない場合がある)。
+        `cancel` が立つと子を止める。人が引き取っただけなら続ける。"""
         try:
             with self._lock:  # `stop` が閉じる子の一覧と同じ錠で、止まった後に新しい子を作らない
                 if self._stop.is_set():
                     return False
+                if cancel.is_set():
+                    return True  # 子へ投げる前に、人が引き取った
                 if lane.worker is None:
                     lane.worker = worker_process.WorkerProcess(_CHILD_COMMAND)
                     self._workers.append(lane.worker)
-            # `request` は閉じられた子を黙って作り直す。止められたら要求を取り消す(`cancel`)
+            # `request` は閉じられた子を黙って作り直す。止められたら要求を取り消す(`cancel`。`stop` も立てる)
             lane.worker.request(
                 {"op": "prebuild", "models_dir": str(self._store.models_dir), "name": name},
                 self._per_document_seconds,
-                cancel=self._stop,
+                cancel=cancel,
             )
             with self._lock:
                 self.built += 1
             return True
         except worker_process.WorkerCancelled:
             self._discard(lane)
-            return False
+            return not self._stop.is_set()
         except worker_process.WorkerRemoteError:
             with self._lock:
                 self.failed += 1  # 開けない文書(壊れている等)。子は生きているので続ける
@@ -223,7 +245,13 @@ class Prebuilder:
         with self._lock:
             if worker in self._workers:
                 self._workers.remove(worker)
-        worker.close()
+        self._close(worker)
+
+    def _close(self, worker: worker_process.WorkerProcess) -> None:
+        """子を閉じて、止まってから戻る。`stop` と筋が同じ子を同時に閉じると、`WorkerProcess.close` の後から来たほうは
+        止まるのを待たずに戻るので、1つずつにする。"""
+        with self._closing:
+            worker.close()
 
 
 # ------------------------------------------------------------------------------------------------

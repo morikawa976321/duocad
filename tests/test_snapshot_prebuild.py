@@ -209,7 +209,8 @@ def test_a_document_stored_while_it_waited_in_the_queue_is_not_built_again(model
 
 
 def test_opening_a_queued_document_takes_it_out_of_the_queue_and_opening_a_running_one_waits(models) -> None:
-    """順番の来ていない文書を人が開いたら列から外して待たず、再生中の文書なら終わるまで待つ。"""
+    """順番の来ていない文書を人が開いたら列から外して待たず、控えの無い文書を再生中なら終わるまで待つ(止めない)。"""
+    _write_document(models, "b.json")
     server = Session(0.2, models_dir=models, opened=False)
     prebuilder = Prebuilder(server.store, start_delay=0.0)
     prebuilder._queue.extend(["a.json", "b.json"])
@@ -222,10 +223,53 @@ def test_opening_a_queued_document_takes_it_out_of_the_queue_and_opening_a_runni
     waiter.start()
     waiter.join(0.3)
     assert waiter.is_alive(), "子が再生している最中は待つ"
+    assert not prebuilder._building["b.json"].cancel.is_set(), "控えの無い文書の子は止めない"
     with prebuilder._lock:
-        prebuilder._building.pop("b.json").set()
+        prebuilder._building.pop("b.json").done.set()
     waiter.join(5.0)
     assert not waiter.is_alive()
+
+
+def test_opening_a_partly_stored_document_stops_its_child_instead_of_waiting(models, monkeypatch) -> None:
+    """落ちたら、控えから開ける文書を人が開いたのに先読みの終わりを待っている、子が生きたまま人の側が開き始める、
+    または子を止めた筋が残りの列を作らない。"""
+    from duocad import snapshot_prebuild
+    from duocad.worker_process import WorkerCancelled
+
+    monkeypatch.setattr(document_snapshot, "MIN_BUILD_SECONDS", 0.0)
+    path = _write_document(models, "a.json")
+    _write_document(models, "b.json")
+    Session(0.2, models_dir=models, opened=False).open_document("a.json")  # 再生で開くと、測った控えの無い控えが残る
+    server = Session(0.2, models_dir=models, opened=False)
+    assert _status(server.store, path) == "partial"
+    started = threading.Event()
+    events: list = []
+
+    class Slow(_FakeWorker):
+        def request(self, message, timeout, cancel=None):
+            if message["name"] != "a.json":
+                events.append(message["name"])
+                return {}
+            started.set()
+            if cancel.wait(10.0):
+                raise WorkerCancelled()
+            return {}
+
+        def close(self) -> None:
+            events.append("closed")
+
+    monkeypatch.setattr(snapshot_prebuild.worker_process, "WorkerProcess", Slow)
+    prebuilder = Prebuilder(server.store, start_delay=0.0, workers=1)
+    prebuilder._queue.extend(["a.json", "b.json"])
+    lane = threading.Thread(target=prebuilder._lane)
+    lane.start()
+    assert started.wait(10.0)
+
+    prebuilder.wait_for("a.json", 5.0)
+    assert events[:1] == ["closed"], "子を閉じてから戻る"
+    lane.join(10.0)
+    assert not lane.is_alive()
+    assert "b.json" in events and prebuilder.failed == 0
 
 
 def test_candidates_follow_the_last_use_and_opening_marks_it(models, monkeypatch) -> None:
@@ -290,7 +334,7 @@ def test_nothing_is_started_after_stop(models, monkeypatch) -> None:
     monkeypatch.setattr(snapshot_prebuild.worker_process, "WorkerProcess", Counting)
     prebuilder = Prebuilder(server.store, start_delay=0.0)
     prebuilder.stop()
-    assert prebuilder._build(snapshot_prebuild._Lane(), "a.json") is False
+    assert prebuilder._build(snapshot_prebuild._Lane(), "a.json", threading.Event()) is False
     assert not created
 
 
@@ -306,17 +350,17 @@ def test_a_request_cancelled_by_stop_closes_and_forgets_the_child(models, monkey
 
     class Stopping(_FakeWorker):
         def request(self, message, timeout, cancel=None):
-            assert cancel is prebuilder._stop, "止められたら取り消せるように `cancel` を渡す"
-            prebuilder._stop.set()
+            prebuilder.stop()
+            assert cancel.is_set(), "止められたら取り消せるように、要求へ渡した `cancel` を立てる"
             raise WorkerCancelled()
 
         def close(self) -> None:
             closed.append(self)
 
     monkeypatch.setattr(snapshot_prebuild.worker_process, "WorkerProcess", Stopping)
-    lane = snapshot_prebuild._Lane()
-    assert prebuilder._build(lane, "a.json") is False
-    assert len(closed) == 1 and prebuilder._workers == [] and lane.worker is None
+    prebuilder._queue.append("a.json")
+    prebuilder._lane()
+    assert closed and prebuilder._workers == [] and prebuilder._building == {}
 
 
 def test_a_rebuild_does_not_change_the_order_people_last_used_documents(models, monkeypatch) -> None:
