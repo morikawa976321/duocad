@@ -69,16 +69,29 @@ def new_body_id(doc: "Document") -> BodyId:
 
 
 def note_ids_in_use(doc: "Document") -> None:
-    """文書にある ID の番号を使用済みにする(開いた直後)。番号の欄を落とした保存でも、同じ ID をもう一度振らない。"""
+    """ログに記録された ID の番号を使用済みにする(開いた直後)。番号の欄を落とした保存でも、同じ ID をもう一度振らない。
+
+    今ある要素でなくログを見る: 消した図形も undo で戻るので、その番号も使用済みにする。名前など ID でない文字列が
+    同じ形(`b2`)でも、番号が飛ぶだけで害は無い。
+    """
     counters = {prefix: counter for prefix, counter in _ID_KINDS.values()}
-    ids = [body.id for body in doc.bodies]
-    for sketch in doc.sketches:
-        ids.append(sketch.id)
-        ids.extend(entity.id for entity in sketch.entities)
-    for value in ids:
-        match = _SHORT_ID.fullmatch(str(value))
-        if match:
-            doc.log.note_number(counters[match[1]], int(match[2]))
+    highest: dict = {}
+    pending: list = [operation.args for operation in doc.log.entries]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            match = _SHORT_ID.fullmatch(value) if len(value) <= 12 else None
+            if match:
+                counter = counters[match[1]]
+                highest[counter] = max(highest.get(counter, 0), int(match[2]))
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list) and value and not isinstance(value[0], (int, float)):
+            # 数で始まる並び(メッシュの頂点・三角形、座標)は ID を含まない。数十万件を1つずつ見ない。
+            pending.extend(value)
+    for counter, number in highest.items():
+        doc.log.note_number(counter, number)
 
 
 @dataclass(frozen=True)

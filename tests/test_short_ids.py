@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from duocad.server import Session
-from session_support import pad
+from session_support import pad, select
 
 
 def _entity_ids(session: Session) -> list:
@@ -47,4 +47,23 @@ def test_a_file_saved_without_the_counters_does_not_hand_out_an_id_again(session
     pad(session, 10.0, 10.0, 5.0, corner=(20.0, 0.0))
 
     assert [body.id for body in session.document.bodies] == ["b1", "b2"]
+    assert _entity_ids(session) == ["e1", "e2"]
+
+
+def test_a_deleted_id_that_undo_brings_back_is_not_handed_out_again(session: Session) -> None:
+    """番号の欄を落とした保存で、開いたときに消えている図形の番号も使用済みにする(消したことを undo すると戻る)。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    session.add_circle(sketch_id, [0.0, 0.0], 4.0)
+    select(session, [{"sketch": sketch_id, "entity": _entity_ids(session)[0], "point": None}])
+    session.delete()
+    session.save_document("deleted.json")
+    path = session.models_dir / "deleted.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("numbering")
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    session.open_document("deleted.json")
+    session.undo()
+    session.add_circle(sketch_id, [10.0, 0.0], 4.0)
+
     assert _entity_ids(session) == ["e1", "e2"]
