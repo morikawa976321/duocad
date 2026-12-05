@@ -68,7 +68,6 @@ from . import (
     query,
     region,
     selection,
-    sketch,
 )
 from .net import wire
 from .channel import CHANNELS, StableUpdater, describe, hidden_features
@@ -117,6 +116,29 @@ _HOW_TO_SELECT = {
     "edge": 'select edges first: set_selection(predicate={"kind": "edge", "body": body_id, "where": [...]})',
     "face": 'select faces first: set_selection(predicate={"kind": "face", "body": body_id, "where": [...]})',
 }
+
+
+def _entity_tables(entities: list) -> tuple[dict, dict]:
+    """スケッチの図形を、種類ごとの件数と表 `{"cols": ["entity_id", キー...], "rows": [[ID, 値...], ...]}` にする。
+    種類は最初に現れた順、行はスケッチの中の並び(作成順)。"""
+    groups: dict[str, tuple[list, list]] = {}
+    for entity in entities:
+        keys, members = groups.setdefault(entity.kind, ([], []))
+        # 列は先頭の図形でなく、その種類に現れたキーすべてで決める。`angle` を持たない時代に保存された長方形が
+        # 混ざる(`kernel_sketch.rectangle_angle`)。無い値は null にして、列と値をずらさない。
+        for key in entity.params:
+            if key not in keys:
+                keys.append(key)
+        members.append(entity)
+    by_kind = {kind: len(members) for kind, (_keys, members) in groups.items()}
+    tables = {
+        kind: {
+            "cols": ["entity_id", *keys],
+            "rows": [[entity.id, *(entity.params.get(key) for key in keys)] for entity in members],
+        }
+        for kind, (keys, members) in groups.items()
+    }
+    return by_kind, tables
 
 
 class ToolError(Exception):
@@ -267,7 +289,7 @@ class DocumentTools:
         include_bbox: bool = False,
         include_regions: bool = False,
     ) -> dict:
-        """ボディ一覧とスケッチ一覧(各図形は数値の `params`)。
+        """ボディ一覧とスケッチ一覧(図形はスケッチごとに種類別の表と件数 `by_kind`)。
 
         `include_regions` は領域の数え上げに計算コストがあるので任意。
         """
@@ -295,20 +317,14 @@ class DocumentTools:
 
         sketches_out = []
         for sk in document.sketches:
-            entities_out = [
-                {
-                    "entity_id": entity.id,
-                    "kind": entity.kind,
-                    "params": sketch.entity_params(document, sk.id, entity.id),
-                }
-                for entity in sk.entities
-            ]
+            by_kind, tables = _entity_tables(sk.entities)
             sketch_entry: dict[str, Any] = {
                 "sketch_id": sk.id,
                 "name": sk.name,
                 "plane": dict(sk.plane),
                 "visible": sk.visible,
-                "entities": entities_out,
+                "by_kind": by_kind,
+                "entities": tables,
             }
             if include_regions:
                 sketch_entry["region_count"] = len(region.regions(document, sk.id))

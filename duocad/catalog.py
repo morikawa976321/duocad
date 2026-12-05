@@ -385,7 +385,9 @@ COMMANDS: tuple[Command, ...] = (
         category="query",
         description=(
             "開いている文書のボディ一覧(body_id・名前・種別・可視性・面数・体積)と"
-            "スケッチ一覧(各図形の種類と数値)を返す。set_visible や describe_shape、"
+            "スケッチ一覧を返す。スケッチの図形は種類ごとの表 entities.<種類> = {cols, rows} で、"
+            "rows の1行が図形1つ(先頭が entity_id、続く値は cols の順。値の無い所は null)。"
+            "種類ごとの件数は by_kind。set_visible や describe_shape、"
             "pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
             "存在するかを知るために最初に呼ぶ。"
             "document_open が false なら人が文書を開いていない(トップ画面)ので、"
@@ -1816,7 +1818,7 @@ COMMANDS: tuple[Command, ...] = (
                 "entities",
                 "array",
                 "反復する図形IDの配列。describe_document の"
-                " sketches[].entities[].entity_id をそのまま渡す。"
+                " sketches[].entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
                 "**IDを推測して組み立てない**(存在しないIDはエラーになる)",
             ),
             Param("dx", "number", "u方向(スケッチ平面の横軸)の間隔(mm)", dimension=True),
@@ -1853,7 +1855,7 @@ COMMANDS: tuple[Command, ...] = (
                 "entities",
                 "array",
                 "反復する図形IDの配列。describe_document の"
-                " sketches[].entities[].entity_id をそのまま渡す。"
+                " sketches[].entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
                 "**IDを推測して組み立てない**(存在しないIDはエラーになる)",
             ),
             Param("center", "array", "回転中心 [u, v]"),

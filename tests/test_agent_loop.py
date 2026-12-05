@@ -96,7 +96,7 @@ def test_a_tool_result_is_the_same_text_the_mcp_server_hands_out():
     in_app = provider.requests[1]["turns"][-1].results[0].content
     over_mcp = McpServer(surface)._handle_request("tools/call", {"name": "describe_document", "arguments": {}})
     assert in_app == over_mcp["content"][0]["text"]
-    assert '"cx":0.3,' in in_app
+    assert ",0.3,0.333333333,2]" in in_app
 
 
 class FakeTransport:
