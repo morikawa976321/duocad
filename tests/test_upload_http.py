@@ -15,7 +15,7 @@ from urllib.parse import quote
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 
-from duocad import kernel
+from duocad import embedded_step, kernel
 from duocad.net import uploads
 from duocad.net.http import MCP_HTTP_MAX_BODY, start_http_server
 from duocad.net.uploads import UPLOAD_MAX_BYTES, UPLOAD_TTL_SECONDS
@@ -177,7 +177,7 @@ def test_uploaded_step_runs_through_existing_session_and_logs_original_name(http
     assert event["body_ids"]
     args = session.document.log.entries[-1].args
     assert args["source_name"] == "日本語部品.STP"
-    assert "ISO-10303-21" in args["step"]
+    assert "ISO-10303-21" in embedded_step.unpack(args[embedded_step.ARG])
     assert "path" not in args
 
 

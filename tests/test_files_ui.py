@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from duocad import io_step, kernel, query
+from duocad import embedded_step, io_step, kernel, query
 from duocad.oplog import OpLog
 from duocad.server import Session
 from duocad.session import NoDocument
@@ -1083,19 +1083,19 @@ def test_the_state_does_not_ship_the_embedded_step_text(session: Session, tmp_pa
     """
     step_path = _two_solid_step(tmp_path)
     session.import_step(str(step_path))
-    step_text = session.document.log.entries[-1].args["step"]
+    packed = session.document.log.entries[-1].args[embedded_step.ARG]
 
     entry = session.state_meta()["log"][-1]
 
     assert entry["verb"] == "import_step"
     assert entry["args"]["source_name"] == "parts.step"
-    assert entry["args"]["step"] != step_text
-    assert str(len(step_text)) in entry["args"]["step"], "何文字あるかは出す"
-    assert session.document.log.entries[-1].args["step"] == step_text, "ログ本体を壊さない"
+    assert entry["args"][embedded_step.ARG] != packed
+    assert str(len(packed)) in entry["args"][embedded_step.ARG], "何文字あるかは出す"
+    assert session.document.log.entries[-1].args[embedded_step.ARG] == packed, "ログ本体を壊さない"
 
     session.save_document("with-step.json")
     saved = json.loads((session.models_dir / "with-step.json").read_text(encoding="utf-8"))
-    assert saved["operations"][-1]["args"]["step"] == step_text, "保存側は本文を書くこと"
+    assert saved["operations"][-1]["args"][embedded_step.ARG] == packed, "保存側は本文を書くこと"
 
 
 def test_renaming_after_a_failed_autosave_writes_the_document_again_instead_of_calling_it_saved(

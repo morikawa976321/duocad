@@ -46,12 +46,12 @@ def _face_count(body) -> int:
 
 
 #: 状態配信で本文を伏せるログ引数。値の代わりに文字数だけを配る。
-#: `state_meta()` は操作のたびにWebSocketで全部配られるので、量を持つ引数(`import_step` の STEP本文 4.6MB、
+#: `state_meta()` は操作のたびにWebSocketで全部配られるので、量を持つ引数(`import_step` の縮めたSTEP本文、
 #: `import_svg` の `entities`、形状最適化4 verb の `faces` / `previous*`、`add_mesh_body` の三角形 —— 5万三角形で
 #: 387 B → 2.29 MB)は素通しにできない。履歴パネルが要るのは件数だけ。伏せるのは配信用の射影だけで、
 #: `document.log` と保存(`to_json`)は無傷。
 _REDACTED_LOG_ARGS = (
-    "step", "entities", "faces", "previous", "previous_faces", "positions", "indices", "brep",
+    "step_gzip_base64", "entities", "faces", "previous", "previous_faces", "positions", "indices", "brep",
 )
 
 

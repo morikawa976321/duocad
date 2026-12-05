@@ -45,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{path.name}: 読めない —— {error}")
             continue
         circles = sum(1 for operation in log.entries if '"circle"' in json.dumps(operation.args))
-        print(f"{path.name}: version {version} → {OpLog.FORMAT_VERSION}(円を含む操作 {circles} 件)")
+        steps = sum(1 for operation in log.entries if operation.verb == "import_step")
+        print(f"{path.name}: version {version} → {OpLog.FORMAT_VERSION}(円を含む操作 {circles} 件・STEP の読み込み {steps} 件)")
         if options.write:
             shutil.copy2(path, path.with_name(f"{path.name}.v{version}.bak"))
             path.write_text(log.to_json(created=OpLog.created_of(payload)), encoding="utf-8")

@@ -12,7 +12,7 @@ TransferRoots() を呼ぶと、Python例外にはならず**プロセスごと�
 
 読み込みのverb本体は `duocad/verbs/import_editable.py` の `import_step` 1本。ここにあるのは
 読み込み経路が共有する部品(`read_step_source` / `solid_names`)と書き出し。形の取り込み方
-(STEP本文を `args["step"]` へ生テキストで持ち、再生が外部ファイルを読まないこと)の契約は、
+(STEP本文を縮めて `args` に持ち、再生が外部ファイルを読まないこと)の契約は、
 そのverbのモジュールdocstringが正。
 
 失敗は黙って通さない: パス無し=FileNotFoundError / 壊れている=ValueError / 書き出す形状が

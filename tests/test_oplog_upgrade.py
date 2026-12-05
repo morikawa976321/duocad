@@ -1,6 +1,6 @@
-"""版2の保存ファイル(円を半径で持つ)を版3(直径)へ写す `duocad/oplog_upgrade.py` の契約。
+"""古い版の保存ファイルを今の版へ写す `duocad/oplog_upgrade.py` の契約(版2 → 3 は円を直径へ、版3 → 4 は STEP の本文を縮める)。
 
-落ちたら、版2で保存したモデル(制作データを含む)を開くと円が半分の大きさになるか、開けなくなる。
+落ちたら、古い版で保存したモデル(制作データを含む)を開くと円が半分の大きさになるか、読み込んだ STEP の形が出ないか、開けなくなる。
 """
 from __future__ import annotations
 
@@ -9,12 +9,17 @@ import math
 
 import pytest
 
+# 読み込む STEP をテスト側で作るためだけに OCP を使う(境界検査は `duocad/` 配下だけが対象)
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+from duocad import embedded_step, kernel
 from duocad.document import Document
 from duocad.oplog import OpLog
 from duocad.oplog_upgrade import upgrade_operations
 from duocad.region import region_ref, regions
 from duocad.sketch import add_circle, entity_params, sketch_create
 from duocad.verbs import extrude
+from duocad.verbs.import_editable import import_step
 
 from duocad import (
     brep_geometry as _brep_geometry,
@@ -92,6 +97,36 @@ def test_every_place_a_circle_is_recorded_is_converted():
     assert spec["entities"][1]["refs"] == {"radius": "d4"}, "円弧は半径のまま"
     assert spec["values"] == {"d1": 7.0, "d3": 8.0, "d4": 9.0}
     assert operations[0]["args"]["params"]["radius"] == 2.5, "元の並びを書き換えない"
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_an_old_file_with_an_imported_step_opens_with_the_same_bodies_and_saves_the_step_packed(tmp_path, version):
+    """版3までの書き方(STEP の本文を生テキストの `step` に持つ)の文書が同じボディで開き、今の版では縮めた本文で書かれる。"""
+    step_path = tmp_path / "box.step"
+    kernel.write_step(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), str(step_path))
+    document = Document()
+    body_ids = import_step(document, step_path)
+    payload = json.loads(document.log.to_json())
+    payload["version"] = version
+    (operation,) = payload["operations"]
+    operation["args"] = {
+        ("step" if key == embedded_step.ARG else key): (embedded_step.unpack(value) if key == embedded_step.ARG else value)
+        for key, value in operation["args"].items()
+    }
+    step_text = operation["args"]["step"]
+
+    restored = Document()
+    restored.log = OpLog.from_json(json.dumps(payload))
+    restored.log.replay(restored)
+
+    assert [body.id for body in restored.bodies] == body_ids
+    assert _brep_geometry.volume(restored.bodies[0].shape) == pytest.approx(6000.0, rel=1e-9)
+    saved = json.loads(restored.log.to_json())
+    assert saved["version"] == OpLog.FORMAT_VERSION
+    args = saved["operations"][0]["args"]
+    assert list(args) == ["source_name", embedded_step.ARG, "body_ids"], "キーの位置は変えない"
+    assert embedded_step.unpack(args[embedded_step.ARG]) == step_text
+    assert payload["operations"][0]["args"]["step"] == step_text, "元の並びを書き換えない"
 
 
 def test_a_version_2_file_with_set_parameter_is_refused():
