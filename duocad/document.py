@@ -11,9 +11,9 @@ ID重複の `add_body` は ValueError(黙って無視すると取り消しや再
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Optional
-from uuid import uuid4
 
 BodyId = str
 
@@ -51,9 +51,34 @@ def unknown_id_message(
     return f"no such {kind}: {missing!r}{scope} (existing: {listed})"
 
 
-def new_body_id() -> BodyId:
-    """新しいBodyId(再生時は記録済みのIDを使うのでここは通らない)。持ち主がこのモジュールなのは、verb側だと `io_step` が verbs/ を引き層が逆になるため。"""
-    return f"body-{uuid4().hex[:12]}"
+#: ID の種類 → (頭の1文字, 通し番号の種類)。番号は名前の番号(`naming`)とは別に、`OpLog` が種類ごとに数える
+#: (undo しても下げない・保存に載る)。文書の外では一意でない —— 別の文書や写しには同じ ID がある。
+_ID_KINDS = {"body": ("b", "body_id"), "sketch": ("s", "sketch_id"), "entity": ("e", "entity_id")}
+_SHORT_ID = re.compile(r"([bse])([1-9][0-9]*)")
+
+
+def new_id(doc: "Document", kind: str) -> str:
+    """新しい ID(`b12` のような、種類ごとの通し番号)。再生は記録済みの ID を使うのでここを通らない。"""
+    prefix, counter = _ID_KINDS[kind]
+    return f"{prefix}{doc.log.allocate_id_number(counter)}"
+
+
+def new_body_id(doc: "Document") -> BodyId:
+    """新しいBodyId。持ち主がこのモジュールなのは、verb側だと `io_step` が verbs/ を引き層が逆になるため。"""
+    return new_id(doc, "body")
+
+
+def note_ids_in_use(doc: "Document") -> None:
+    """文書にある ID の番号を使用済みにする(開いた直後)。番号の欄を落とした保存でも、同じ ID をもう一度振らない。"""
+    counters = {prefix: counter for prefix, counter in _ID_KINDS.values()}
+    ids = [body.id for body in doc.bodies]
+    for sketch in doc.sketches:
+        ids.append(sketch.id)
+        ids.extend(entity.id for entity in sketch.entities)
+    for value in ids:
+        match = _SHORT_ID.fullmatch(str(value))
+        if match:
+            doc.log.note_number(counters[match[1]], int(match[2]))
 
 
 @dataclass(frozen=True)

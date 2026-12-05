@@ -301,7 +301,7 @@ def _run_boolean_body(session: Session, tmp_path: Path) -> dict:
     from duocad.document import Body, new_body_id
 
     target, _ = _box(session)
-    tool_id = new_body_id()
+    tool_id = new_body_id(session.document)
     session.document.add_body(
         Body(
             id=tool_id,

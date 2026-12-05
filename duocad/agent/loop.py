@@ -735,9 +735,12 @@ _GUARD_UTTERANCES = 2
 _IDENTIFIER = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*)((?:[-_][A-Za-z0-9]+)+)")
 #: 寸法の書き方(`Z-5mm` / `M8-30` / `R3-R5` / `t-2mm`)は識別子ではない。語頭が英字1字か英字+数字(`M8`)なら寸法の記号、
 #: 区切りの後ろの数字に単位が付いていても寸法(`wall-5mm`。`ミリ` などの日本語の単位は名前の外に出るので続きを見る)。
-#: duocad が採番する ID の接頭辞(`body` / `sketch` / `entity` / `pattern`)は2字以上で、後ろは16進なので当たらない。
+#: 古い文書の ID(`body-…` / `sketch-…` / `entity-…`)は接頭辞が2字以上で、後ろは16進なので当たらない。
 #: どちらとも決めがたいものは識別子として消す側に倒す(止めて人に尋ねるのは安全側の失敗)。
 _NOTATION_HEAD = re.compile(r"[A-Za-z]\d*")
+#: duocad が振る ID(`b2` / `s1` / `e12`。`duocad.document.new_id` の形)。区切りが無いので `_IDENTIFIER` に当たらず、
+#: 寸法の記号(`R3`)と同じ「英字1字+数字」の形をしているが、小文字の b・s・e のものは ID として消す(上と同じく安全側に倒す)。
+_SHORT_ID = re.compile(r"(?<![A-Za-z0-9])[bse][1-9][0-9]*(?![A-Za-z0-9])")
 _ASCII_UNIT_AFTER_DIGIT = re.compile(r"\d(?:mm|cm|deg|m)(?![A-Za-z])")
 _UNIT_WORDS = ("ミリ", "センチ", "メートル", "メーター", "度", "°")
 _DIGIT = re.compile(r"\d")
@@ -813,7 +816,7 @@ def _mentions_a_quantity(text: str, names: Sequence[str] = (), values: Sequence[
         if _names_a_filled_value(name, values):
             continue
         normalized = normalized.replace(name, " ")
-    plain = _IDENTIFIER.sub(_identifier_or_notation, normalized)
+    plain = _IDENTIFIER.sub(_identifier_or_notation, _SHORT_ID.sub(" ", normalized))
     return bool(_DIGIT.search(plain)) or _says_a_kanji_quantity(plain) or any(word in plain for word in _RATIO_WORDS)
 
 

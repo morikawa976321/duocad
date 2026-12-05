@@ -75,7 +75,7 @@ def _add_projected(
     sketch = get_sketch(doc, sketch_id)
     created = add_entities(
         doc,
-        [(sketch, new_entity_id(), entity["kind"], dict(entity["params"])) for entity in entities],
+        [(sketch, new_entity_id(doc), entity["kind"], dict(entity["params"])) for entity in entities],
     )
     return doc.log.append(
         verb,

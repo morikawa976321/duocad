@@ -1,0 +1,50 @@
+"""ボディ・スケッチ・図形の ID(`duocad/document.py` の `new_id`)。落ちたら、文書の中で同じ ID が2度振られるか、
+undo・保存・開き直しのどこかで ID が振り直されている。"""
+from __future__ import annotations
+
+import json
+
+from duocad.server import Session
+from session_support import pad
+
+
+def _entity_ids(session: Session) -> list:
+    return [entity.id for sketch in session.document.sketches for entity in sketch.entities]
+
+
+def test_ids_count_per_kind_across_the_document(session: Session) -> None:
+    pad(session, 10.0, 10.0, 5.0)
+    pad(session, 10.0, 10.0, 5.0, corner=(20.0, 0.0))
+
+    assert [body.id for body in session.document.bodies] == ["b1", "b2"]
+    assert [sketch.id for sketch in session.document.sketches] == ["s1", "s2"]
+    assert _entity_ids(session) == ["e1", "e2"]
+
+
+def test_an_undone_id_is_not_reused_even_after_reopening(session: Session) -> None:
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    session.add_rectangle(sketch_id, [0.0, 0.0], 10.0, 10.0)
+    session.undo()
+    session.add_rectangle(sketch_id, [0.0, 0.0], 10.0, 10.0)
+    session.save_document("ids.json")
+
+    session.open_document("ids.json")
+    session.add_circle(sketch_id, [30.0, 0.0], 4.0)
+
+    assert _entity_ids(session) == ["e2", "e3"]
+
+
+def test_a_file_saved_without_the_counters_does_not_hand_out_an_id_again(session: Session) -> None:
+    """番号の欄を落とす保存(手で書いたファイル・番号を知らない版)を開いても、文書にある ID と重ならない。"""
+    pad(session, 10.0, 10.0, 5.0)
+    session.save_document("bare.json")
+    path = session.models_dir / "bare.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("numbering")
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    session.open_document("bare.json")
+    pad(session, 10.0, 10.0, 5.0, corner=(20.0, 0.0))
+
+    assert [body.id for body in session.document.bodies] == ["b1", "b2"]
+    assert _entity_ids(session) == ["e1", "e2"]

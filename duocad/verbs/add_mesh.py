@@ -38,7 +38,7 @@ def add_mesh_body(
     mesh = make_mesh(positions, indices)
     if name is not None:
         check_name(name)
-    body_id = new_body_id()
+    body_id = new_body_id(document)
     numbered: dict = {}
     if name is None:
         number = naming.allocate(document, naming.BODY)

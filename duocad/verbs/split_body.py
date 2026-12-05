@@ -188,7 +188,7 @@ def split_body(
     plane_args = _cut_plane(doc, base_plane, plane_face, sketch_id)
     plans = _plan(bodies, plane_args["plane_point"], plane_args["plane_normal"], keep)
 
-    created = [[new_body_id() for _ in plan["others"]] for plan in plans]
+    created = [[new_body_id(doc) for _ in plan["others"]] for plan in plans]
     previous, numbers = _apply(doc, plans, created, None)
     operation = doc.log.append(
         VERB_SPLIT_BODY,
@@ -217,7 +217,7 @@ def _do_split_body(document: Document, operation: Operation) -> None:
         plans = _plan(bodies, args["plane_point"], args["plane_normal"], keep)
     if len(args["created"]) != len(plans):
         raise ValueError(f"split_body: {len(plans)} bodies but {len(args['created'])} id groups recorded")
-    created = [copy_ids(len(plan["others"]), group, verb="split_body") for plan, group in zip(plans, args["created"])]
+    created = [copy_ids(document, len(plan["others"]), group, verb="split_body") for plan, group in zip(plans, args["created"])]
     previous, _ = _apply(document, plans, created, args["numbers"])
     _remember(document, plans, previous, operation.seq)
 

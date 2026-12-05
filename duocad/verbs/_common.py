@@ -210,10 +210,10 @@ def resolve_shape_ref(doc: Document, ref: Any, *, kind: str, what: str, mesh_hin
     return body, index
 
 
-def copy_ids(count: int, recorded: Optional[Sequence[BodyId]], *, verb: str) -> List[BodyId]:
+def copy_ids(doc: Document, count: int, recorded: Optional[Sequence[BodyId]], *, verb: str) -> List[BodyId]:
     """複製に振る ID。`recorded`(ログに記録した並び。再生で同じ ID になる)が無ければ新しく振る。
     本数が合わなければ ValueError(`zip` が黙って短い方に合わせる形にしない)。"""
-    new_ids = [new_body_id() for _ in range(count)] if recorded is None else [str(value) for value in recorded]
+    new_ids = [new_body_id(doc) for _ in range(count)] if recorded is None else [str(value) for value in recorded]
     if len(new_ids) != count:
         raise ValueError(f"{verb}: {count} bodies but {len(new_ids)} ids recorded")
     return new_ids

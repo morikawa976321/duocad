@@ -9,7 +9,7 @@ from duocad.document import Body, Document, new_body_id
 
 def _document() -> Document:
     doc = Document()
-    doc.add_body(Body(id=new_body_id(), name="box", kind="solid", shape=BRepPrimAPI_MakeBox(5.0, 5.0, 5.0).Shape()))
+    doc.add_body(Body(id=new_body_id(doc), name="box", kind="solid", shape=BRepPrimAPI_MakeBox(5.0, 5.0, 5.0).Shape()))
     return doc
 
 

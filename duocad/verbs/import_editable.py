@@ -45,7 +45,7 @@ def import_step(doc: Document, path: PathLike) -> list[BodyId]:
     """
     source_name, text, shape = read_step_source(path)  # 壊れていればここで例外、doc/logは無傷
     solids = _brep_topology.split_solids(shape)
-    body_ids = [new_body_id() for _ in solids]
+    body_ids = [new_body_id(doc) for _ in solids]
     names = solid_names(source_name, len(solids))
     _apply_to(doc, body_ids, solids, names)
     doc.log.append(

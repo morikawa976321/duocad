@@ -21,7 +21,7 @@ def _box(size: float, ox: float = 0.0, oy: float = 0.0, oz: float = 0.0):
 
 
 def _add(doc: Document, name: str, shape) -> str:
-    body_id = new_body_id()
+    body_id = new_body_id(doc)
     doc.add_body(Body(id=body_id, name=name, kind="solid", shape=shape))
     return body_id
 

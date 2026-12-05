@@ -88,6 +88,11 @@ def _memo(cache: dict, body_id: str, source: Any, key: Any, compute: Callable[[]
 #: 取り違えない。
 _FACE_SERIALS = itertools.count(1)
 
+#: 版(`body_revision` / `shape_revision` / スケッチの `revision`)の起点。起動ごとに変える(起動時刻のミリ秒)。
+#: 画面はサーバの立て直しを挟んでも読み直さず、ID ごとの控えを持ち続ける。版が 1 から数え直すと、立て直した後に開いた
+#: 別の文書の同じ ID(`b1`)を「同じ版 = 変わっていない」と読み、前の文書の辺やスケッチを使う。版は MCP の応答には載らない。
+_REVISION_BASE = time.time_ns() // 1_000_000
+
 
 class HiddenBody(ValueError):
     """不可視Bodyの辺・頂点・連なりを頼まれた(`DocumentView._visible_brep`)。WS の取り寄せ(`get_edges` など)は
@@ -388,7 +393,7 @@ class DocumentView:
         #: sketch_id -> (描くものの指紋, 版)。版は画面がスケッチを作り直すかの印(`_sketch_state` の `revision`)。
         #: 番号は文書をまたいで単調に増やす(`reset()` で数え直すと、別の文書の同じ id・同じ番号のスケッチを描き直さない)。
         self._sketch_revisions: dict = {}
-        self._sketch_revision_seq = 0
+        self._sketch_revision_seq = _REVISION_BASE
         # 6つとも body_id -> (source, key, result)(`_memo`)。source は shape か mesh、key は
         # geometry が `body_recipe`、edges が (偏差, 角度偏差)、guides が平面、他は None
         self._geometry_cache: dict = {}    # tessellate結果
@@ -1010,7 +1015,7 @@ class DocumentView:
         key = (id(body.shape), id(body.mesh), body.visible, recipe)
         if self._revision_state.get(body_id) != key:
             self._revision_state[body_id] = key
-            self._revision_counter[body_id] = self._revision_counter.get(body_id, 0) + 1
+            self._revision_counter[body_id] = self._revision_counter.get(body_id, _REVISION_BASE) + 1
         return self._revision_counter[body_id]
 
     def shape_revision(self, body_id: str) -> int:
@@ -1023,7 +1028,7 @@ class DocumentView:
         key = (id(body.shape), id(body.mesh), body.visible)
         if self._shape_state.get(body_id) != key:
             self._shape_state[body_id] = key
-            self._shape_counter[body_id] = self._shape_counter.get(body_id, 0) + 1
+            self._shape_counter[body_id] = self._shape_counter.get(body_id, _REVISION_BASE) + 1
         return self._shape_counter[body_id]
 
     def geometry(self, body_id: str) -> dict:

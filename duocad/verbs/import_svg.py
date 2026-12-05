@@ -69,7 +69,7 @@ def _import_svg_reporting(
 
     entities = [
         {
-            "entity_id": new_entity_id(),
+            "entity_id": new_entity_id(doc),
             "kind": shape["kind"],
             "params": dict(shape["params"]),
         }
