@@ -67,6 +67,7 @@ def test_modify_and_toggle_accept_grouped_refs(doc: Document):
         ({"body": "box", "edges": 1}, "must be a list"),
         ({"body": "box", "kind": "edge", "index": [1, 2]}, '"edges"'),
         ({"sketch": "s", "entity": ["e1", "e2"], "point": None}, '"entities"'),
+        ({"body": "box", "kind": ["edge"], "index": [1, 2]}, "unknown shape kind"),
     ],
 )
 def test_bad_grouped_refs_are_refused_without_changing_the_selection(doc: Document, bad: dict, hint: str):

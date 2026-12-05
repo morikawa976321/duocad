@@ -321,7 +321,8 @@ def _reject_list_in_single_ref(ref: dict) -> None:
     if isinstance(ref.get("entity"), list):
         raise ValueError('"entity" takes one id: write a list as {"sketch": sketch_id, "entities": [...]}')
     if isinstance(ref.get("index"), list):
-        plural = {"face": "faces", "edge": "edges", "vertex": "vertices"}.get(ref.get("kind"))
+        kind = ref.get("kind")
+        plural = next((key for key, value in _BODY_GROUPS.items() if value == kind), None)
         if plural is not None:
             raise ValueError(f'"index" takes one number: write a list as {{"body": body_id, "{plural}": [...]}}')
         if "sketch" in ref:
