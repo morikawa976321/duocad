@@ -83,10 +83,11 @@ class OpLog:
     保存形式はJSON(gitで差分が読める・AIが全履歴を読める・1モデル=1ファイルでコピーできる)。
     """
 
-    #: to_json が出す入れ物のバージョン。**2 = 読み込んだSTEPの本文がログに入っている**、**3 = 円を直径で持つ**。
-    #: 版2は読むときに今の版へ書き換える(`oplog_upgrade`)。版1(外部STEPのパスだけを持つ)で保存されたファイルは
+    #: to_json が出す入れ物のバージョン。**2 = 読み込んだSTEPの本文がログに入っている**、**3 = 円を直径で持つ**、
+    #: **4 = STEPの本文を縮めて持つ**(`embedded_step`)。
+    #: 版2・3は読むときに今の版へ書き換える(`oplog_upgrade`)。版1(外部STEPのパスだけを持つ)で保存されたファイルは
     #: 実在しないので、移行は実装しない。
-    FORMAT_VERSION = 3
+    FORMAT_VERSION = 4
 
     def __init__(self) -> None:
         self._entries: list[Operation] = []
@@ -338,7 +339,7 @@ class OpLog:
         if "version" not in payload:
             return
         version = payload["version"]
-        if version in (2, cls.FORMAT_VERSION):
+        if version in (2, 3, cls.FORMAT_VERSION):
             return
         if version == 1:
             raise ValueError(

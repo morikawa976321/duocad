@@ -1,13 +1,16 @@
 """古い版の保存ファイルを今の版の操作へ書き換える(`OpLog.from_payload` が読む前に通す)。
 
-版ごとの差は図形の `params` のキーと値だけで、操作の並びと ID は変えない。
+版ごとの差は操作の `args` の中のキーと値だけで、操作の並びと ID は変えない。
 
 - **version 2 → 3**: 円の `radius` を `diameter`(値は2倍)へ。キーの位置は変えない。
+- **version 3 → 4**: `import_step` の生テキストの `step` を、縮めた `step_gzip_base64`(`embedded_step`)へ。キーの位置は変えない。
 """
 from __future__ import annotations
 
 import copy
 from typing import Any, Dict, List
+
+from . import embedded_step
 
 
 def upgrade_operations(version: int, operations: List[Any]) -> List[Any]:
@@ -17,7 +20,22 @@ def upgrade_operations(version: int, operations: List[Any]) -> List[Any]:
         for operation in upgraded:
             if isinstance(operation, dict):
                 _circle_radius_to_diameter(operation.get("args"))
+    if version <= 3:
+        for operation in upgraded:
+            if isinstance(operation, dict) and operation.get("verb") == "import_step":
+                _pack_step_text(operation)
     return upgraded
+
+
+def _pack_step_text(operation: Dict[str, Any]) -> None:
+    """`import_step` の `args["step"]` を同じ位置の `args["step_gzip_base64"]` にする(文字列でなければ触らない)。"""
+    args = operation.get("args")
+    if not isinstance(args, dict) or not isinstance(args.get("step"), str):
+        return
+    operation["args"] = {
+        (embedded_step.ARG if key == "step" else key): (embedded_step.pack(value) if key == "step" else value)
+        for key, value in args.items()
+    }
 
 
 def _circle_radius_to_diameter(node: Any) -> None:

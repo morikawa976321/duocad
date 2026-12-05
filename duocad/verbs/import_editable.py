@@ -11,8 +11,8 @@ STEPの読み込みはこの1 verbしかない(参照ボディの概念は撤去
 **作った全IDを `args` に記録する**(`body_ids`)。無いと再生で別のIDが振られ、保存した選択集合や
 押し出しの `body_id` が指す先を失う。
 
-**形はログの中にある**: `args["step"]` にSTEP本文を生テキストで取り込むので再生は外部ファイルを
-読まない。`args["source_name"]` は元のファイル名でパスではない。失敗の契約(パス無し=FileNotFoundError /
+**形はログの中にある**: `args["step_gzip_base64"]` にSTEP本文を縮めて取り込むので再生は外部ファイルを
+読まない(形は `duocad/embedded_step.py`)。`args["source_name"]` は元のファイル名でパスではない。失敗の契約(パス無し=FileNotFoundError /
 壊れている=ValueError。埋め込み経路も同じ安全弁を通る)は `io_step.py` のモジュールdocstringを参照。
 
 旧保存ファイルの`reference_ids`キーは無視される(`oplog.OpLog`の「未知のキーは無視する」契約)。
@@ -22,7 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Union
 
-from .. import kernel
+from .. import embedded_step, kernel
 from ..document import Body, BodyId, Document, new_body_id
 from ..io_step import read_step_source, solid_names
 from ..oplog import Operation, register_verb
@@ -52,7 +52,7 @@ def import_step(doc: Document, path: PathLike) -> list[BodyId]:
         VERB_IMPORT_STEP,
         {
             "source_name": source_name,
-            "step": text,
+            embedded_step.ARG: embedded_step.pack(text),
             "body_ids": body_ids,
         },
     )
@@ -73,7 +73,7 @@ def _apply_to(
 def _do_import_step(document: Document, operation: Operation) -> None:
     """redo / replay: ログに埋め込まれたSTEP本文から、記録されたIDで復元する(`import_step` を呼ぶとログに二重記録される)。"""
     args = operation.args
-    shape = kernel.read_step_text(args["step"])
+    shape = kernel.read_step_text(embedded_step.unpack(args[embedded_step.ARG]))
     solids = _brep_topology.split_solids(shape)
     names = solid_names(args["source_name"], len(solids))
     _apply_to(document, args["body_ids"], solids, names)

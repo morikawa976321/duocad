@@ -14,7 +14,7 @@ import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt
 
-from duocad import kernel, query
+from duocad import embedded_step, kernel, query
 from duocad.document import Body, Document, new_body_id
 from duocad.io_step import (
     export_body_ids,
@@ -163,21 +163,23 @@ def _shape_fingerprint(doc: Document) -> list:
 
 
 def test_import_step_logs_the_step_text_and_no_path(tmp_path):
-    """`import_step` のログは**STEP本文**と元のファイル名を持ち、パスを持たない。"""
+    """`import_step` のログは**STEP本文**と元のファイル名を持ち、パスを持たない。本文は縮めてあり、元のファイルと1字も違わずに戻る
+    (落ちたら、改行 CRLF などが化けた本文が保存され、開き直すと別の形になるか開けない)。"""
     doc = Document()
     step_path = _two_solid_step(tmp_path)
+    original = step_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    step_path.write_bytes(original)
 
     body_ids = import_step(doc, step_path)
 
     (operation,) = doc.log.entries
     assert operation.verb == "import_step"
-    assert set(operation.args) == {"source_name", "step", "body_ids"}
+    assert set(operation.args) == {"source_name", embedded_step.ARG, "body_ids"}
     assert operation.args["source_name"] == "two_solids.step"
     assert operation.args["body_ids"] == body_ids
     assert len(body_ids) == 2
-    step_text = operation.args["step"]
-    assert isinstance(step_text, str), "base64やバイト列ではなく生テキストで持つこと"
-    assert step_text.startswith("ISO-10303-21"), step_text[:40]
+    assert embedded_step.unpack(operation.args[embedded_step.ARG]).encode("utf-8") == original
+    assert len(operation.args[embedded_step.ARG]) < len(original) / 2, "縮めて持つこと"
     assert str(tmp_path) not in json.dumps(operation.args), "ログに元のパスが残っている"
 
 
@@ -212,12 +214,13 @@ def test_replaying_a_broken_embedded_step_raises_instead_of_crashing(tmp_path):
     doc = Document()
     import_step(doc, _two_solid_step(tmp_path))
     payload = json.loads(doc.log.to_json())
-    payload["operations"][0]["args"]["step"] = "this is not a STEP file at all"
+    for packed in (embedded_step.pack("this is not a STEP file at all"), "not base64 !", embedded_step.pack("x")[:-8]):
+        payload["operations"][0]["args"][embedded_step.ARG] = packed
 
-    broken = Document()
-    broken.log = OpLog.from_json(json.dumps(payload))
-    with pytest.raises(ValueError):
-        broken.log.replay(broken)
+        broken = Document()
+        broken.log = OpLog.from_json(json.dumps(payload))
+        with pytest.raises(ValueError):
+            broken.log.replay(broken)
 
 
 def test_reading_an_empty_embedded_step_is_refused_before_occt(tmp_path):
@@ -311,7 +314,9 @@ def test_replaying_a_log_imported_before_the_check_still_opens(tmp_path):
     形を含む保存済みの文書が開けなくなる。"""
     document = Document()
     for text in (_box_and_a_loose_face_step(tmp_path), _step_with_a_broken_face_reference(tmp_path)):
-        document.log.append("import_step", {"source_name": "old.step", "step": text, "body_ids": [new_body_id()]})
+        document.log.append(
+            "import_step", {"source_name": "old.step", embedded_step.ARG: embedded_step.pack(text), "body_ids": [new_body_id()]}
+        )
 
     reopened = Document()
     reopened.log = OpLog.from_json(document.log.to_json())
