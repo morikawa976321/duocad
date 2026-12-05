@@ -115,16 +115,16 @@ export const BOX_SELECT_MIN_PX = 6
 /** 立体の頂点の当たり半径。`solidEdgePickRadius` より小さくする(大きいと、辺を狙うクリックが端点に吸われる)。 */
 export const vertexPickRadius = (): number => cssFromDevicePx(9)
 /** ホバー中・選択中の頂点の印の半径[CSS px]。 */
-export const VERTEX_MARK_PX = 4
+export const VERTEX_MARK_PX = 3.5
 /** ホバー中・選択中の辺の太さ[CSS px](`featureMarks.ts`)。`both` は選択済みがカーソルの下。 */
-export const FEATURE_MARK_WIDTH_PX = { hover: 3, selected: 4, both: 6 } as const
+export const FEATURE_MARK_WIDTH_PX = { hover: 2, selected: 2.5, both: 3.5 } as const
 /** `both` の中央に重ねる芯の太さ[CSS px](選択の橙の中にホバーの色が見える)。 */
-export const FEATURE_MARK_CORE_PX = 2
+export const FEATURE_MARK_CORE_PX = 1
 /** 印の縁の色と、本体より太らせる量[CSS px](片側はこの半分)。 */
 export const FEATURE_MARK_CASING_COLOR = 0x10141a
-export const FEATURE_MARK_CASING_PX = 2.5
+export const FEATURE_MARK_CASING_PX = 1.5
 /** 手前に何かある部分の印の太さ[CSS px]と不透明度。 */
-export const FEATURE_MARK_HIDDEN_PX = 1.5
+export const FEATURE_MARK_HIDDEN_PX = 1
 export const FEATURE_MARK_HIDDEN_OPACITY = 0.6
 /**
  * 同じ細かさのソリッドの的とスケッチの的(辺とスケッチ線、頂点とスケッチの点)が「重なって見える」とみなす画面距離の差。
