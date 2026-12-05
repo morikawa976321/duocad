@@ -8,9 +8,12 @@ tools/related_tests.py が、変えた関数を実行したテストだけを選
 - 子プロセスの中で実行したコードは写らない。代わりに、Python の子を立てた・子と話したテストは、子の入口のモジュールを控える
   (選ぶ側は、入口から import で辿れるファイルを変えたらそのテストを選ぶ)。
 - 落ちたテストは途中までしか実行していないので、前の記録に足し、通るまで選ぶ印を付ける。
+- テストの間で共有するフィクスチャ(scope が function より広い)は、準備や中の `lru_cache` の計算をどのテストが受け持つかが
+  並べ方で変わる。使うテストを控え、選ぶ側は同じフィクスチャを使うテストの実行をまとめて1組にする。
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import sys
@@ -75,20 +78,17 @@ class Recorder:
         return sys.monitoring.DISABLE
 
     def _note_spawn(self, args) -> None:
-        """Python の子を立てたら、`-m duocad.x` / `-c "from duocad import x; ..."` から入口のモジュールを控える。"""
+        """Python の子を立てたら、`-m duocad.x` のモジュールか、`-c <コード>` の中で import するモジュールを入口として控える。"""
         if isinstance(args, (str, bytes)) or not args:
             return
         args = [str(arg) for arg in args]
         if "python" not in Path(args[0]).name.lower():
             return
         for flag, value in zip(args, args[1:]):
-            entry = None
             if flag == "-m":
-                entry = value.replace(".", "/") + ".py"
-            elif flag == "-c" and value.startswith("from duocad import "):
-                entry = "duocad/" + value[len("from duocad import "):].split(";", 1)[0].strip() + ".py"
-            if entry and (ROOT / entry).is_file():
-                self.children.add(entry)
+                self.children.update(_module_files([value]))
+            elif flag == "-c":
+                self.children.update(_module_files(_imported_modules(value)))
 
     def pytest_itemcollected(self, item):
         self.collected.add(item.nodeid)
@@ -108,6 +108,7 @@ class Recorder:
             self.tests[item.nodeid] = {
                 "units": sorted(self.current),
                 "children": sorted(self.children),
+                "shared": _shared_fixtures(item),
                 "seconds": round(time.perf_counter() - started, 3),
             }
 
@@ -126,6 +127,43 @@ class Recorder:
         sys.monitoring.set_events(self._tool_id, 0)
         sys.monitoring.register_callback(self._tool_id, sys.monitoring.events.PY_START, None)
         sys.monitoring.free_tool_id(self._tool_id)
+
+
+def _imported_modules(code: str) -> list[str]:
+    """`-c` に渡したコードが import するモジュール名(`from a import b` は a.b と a の両方の候補)。"""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.extend([node.module, *(f"{node.module}.{alias.name}" for alias in node.names)])
+    return names
+
+
+def _module_files(names) -> set[str]:
+    found = set()
+    for name in names:
+        for path in (name.replace(".", "/") + ".py", name.replace(".", "/") + "/__init__.py"):
+            if (ROOT / path).is_file():
+                found.add(path)
+    # `from a import b` で b がサブモジュールなら、a/__init__.py ではなく b を入口とみなす
+    return {path for path in found if not (path.endswith("/__init__.py") and any(
+        other != path and other.startswith(path[: -len("__init__.py")]) for other in found))}
+
+
+def _shared_fixtures(item) -> list[str]:
+    """このテストが使う、テストの間で共有するリポジトリのフィクスチャ(pytest 自身・プラグインのものは除く)。"""
+    info = getattr(item, "_fixtureinfo", None)
+    shared = []
+    for name in getattr(item, "fixturenames", ()):
+        definitions = info.name2fixturedefs.get(name) if info else None
+        if definitions and definitions[-1].scope != "function" and definitions[-1].baseid:
+            shared.append(f"{definitions[-1].baseid}::{name}")
+    return sorted(shared)
 
 
 def _load(path: Path) -> dict[str, dict]:

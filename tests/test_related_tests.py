@@ -4,9 +4,10 @@
 """
 from __future__ import annotations
 
+import json
 import sys
 
-from deps_recorder import Recorder, merge
+from deps_recorder import Recorder, _imported_modules, _module_files, merge
 from duocad.paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -94,6 +95,23 @@ def test_recorded_units_have_the_names_the_selector_compares(tmp_path):
         recorder.stop()
     assert recorder.current == {"sample.py::Outer.Inner.method", "sample.py::top"}
     assert set(rt.outline_of(source).units) == {"Outer.Inner.method", "top"}
+
+
+def test_tests_sharing_a_module_fixture_are_selected_together(tmp_path):
+    """lru_cache を返す scope="module" のフィクスチャでは、重い計算を最初に呼んだテストにしか記録が付かない。"""
+    record = {"units": ["duocad/a.py::uses", "duocad/b.py::b_uses"], "tests": {
+        "tests/test_m.py::first": {"units": [0], "children": [], "shared": ["tests/test_m.py::cached"], "seconds": 1},
+        "tests/test_m.py::cache_hit": {"units": [], "children": [], "shared": ["tests/test_m.py::cached"], "seconds": 1},
+        "tests/test_m.py::alone": {"units": [1], "children": [], "shared": [], "seconds": 1}}}
+    (tmp_path / "deps.json").write_text(json.dumps(record), encoding="utf-8")
+    deps = rt.Deps.load(tmp_path / "deps.json")
+    assert deps.tests["tests/test_m.py::cache_hit"]["units"] == {"duocad/a.py::uses"}
+    assert deps.tests["tests/test_m.py::alone"]["units"] == {"duocad/b.py::b_uses"}
+
+
+def test_a_child_started_with_code_is_known_by_what_the_code_imports():
+    code = "import os\nmarker = 1\nfrom duocad import kernel_worker\nkernel_worker.child_main()\n"
+    assert _module_files(_imported_modules(code)) == {"duocad/kernel_worker.py"}
 
 
 def test_the_record_drops_removed_tests_and_widens_a_failed_one():

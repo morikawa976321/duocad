@@ -401,9 +401,22 @@ class Deps:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             units = raw["units"]
-            return cls({nodeid: {"units": {units[i] for i in entry["units"]}, "children": set(entry["children"]),
-                                 "seconds": entry["seconds"], "failed": entry.get("failed", False)}
-                        for nodeid, entry in raw["tests"].items()})
+            tests = {nodeid: {"units": {units[i] for i in entry["units"]}, "children": set(entry["children"]),
+                              "seconds": entry["seconds"], "failed": entry.get("failed", False)}
+                     for nodeid, entry in raw["tests"].items()}
+            # 共有するフィクスチャ(scope="module" など)を使うテストは1組にする。準備や中の lru_cache の計算を
+            # どのテストが受け持つかは並べ方で変わるので、組の誰かが実行した関数を組の全員が実行したとみなす。
+            groups: dict[str, list[str]] = {}
+            for nodeid, entry in raw["tests"].items():
+                for fixture in entry.get("shared", ()):
+                    groups.setdefault(fixture, []).append(nodeid)
+            for members in groups.values():
+                union = set().union(*(tests[nodeid]["units"] for nodeid in members))
+                children = set().union(*(tests[nodeid]["children"] for nodeid in members))
+                for nodeid in members:
+                    tests[nodeid]["units"] = tests[nodeid]["units"] | union
+                    tests[nodeid]["children"] = tests[nodeid]["children"] | children
+            return cls(tests)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             return None
 
