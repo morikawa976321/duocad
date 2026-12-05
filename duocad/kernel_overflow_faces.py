@@ -179,10 +179,13 @@ def _is_footprint(wire: TopoDS_Shape, face: TopoDS_Shape, edge_faces) -> bool:
 _WIDTH_SAMPLES = 48
 #: 幅が届く距離にこれだけ足りなくても通し、細い所が辺に沿ってこれ以下しかない辺も通す[mm](0.01mm 以内は指示どおりとみなす)。
 _WIDTH_SLACK = 0.01
+#: 帯の先を接線で続くとみなす折れの上限[rad]。縁に乗って転がる球の丸めは元の面と 0.26° で交わる(`kernel_overflow._ROLL_SWELLS`)
+#: ので 0 にしない。浅い折れ(1.5° など)の先は、端が丸まり残るのを承知でわざと通す(2026-12-05 本人決定)。
+_TANGENT_BEYOND = math.radians(0.5)
 
 
 class ShortSupport(NamedTuple):
-    """支える面が、丸めの届く距離の手前で、次の面がなめらかに続く縁に終わる所(辺の中でいちばん狭い点)。"""
+    """支える面が、丸めの届く距離の手前で、次の面が接線で続く縁に終わる所(辺の中でいちばん狭い点)。"""
 
     width: float  # 辺から縁まで[mm]
     reach: float  # 丸めが辺から届く距離[mm]
@@ -191,9 +194,9 @@ class ShortSupport(NamedTuple):
 
 
 def short_support(edge, face: TopoDS_Shape, other: TopoDS_Shape, rounded: list, edge_faces, radius: float) -> Optional[ShortSupport]:
-    """辺 `edge` の脇の面 `face` を辺に直角にたどり、半径 `radius` の丸めが触れる点より手前で、接線か浅い折れ目
-    (`NEAR_TANGENT` 未満)で次の面へ続く縁に終わる所を探す。`other` は反対側の支える面、`rounded` は一緒に丸める辺
-    (縁に数えない)。鋭い縁で終わる面(本当のはみ出し)と、無い場合は None。
+    """辺 `edge` の脇の面 `face` を辺に直角にたどり、半径 `radius` の丸めが触れる点より手前で、次の面が接線で続く縁
+    (折れが `_TANGENT_BEYOND` 以下)に終わる所を探す。`other` は反対側の支える面、`rounded` は一緒に丸める辺
+    (縁に数えない)。折れのある縁で終わる面(鋭い縁を越える本当のはみ出しなど)と、無い場合は None。
     """
     boundary = []
     members = coplanar_region(face, edge_faces)
@@ -299,9 +302,9 @@ def _crossings(curve, point: gp_Pnt, tangent: gp_Vec):
 
 
 def _continues(face: TopoDS_Shape, beyond: TopoDS_Shape, at: gp_Pnt) -> bool:
-    """`at` で、`face` の先の面 `beyond` が接線か浅い折れ目(`NEAR_TANGENT` 未満)で続くか。"""
+    """`at` で、`face` の先の面 `beyond` が接線で続くか。"""
     normals = _brep_geometry.outward_normal(face, at), _brep_geometry.outward_normal(beyond, at)
-    return None not in normals and normals[0].Angle(normals[1]) < NEAR_TANGENT
+    return None not in normals and normals[0].Angle(normals[1]) <= _TANGENT_BEYOND
 
 
 # --------------------------------------------------------------------------------------

@@ -17,7 +17,7 @@ Fusion 360 はどちらも、支える2面だけで丸めた面をはみ出し�
 **対応する形だけを引き受け、それ以外は `Unsupported` で断る**(呼び出し側は OCCT の結果か元の失敗へ戻る):
 両側の面が延長できる曲面(平面・円柱・円錐・球・トーラス・直線押し出し面)、選んだ辺の連なりどうしが頂点を共有しない
 (角の頂点の丸めはしない。辺ごとの肉の和では Fusion の角にならない)、1本の連なりの中で半径が1つ、
-支える面が丸めの届く距離より狭いまま先がなめらかに続く所が無い(肉を柱で切るので丸め足りなくなる)。
+支える面が丸めの届く距離より狭いまま先が接線で続く所が無い(肉を柱で切るので丸め足りなくなる)。
 """
 from __future__ import annotations
 
@@ -160,7 +160,7 @@ def _refuse_corners(shape: TopoDS_Shape, edge_map, chains: set) -> None:
 
 
 def _refuse_short_supports(edge_map, edge_faces, pairs) -> None:
-    """支える面が丸めの届く距離より狭く、その先がなめらかに続く所があれば断る(`kernel_overflow_faces.short_support`)。
+    """支える面が丸めの届く距離より狭く、その先が接線で続く所があれば断る(`kernel_overflow_faces.short_support`)。
     肉は支える面の柱で切るので、そのまま作ると丸め足りない形が成功扱いで返る。"""
     found = []
     for first, second, radius, members in pairs:
@@ -179,7 +179,7 @@ def _refuse_short_supports(edge_map, edge_faces, pairs) -> None:
     also = f"(辺 {', '.join(map(str, others))} の脇にも同じ帯がある)" if others else ""
     x, y, z = short.point.Coord()
     raise Unsupported(
-        f"辺 {index} の脇の支える面が ({x:.2f}, {y:.2f}, {z:.2f}) の所で幅 {short.width:.3g} mm しかなく、その先がなめらかに続く"
+        f"辺 {index} の脇の支える面が ({x:.2f}, {y:.2f}, {z:.2f}) の所で幅 {short.width:.3g} mm しかなく、その先が接線で続く"
         f"{also}。半径 {radius:g} の丸めは辺から {short.reach:.3g} mm まで届くので、この帯の端で切れて丸め足りなくなる。"
         f"帯を無くすか幅を {short.reach:.3g} mm 以上にするか、半径を {short.fitting:.3g} mm より小さくする"
     )

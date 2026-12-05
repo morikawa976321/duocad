@@ -1,5 +1,5 @@
-"""支える面が丸めの届く距離より狭い辺(`kernel_overflow_faces.short_support`)。吸収は帯の端で肉を切るので、先がなめらかに
-続くときは断る。鋭い縁を越える本当のはみ出しは通す。"""
+"""支える面が丸めの届く距離より狭い辺(`kernel_overflow_faces.short_support`)。吸収は帯の端で肉を切るので、先が接線で
+続くときは断る。浅い折れや鋭い縁の先は通す。"""
 from __future__ import annotations
 
 import math
@@ -8,6 +8,7 @@ import pytest
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakePolygon,
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Transform,
 )
@@ -44,6 +45,15 @@ def _lip_beside_a_strip(width: float, below: float, mirrored: bool = False):
     return shape
 
 
+def _lip_folding_beyond_a_strip(width: float, degrees: float):
+    """`_lip_beside_a_strip` の入隅の代わりに、帯の先が `degrees` だけ折れて上がる平面(辺の下の高さは 0.3)。"""
+    polygon = BRepBuilderAPI_MakePolygon()
+    for x, z in [(0, 0), (0, -0.3), (8, -0.3), (8, (8 - width) * math.tan(math.radians(degrees))), (width, 0)]:
+        polygon.Add(gp_Pnt(x, 0.0, z))
+    polygon.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire(), True).Face(), gp_Vec(0, 10, 0)).Shape()
+
+
 def _lip_edge(shape) -> int:
     (found,) = [
         edge["index"] for edge in query.describe_edges(shape)
@@ -72,6 +82,27 @@ def test_a_support_narrower_than_the_fillet_that_goes_on_smoothly_is_refused_wit
 
     with pytest.raises(ValueError, match=rf"\(-?0\.00, \d\.\d\d, -?0\.00\) の所で幅 {width:g} mm"):
         kernel.fillet_edges(shape, {index: 0.5})
+
+
+def test_a_fold_as_slight_as_a_rolled_fillet_s_crease_counts_as_tangent():
+    """縁に乗る丸めが残す 0.26° の折れの先も接線として断る。落ちると、duocad の丸めに続く帯を黙って通す。"""
+    shape = _lip_folding_beyond_a_strip(0.2, 0.26)
+    index = _lip_edge(shape)
+
+    with pytest.raises(ValueError, match="の所で幅 0.2 mm"):
+        kernel.fillet_edges(shape, {index: 0.5})
+
+
+def test_a_narrow_strip_that_goes_on_past_a_shallow_fold_is_not_refused():
+    """帯の先が 1.5° 折れて続く形は断らない(丸め残りが出ても通すと決めた)。落ちると、断る範囲が浅い折れの先まで広がった。"""
+    shape = _lip_folding_beyond_a_strip(0.2, 1.5)
+    index = _lip_edge(shape)
+    assert _native(shape, index, 0.5) is None, "前提: OCCT はこの形を断る"
+
+    rounded = kernel.fillet_edges(shape, {index: 0.5})
+
+    assert rounded["volume_after"] < rounded["volume_before"]
+    assert BRepCheck_Analyzer(rounded["shape"]).IsValid()
 
 
 @pytest.mark.parametrize("width", [0.5, 0.7])
