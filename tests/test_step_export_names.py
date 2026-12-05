@@ -22,7 +22,7 @@ from duocad.verbs.import_editable import import_step
 
 def _box_body(doc: Document, name: str, origin: float, size: float) -> None:
     shape = BRepPrimAPI_MakeBox(gp_Pnt(origin, 0.0, 0.0), size, size, size).Shape()
-    doc.add_body(Body(id=new_body_id(), name=name, kind="solid", shape=shape))
+    doc.add_body(Body(id=new_body_id(doc), name=name, kind="solid", shape=shape))
 
 
 def _names_via_xde(path) -> list[str]:

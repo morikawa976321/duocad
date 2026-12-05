@@ -196,7 +196,7 @@ def _mirror(doc: Document, targets: Sequence[dict], axis: Any) -> tuple:
     """`mirror_sketch_entities` の本体。`(操作, 軸の上にあって外した図形の数)` を返す。"""
     normalized, ax, ay, ux, uy = _prepared(doc, targets, axis)
     normalized, skipped = _without_unmirrorable(doc, normalized, ax, ay, ux, uy)
-    new_ids = [new_entity_id() for _ in normalized]
+    new_ids = [new_entity_id(doc) for _ in normalized]
     created = _create_mirrors(doc, normalized, ax, ay, ux, uy, new_ids, fresh=True)
 
     operation = doc.log.append(

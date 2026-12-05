@@ -32,7 +32,6 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional
@@ -55,7 +54,6 @@ from OCP.GProp import GProp_GProps  # noqa: E402
 from OCP.TopoDS import TopoDS  # noqa: E402
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # noqa: E402
 
-from duocad import document as _document_module  # noqa: E402
 from duocad import kernel, kernel_worker, query, region  # noqa: E402
 from duocad import sketch as _sketch_module  # noqa: E402
 from duocad.document import Document  # noqa: E402
@@ -440,23 +438,6 @@ SLOW_OPERATION_MS = 3000.0
 
 class CorruptDocument(RuntimeError):
     """断った verb がログを残した(生成した文書を信用できない)。"""
-
-
-@contextlib.contextmanager
-def seeded_ids(seed: str) -> Iterator[None]:
-    """ボディ・スケッチ・図形の ID を種から振る。"""
-    rng = random.Random(seed)
-
-    def fake_uuid4() -> uuid.UUID:
-        return uuid.UUID(int=rng.getrandbits(128), version=4)
-
-    # 意図的な変則: ID は `uuid4` 由来でログに載るので、同じ種から同じバイト列の文書を作るために、生成の間だけ差し替える。
-    saved = (_document_module.uuid4, _sketch_module.uuid4)
-    _document_module.uuid4 = _sketch_module.uuid4 = fake_uuid4
-    try:
-        yield
-    finally:
-        _document_module.uuid4, _sketch_module.uuid4 = saved
 
 
 class Builder:
@@ -1273,24 +1254,23 @@ def build_document(seed: int, number: int, workdir: Path, moves: int = 0) -> tup
     base = BASES[number % len(BASES)]
     workdir = workdir / f"{number:04d}"
     workdir.mkdir(parents=True, exist_ok=True)
-    with seeded_ids(f"ids/{seed}/{number}"):
-        b = Builder(rng, workdir)
-        BASE_FUNCTIONS[base](b)
-        wanted = moves or rng.randint(4, 10)
-        names = [name for name, _, _ in MOVES]
-        weights = [weight for _, weight, _ in MOVES]
-        table = dict((name, fn) for name, _, fn in MOVES)
-        done: list = []
-        attempts = 0
-        while (len(done) < wanted or chain_count(b.doc.log.entries) < 1) and attempts < wanted * 4:
-            attempts += 1
-            name = rng.choices(names, weights)[0]
-            if not b.solids() and name != "envelope_regions":
-                base_plate(b)
-                continue
-            if table[name](b):
-                done.append(name)
-        ensure_chain(b)
+    b = Builder(rng, workdir)
+    BASE_FUNCTIONS[base](b)
+    wanted = moves or rng.randint(4, 10)
+    names = [name for name, _, _ in MOVES]
+    weights = [weight for _, weight, _ in MOVES]
+    table = dict((name, fn) for name, _, fn in MOVES)
+    done: list = []
+    attempts = 0
+    while (len(done) < wanted or chain_count(b.doc.log.entries) < 1) and attempts < wanted * 4:
+        attempts += 1
+        name = rng.choices(names, weights)[0]
+        if not b.solids() and name != "envelope_regions":
+            base_plate(b)
+            continue
+        if table[name](b):
+            done.append(name)
+    ensure_chain(b)
     entries = b.doc.log.entries
     summary = {
         "base": base,

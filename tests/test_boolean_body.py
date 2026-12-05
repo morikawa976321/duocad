@@ -34,7 +34,7 @@ def _face_only(shape) -> object:
 
 
 def _add_body(doc: Document, name: str, shape, *, visible: bool = True) -> str:
-    body_id = new_body_id()
+    body_id = new_body_id(doc)
     doc.add_body(Body(id=body_id, name=name, kind="solid", shape=shape, visible=visible))
     return body_id
 

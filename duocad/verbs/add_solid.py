@@ -7,7 +7,7 @@ from ..oplog import register_verb
 def add_solid_body(document, shape, name):
     text = encode_brep(shape)
     restored = decode_brep(text)
-    body_id = new_body_id()
+    body_id = new_body_id(document)
     document.add_body(Body(id=body_id, name=name, kind='solid', shape=restored))
     document.log.append('add_solid_body', dict(body_id=body_id, name=name, brep=text))
     return body_id

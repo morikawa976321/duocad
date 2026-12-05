@@ -119,7 +119,7 @@ def envelope_regions(
         require_valid_params(entity["kind"], entity["params"])
     created = add_entities(
         doc,
-        [(sketch, new_entity_id(), entity["kind"], dict(entity["params"])) for entity in entities],
+        [(sketch, new_entity_id(doc), entity["kind"], dict(entity["params"])) for entity in entities],
     )
 
     return doc.log.append(
