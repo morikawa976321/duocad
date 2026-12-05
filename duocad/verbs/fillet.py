@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from typing import Sequence, Union
+from typing import List, Sequence, Union
 
 from ..document import BodyId, Document
 from ..oplog import Operation, register_verb
@@ -41,10 +41,12 @@ def fillet(
 
     previous_shape = body.shape
     body.shape = result["shape"]
-    operation = doc.log.append(
-        VERB_FILLET,
-        {"edges": edge_list, "radius": stored_radius, "body_id": body.id},
-    )
+    args = {"edges": edge_list, "radius": stored_radius, "body_id": body.id}
+    if "used_radii" in result:
+        used = dict((int(index), value) for index, value in result["used_radii"])
+        # `radius` は打ったまま、使った半径は同じ形(1つの数値か選択順の配列)で `used_radius` に残す
+        args["used_radius"] = used[edge_list[0]] if isinstance(stored_radius, float) else [used[index] for index in edge_list]
+    operation = doc.log.append(VERB_FILLET, args)
     remember(doc, body.id, operation.seq, previous_shape)
     return operation
 
@@ -53,7 +55,9 @@ def _do_fillet(document: Document, operation: Operation) -> None:
     """redo / replay: 記録された辺と半径で丸め直す(ログには触らない)。"""
     args = operation.args
     edge_list = [int(index) for index in args["edges"]]
-    values, _ = normalize_values(edge_list, args["radius"], label="radius")
+    # ずらして作った操作は使った半径で掛ける: 指定の半径で掛け直すと、断りと掛け直しの時間がかかるうえ、後で指定の半径が通る
+    # ようになったときに形が変わり、後ろの操作が指す面・辺の添字がずれる。
+    values, _ = normalize_values(edge_list, args.get("used_radius", args["radius"]), label="radius")
     body = replayed_body(document, args["body_id"], what="fillet")
     result = blend_edges(body.shape, dict(zip(edge_list, values)), verb=VERB_FILLET, interactive=False)
     reapply_shape(document, body, result, operation)
@@ -67,4 +71,16 @@ register_verb(VERB_FILLET, do=_do_fillet, undo=undo_shape)
 # --------------------------------------------------------------------------------------
 @entry(VERB_FILLET)
 def _enter_fillet(document: Document, radius: Union[float, Sequence[float]]) -> dict:
-    return edge_entry(document, fillet, radius)
+    out = edge_entry(document, fillet, radius)
+    args = document.log.entries[-1].args
+    if "used_radius" in args:
+        out["used_radius"] = args["used_radius"]
+        out["warning"] = _nudge_notice(args["radius"], args["used_radius"])  # 確定のときだけ警告のトーストに出る
+    return out
+
+
+def _nudge_notice(radius: Union[float, List[float]], used: Union[float, List[float]]) -> str:
+    """半径をずらして作ったことを知らせる文。"""
+    if isinstance(radius, float):
+        return f"フィレット: 半径 {radius:.10g} のままでは丸められないので、{used:.10g} で丸めた"
+    return f"フィレット: 指定の半径のままでは丸められないので、どの辺も {used[0] - radius[0]:+.4g} mm ずらして丸めた"

@@ -447,7 +447,7 @@ def blend_edges(shape: Any, values: dict, *, verb: str, interactive: bool = True
     覚える場所と鍵を同一プロセスの kernel と揃え、プレビューの採用・確定・redo で結果を使い回す。
     """
     ordered = kernel._value_key(values)
-    return kernel.remembered(
+    result = kernel.remembered(
         verb,
         (shape,),
         ordered,
@@ -455,6 +455,11 @@ def blend_edges(shape: Any, values: dict, *, verb: str, interactive: bool = True
             verb, shape, {"values": ordered}, op="blend_edges", timeout=kernel_worker.time_limit(interactive)
         ),
     )
+    if "used_radii" in result:
+        # redo は記録した使用半径で呼ぶ(`verbs.fillet`)ので、同じ結果が当たるように使用半径の鍵でも覚える
+        plain = {key: value for key, value in result.items() if key != "used_radii"}
+        kernel.remembered(verb, (shape,), kernel._value_key(dict(result["used_radii"])), lambda: plain)
+    return result
 
 
 def edge_entry(document: Document, verb: Any, value: Any) -> dict:

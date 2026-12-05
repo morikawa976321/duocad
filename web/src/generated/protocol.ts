@@ -360,7 +360,7 @@ export type Applied =
   | (AppliedVerbBase & { verb: 'extrude'; body_id: string; distance: number; mode: string; changed_bodies: string[]; removed_bodies: string[] })
   | (AppliedVerbBase & { verb: 'revolve'; body_id: string; angle: number; mode: string; changed_bodies: string[]; removed_bodies: string[] })
   | (AppliedVerbBase & { verb: 'loft'; body_id: string; sections: number; mode: string; changed_bodies: string[]; removed_bodies: string[] })
-  | (AppliedVerbBase & { verb: 'fillet'; body_id: string; changed_bodies: string[] })
+  | (AppliedVerbBase & { verb: 'fillet'; body_id: string; changed_bodies: string[]; used_radius?: number | number[]; warning?: string })
   | (AppliedVerbBase & { verb: 'chamfer'; body_id: string; changed_bodies: string[] })
   | (AppliedVerbBase & { verb: 'shell_body'; body_id: string; changed_bodies: string[] })
   | (AppliedVerbBase & { verb: 'thread'; body_id: string; changed_bodies: string[]; diameter: number; pitch: number })

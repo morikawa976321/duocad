@@ -274,7 +274,7 @@ def test_absorbed_fillet_is_logged_undone_and_replayed():
 def test_rounding_every_edge_of_a_cube_past_its_limit_is_still_refused():
     """角で連なりが出会う選び方は吸収しない(辺ごとの肉の和では Fusion の角にならない)。OCCT の失敗の理由をそのまま返す。"""
     cube = BRepPrimAPI_MakeBox(20.0, 20.0, 20.0).Shape()
-    every = {edge["index"]: 10.0 for edge in query.describe_edges(cube)}
+    every = {edge["index"]: 30.0 for edge in query.describe_edges(cube)}
 
     with pytest.raises(ValueError, match="IsDone is false.*meet at a corner"):
         kernel.fillet_edges(cube, every)
@@ -1323,6 +1323,74 @@ def test_two_rounded_corners_of_an_outline_are_not_taken_for_previous_roundings(
 
     assert BRepCheck_Analyzer(absorbed).IsValid()
     assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(_native(shape, index, 1.0)), abs=1e-3)
+
+
+def _corner_material(radius: float, length: float, bends=()) -> float:
+    """直角の辺を丸めて増減する体積の厳密値。直線の長さの合計 `length` と、肉の重心が軸から `bend ∓ 重心` の弧
+    `(半径, 角度, ±1)`(+1 は面の外へ膨らむ角、-1 は窪む角)。"""
+    area = (1.0 - math.pi / 4.0) * radius * radius
+    centroid = radius * (10.0 - 3.0 * math.pi) / (12.0 - 3.0 * math.pi)  # 角の2面から肉の重心まで
+    return area * (length + sum(angle * (bend - sign * centroid) for bend, angle, sign in bends))
+
+
+@pytest.mark.parametrize("radius", [0.5, 1.0])
+def test_a_second_arc_of_an_opening_is_not_taken_for_the_face_a_rounded_corner_cut(radius):
+    """落ちたら: 開口の輪郭の R の弧を、直線で隔てた別の弧が切られた前の丸めと読み、「2面が接する」で断る。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+    from OCP.GC import GC_MakeArcOfCircle
+
+    from duocad import kernel_overflow
+
+    def at(y, z):
+        return gp_Pnt(-1.0, y, z)
+
+    def line(start, end):
+        return BRepBuilderAPI_MakeEdge(at(*start), at(*end)).Edge()
+
+    def arc(start, middle, end):
+        return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(at(*start), at(*middle), at(*end)).Value()).Edge()
+
+    s = math.sqrt(0.5)
+    outline = BRepBuilderAPI_MakeWire()  # 板の y=50 の端へ抜ける開口。中心が直線の向きにずれた R4 と R8 の弧
+    for edge in (
+        line((60, 60), (14, 60)),
+        arc((14, 60), (14 - 4 * s, 56 + 4 * s), (10, 56)),
+        line((10, 56), (10, 18)),
+        arc((10, 18), (18 - 8 * s, 18 - 8 * s), (18, 10)),
+        line((18, 10), (60, 10)),
+        line((60, 10), (60, 60)),
+    ):
+        outline.Add(edge)
+    tool = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(outline.Wire()).Face(), gp_Vec(6, 0, 0)).Shape()
+    shape = _boolean(BRepAlgoAPI_Cut, _box(0, 0, 0, 4, 50, 70), tool)
+    index = _edge_between(shape, (0, 10, 18), (0, 10, 56))
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: radius}).shape
+
+    straight = 36.0 + 38.0 + 32.0
+    removed = _corner_material(radius, straight, [(4.0, math.pi / 2, -1), (8.0, math.pi / 2, -1)])
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+    assert _brep_geometry.volume(shape) - _brep_geometry.volume(absorbed) == pytest.approx(removed, abs=1e-4)
+
+
+@pytest.mark.parametrize("radius", [0.5, 2.0])
+def test_a_rim_stopping_partway_round_a_rounded_corner_is_not_moved_onto_the_flat_side(radius):
+    """落ちたら: 角丸を回る途中で終わる縁の角の面を前の丸めと読み、手前の平面を支える面にして「肉が辺から離れた」で断る。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    from duocad import kernel_overflow
+
+    # 角丸(軸は x=16, y=16)の 45° の位置で切り落とす。上の縁の連なりは x=20 の直線と、途中で終わる弧
+    beyond = _prism([(16, 16, -1), (30, 30, -1), (-5, 30, -1), (-5, 16, -1)], (0, 0, 7))
+    shape = _boolean(BRepAlgoAPI_Cut, _rounded_end_prism(0, 0, 0, 20, 20, 5, 4.0), beyond)
+    index = _edge_between(shape, (20, 0, 5), (20, 16, 5))
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: radius}).shape
+
+    removed = _corner_material(radius, 16.0, [(4.0, math.pi / 4, 1)])
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+    assert _brep_geometry.volume(shape) - _brep_geometry.volume(absorbed) == pytest.approx(removed, abs=1e-4)
 
 
 def test_an_occt_exception_while_adding_the_wedge_edge_is_a_refusal(monkeypatch):

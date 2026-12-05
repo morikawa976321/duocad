@@ -6,11 +6,17 @@
 """
 from __future__ import annotations
 
+import math
 import subprocess
 import sys
+from functools import partial
 
 import pytest
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism
+from OCP.gp import gp_Pnt, gp_Vec
 
 from duocad import kernel, kernel_chains, kernel_shell, query
 from duocad.paths import REPO_ROOT
@@ -24,7 +30,8 @@ from duocad import (
 
 #: 20mm立方体・全辺フィレットの実測（上のdocstring参照）
 RADIUS_OK = 3.0
-RADIUS_FAILS_LOW = 10.0
+#: 限界の 10.0 ちょうどは使わない(`kernel_nudge` が 9.9999 で通す)。
+RADIUS_FAILS = 30.0
 RADIUS_ODD_BUT_OK = 10.5
 
 FILLET_R3_KINDS = {"plane": 6, "cylinder_partial": 12, "other": 8}
@@ -101,7 +108,7 @@ def test_fillet_on_a_circular_edge_produces_torus():
     assert kinds_of(doc, body_id) == HOLE_FILLET_KINDS
 
 
-@pytest.mark.parametrize("radius", [RADIUS_FAILS_LOW])
+@pytest.mark.parametrize("radius", [RADIUS_FAILS])
 def test_a_failing_fillet_raises_and_leaves_nothing_behind(radius: float):
     """`IsDone()=False` を例外にし、文書もログも変えない。"""
     doc = Document()
@@ -384,6 +391,283 @@ def test_the_guard_still_finds_the_radius_that_consumes_the_slanted_face():
     found = kernel_chains.fillet_consumes_face(shape, edge_map, {index: 10.0})
 
     assert found is not None and found[0] == index
+
+
+def _leaning_slab(tilt: float, rest: float, notch: float | None = None):
+    """YZ 平面の多角形を X へ 10 押し出した薄い箱を、x=0・z=0 の辺で R1 に丸めた形と、前の面のいちばん長い辺の連なりの
+    1本の添字。前の面は y = tan(`tilt` 度)·z に傾き、高さは 1 + `rest`(`rest` は丸めの上に残る幅)。`notch` があれば、
+    曲がりから離れた x > 3 の高さを 1 + `notch` へ下げる。"""
+    height, lean = 1.0 + rest, math.tan(math.radians(tilt))
+    polygon = BRepBuilderAPI_MakePolygon()
+    for y, z in [(0.0, 0.0), (10.0, 0.0), (10.0, height), (lean * height, height)]:
+        polygon.Add(gp_Pnt(0.0, y, z))
+    polygon.Close()
+    shape = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire()).Face(), gp_Vec(10.0, 0.0, 0.0)).Shape()
+    if notch is not None:
+        above = BRepPrimAPI_MakeBox(gp_Pnt(3.0, -5.0, 1.0 + notch), gp_Pnt(11.0, 15.0, height + 5.0)).Shape()
+        shape = BRepAlgoAPI_Cut(shape, above).Shape()
+    (corner,) = [
+        edge["index"]
+        for edge in query.describe_edges(shape)
+        if edge["kind"] == "line" and all(abs(edge[end][0]) < 1e-6 and abs(edge[end][2]) < 1e-6 for end in ("start", "end"))
+    ]
+    shape = kernel.fillet_edges(shape, {corner: 1.0})["shape"]
+    front = [
+        edge["index"]
+        for edge in query.describe_edges(shape)
+        if all(abs(edge[end][1] - lean * edge[end][2]) < 1e-6 for end in ("start", "end"))
+    ]
+    return shape, max(set(kernel_chains.BlendChains(shape).of(front).values()), key=len)[0]
+
+
+def _maker(shape, radii: dict):
+    edge_map = _brep_topology._edge_map(shape)
+    maker = BRepFilletAPI_MakeFillet(shape)
+    for index, radius in radii.items():
+        maker.Add(radius, _brep_topology._edge_at(edge_map, index))
+    return edge_map, maker
+
+
+def _folds(shape, radii: dict):
+    edge_map, maker = _maker(shape, radii)
+    return kernel_chains.fillet_folds_off_face(shape, edge_map, maker, radii)
+
+
+#: `(傾き[度], 丸めの上に残る幅, 後の半径)`。素の `MakeFillet.Build()` が access violation でプロセスごと落ちる組(実測)。
+_FOLDING = [(1.5, 0.01, 1.0), (1.5, 0.02, 0.98), (0.5, 0.005, 1.0), (5.0, 0.02, 0.975), (-1.5, 0.05, 1.15), (1.5, 0.1, 1.1)]
+
+
+@pytest.mark.parametrize("tilt, rest, radius", _FOLDING)
+def test_the_guard_finds_a_fillet_that_folds_off_the_leaning_face(tilt, rest, radius):
+    """落ちたら: その組で OCCT の `Build()` がプロセスごと落ちる
+    (`test_a_fillet_that_folds_off_a_face_does_not_kill_the_process`)。"""
+    shape, index = _leaning_slab(tilt, rest)
+
+    folded, used = _folds(shape, {index: radius})
+
+    assert query.describe_edges(shape)[folded - 1]["kind"] == "other"  # 先の丸めと傾いた面の交線(楕円の弧)
+    assert used == pytest.approx(radius)
+
+
+@pytest.mark.parametrize(
+    "tilt, rest, radius, notch",
+    [
+        (1.5, 0.05, 1.0, None),  # 触れる線は裏返るが、面の中に収まる
+        (1.5, 0.5, 1.1, None),
+        (-1.5, 0.05, 1.07, None),
+        (0.0, 0.01, 1.0, None),
+        (20.0, 0.4, 1.0, None),  # 裏返る点ごとの曲率半径と角度で測る
+        (1.5, 0.1, 1.0, 0.005),  # 面が足りないのは曲がりから離れた所だけ
+    ],
+)
+def test_the_guard_leaves_a_fillet_that_stays_on_the_face_to_occt(tilt, rest, radius, notch):
+    """落ちたら: OCCT がそのまま丸められる形を、事前検査が止めている。"""
+    shape, index = _leaning_slab(tilt, rest, notch)
+
+    assert _folds(shape, {index: radius}) is None
+    assert "used_radii" not in kernel.fillet_edges(shape, {index: radius})
+
+
+_FOLD_CHILD = """
+import sys
+sys.path.insert(0, "tests")
+from duocad import kernel
+from test_fillet import _FOLDING, _leaning_slab
+
+for tilt, rest, radius in _FOLDING:
+    shape, index = _leaning_slab(tilt, rest)
+    try:
+        kernel.fillet_edges(shape, {index: radius})
+    except ValueError as error:
+        print(tilt, rest, radius, "refused", "run off the planar face" in str(error), flush=True)
+    else:
+        print(tilt, rest, radius, "built", flush=True)
+print("survived")
+"""
+
+
+def test_a_fillet_that_folds_off_a_face_does_not_kill_the_process():
+    """傾いた面で、先の丸めの縁より大きい丸めがはみ出す形は、元の形の `MakeFillet` を呼ばずに断る(別プロセスで試す)。
+    落ちたら: プロセスごと死ぬか、断りの理由がこの検査のものでない。"""
+    done = subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", _FOLD_CHILD],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, (done.returncode, done.stdout, done.stderr[-800:])
+    lines = done.stdout.splitlines()
+    assert lines[-1] == "survived"
+    assert [line.split()[3:] for line in lines[:-1]] == [["refused", "True"]] * len(_FOLDING), done.stdout
+
+
+def _front_radii(shape, index: int, named) -> dict:
+    """前の面の連なり(直線の長い辺 long・曲がった辺 curved・直線の短い辺 short)へ、名前で指定した順の半径。"""
+    edges = query.describe_edges(shape)
+    chain = kernel_chains.BlendChains(shape).of([index])[index]
+    (curved,) = [i for i in chain if edges[i - 1]["kind"] == "other"]
+    long, short = sorted((i for i in chain if i != curved), key=lambda i: -math.dist(edges[i - 1]["start"], edges[i - 1]["end"]))
+    names = {"long": long, "curved": curved, "short": short}
+    return {names[name]: radius for name, radius in named}
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        [("long", 1.0), ("curved", 0.3)],  # 大きい半径は曲がった辺に届かない
+        [("long", 0.3), ("curved", 0.3)],
+    ],
+)
+def test_the_guard_judges_each_edge_of_a_chain_by_the_radius_it_gets(named):
+    """落ちたら: 半径を変えた連なりで、OCCT がそのまま丸められる形を事前検査が止めている。"""
+    shape, index = _leaning_slab(1.5, 0.01)
+    radii = _front_radii(shape, index, named)
+
+    assert _folds(shape, radii) is None
+    assert "used_radii" not in kernel.fillet_edges(shape, radii)
+
+
+#: `(丸めの上に残る幅, 足す順の (辺, 半径), 判定に使う半径)`。傾き 1.5 度。素の `Build()` がプロセスごと落ちる組(実測)。
+_FOLDING_MIXED = [
+    (0.01, [("long", 0.3), ("curved", 1.0)], 1.0),
+    (0.01, [("curved", 1.02), ("long", 0.3)], 1.02),  # 曲がった辺の途中で半径が下がる
+    (0.005, [("short", 1.02), ("long", 0.5)], 1.02),  # 曲がった辺は指定が無い
+    (0.005, [("long", 0.975), ("curved", 0.95)], 0.975),  # 裏返る寸前の辺は、連なりの最大で調べる
+    (0.1, [("short", 0.3), ("curved", 0.99), ("long", 0.5)], 3.127),  # 半径則が、指定のどれよりも大きくなる
+]
+
+
+@pytest.mark.parametrize("rest, named, used", _FOLDING_MIXED)
+def test_the_guard_finds_a_fold_in_a_chain_of_different_radii(rest, named, used):
+    """落ちたら: その組で OCCT の `Build()` がプロセスごと落ちる
+    (`test_a_chain_of_different_radii_that_folds_does_not_kill_the_process`)。"""
+    shape, index = _leaning_slab(1.5, rest)
+    radii = _front_radii(shape, index, named)
+
+    folded, found = _folds(shape, radii)
+
+    assert query.describe_edges(shape)[folded - 1]["kind"] == "other"
+    assert found == pytest.approx(used, abs=1e-3)
+
+
+_FOLD_MIXED_CHILD = """
+import sys
+sys.path.insert(0, "tests")
+from duocad import kernel
+from test_fillet import _FOLDING_MIXED, _front_radii, _leaning_slab
+
+for rest, named, used in _FOLDING_MIXED:
+    shape, index = _leaning_slab(1.5, rest)
+    try:
+        kernel.fillet_edges(shape, _front_radii(shape, index, named))
+    except ValueError as error:
+        words = str(error).split()
+        print(words[:2] == ["fillet", "radius"] and abs(float(words[2]) - used) < 1e-3, flush=True)
+    else:
+        print("built", flush=True)
+print("survived")
+"""
+
+
+def test_a_chain_of_different_radii_that_folds_does_not_kill_the_process():
+    """落ちたら: プロセスごと死ぬか、断りの文面の半径が判定に使ったものでない。"""
+    done = subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", _FOLD_MIXED_CHILD],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, (done.returncode, done.stdout, done.stderr[-800:])
+    assert done.stdout.splitlines() == ["True"] * len(_FOLDING_MIXED) + ["survived"], done.stdout
+
+
+def _top_rim(rounded: int):
+    """20×14×10 の箱の縦の辺を `rounded` 本 R3 で丸めた形と、上の縁の連なり(4 本丸めると閉じる)。"""
+    box = BRepPrimAPI_MakeBox(20.0, 14.0, 10.0).Shape()
+    vertical = [e["index"] for e in query.describe_edges(box) if abs(e["start"][2] - e["end"][2]) > 9]
+    shape = kernel.fillet_edges(box, {index: 3.0 for index in vertical[:rounded]})["shape"]
+    top = [e["index"] for e in query.describe_edges(shape) if all(abs(e[end][2] - 10.0) < 1e-6 for end in ("start", "end"))]
+    return shape, list(max(set(kernel_chains.BlendChains(shape).of(top).values()), key=len))
+
+
+def _corner_closed_front(tilt: float = 1.5, rest: float = 0.01, rounded: float = 0.1):
+    """傾いた箱の前の面の周を、左上の角だけ残して丸めた形と連なり(始点と終点が同じ角に戻り、そこは接線でない)。"""
+    shape, _ = _leaning_slab(tilt, rest)
+    for x, z in [(10.0, 0.0), (10.0, 1.0 + rest)]:
+        (corner,) = [
+            edge["index"]
+            for edge in query.describe_edges(shape)
+            if edge["kind"] == "line"
+            and all(abs(edge[end][0] - x) < 1e-6 and abs(edge[end][2] - z) < 1e-6 for end in ("start", "end"))
+        ]
+        shape = kernel.fillet_edges(shape, {corner: rounded})["shape"]
+    lean = math.tan(math.radians(tilt))
+    front = [
+        edge["index"]
+        for edge in query.describe_edges(shape)
+        if all(abs(edge[end][1] - lean * edge[end][2]) < 1e-6 for end in ("start", "end"))
+    ]
+    return shape, list(max(set(kernel_chains.BlendChains(shape).of(front).values()), key=len))
+
+
+def test_the_guard_does_not_judge_a_chain_closed_at_a_sharp_corner_as_periodic():
+    """落ちたら: 角で始点へ戻る連なりに周期の半径則を組み、指定の範囲を外れた半径(6.5)で判定して断っている。"""
+    shape, chain = _corner_closed_front()
+    edge_map, probe = _maker(shape, {chain[0]: 0.3})
+    order = [edge_map.FindIndex(probe.Edge(1, j)) for j in range(1, probe.NbEdges(1) + 1)]
+    radii = {order[3]: 0.95, order[6]: 0.975, order[5]: 0.5}
+
+    assert _folds(shape, radii) is None
+    with pytest.raises(ValueError) as refused:  # 断るのは OCCT(`IsDone` が偽)で、文面の半径は指定したもの
+        kernel.fillet_edges(shape, radii)
+    assert str(radii) in str(refused.value) and "run off the planar face" not in str(refused.value)
+
+
+def test_the_guard_leaves_a_chain_closed_at_a_sharp_corner_that_occt_can_fillet():
+    """落ちたら: 角で始点へ戻る連なりに周期の半径則を組み、OCCT がそのまま丸められる形を事前検査が止めている。"""
+    shape, chain = _corner_closed_front(0.5, 0.1, 0.45)
+    radii = {chain[3]: 0.08, chain[5]: 0.3}
+
+    assert _folds(shape, radii) is None
+    assert "used_radii" not in kernel.fillet_edges(shape, radii)
+
+
+@pytest.mark.parametrize(
+    "build, picked",
+    [
+        (partial(_top_rim, 2), {2: 0.6, 0: 0.3, 4: 0.3, 1: 0.3}),  # 半径の変わる辺が2本続き、間で指定の最大を超える
+        (partial(_top_rim, 4), {0: 0.3}),  # 閉じた連なりに1つだけ
+        (partial(_top_rim, 4), {0: 0.3, 1: 0.5}),  # 半径の変わる続きが継ぎ目をまたぐ
+        (partial(_top_rim, 4), {k: 0.2 + 0.03 * k for k in range(8)}),  # 定数の辺が1本も無い閉じた連なり(周期の補間)
+        (_corner_closed_front, {3: 0.95, 6: 0.975, 5: 0.5}),  # 始点へ角で戻る連なり(周期でない)
+    ],
+)
+def test_the_rebuilt_radius_law_matches_occt(build, picked):
+    """落ちたら: 事前検査が使う辺ごとの半径が、OCCT の半径則と違う。`picked` は `{連なりの何番目の辺か: 半径}`(足す順)。"""
+    shape, chain = build()
+    edge_map, probe = _maker(shape, {chain[0]: 0.3})
+    order = [edge_map.FindIndex(probe.Edge(1, j)) for j in range(1, probe.NbEdges(1) + 1)]
+    radii = {order[position]: radius for position, radius in picked.items()}
+    edge_map, maker = _maker(shape, radii)
+    members = [maker.Edge(1, j) for j in range(1, maker.NbEdges(1) + 1)]
+    indices = [edge_map.FindIndex(member) for member in members]
+    lengths = [kernel_chains._arc_length(member) for member in members]
+    mine = kernel_chains._contour_max_radii(
+        lengths, {indices.index(index): radius for index, radius in radii.items()}, maker.ClosedAndTangent(1)
+    )
+
+    maker.Simulate(1)  # `GetLaw` はこの後でないと読めない
+
+    theirs = []
+    for position, member in enumerate(members):
+        if maker.IsConstant(1, member):
+            theirs.append(maker.Radius(1, member))
+            continue
+        law = maker.GetLaw(1, member)
+        first, last = law.Bounds()
+        start, period = sum(lengths[:position]), sum(lengths)
+        if maker.ClosedAndTangent(1) and start + lengths[position] < first + 1e-6:
+            start += period
+        elif maker.ClosedAndTangent(1) and start > last - 1e-6:
+            start -= period
+        theirs.append(max(law.Value(min(last, max(first, start + lengths[position] * k / 32))) for k in range(33)))
+    assert mine == pytest.approx(theirs, abs=1e-9)
 
 
 _CONSUME_CHILD = """

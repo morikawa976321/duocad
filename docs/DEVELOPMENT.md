@@ -384,6 +384,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 | `duocad/brep_{topology,geometry,checks,history,operations,planar}.py` | カーネルの共通層（位相・幾何量・形状検査・由来・ブーリアン・平面。`kernel` と `kernel_*` が使う） | **○** | ✗ |
 | `duocad/kernel_brep.py` | BRep保存・`inspect_solid`・箱/格子との共通体積 | **○** | ✗ |
 | `duocad/kernel_chains.py` | 辺の連なり（フィレット・面取りで1本として振る舞う辺の組）と、フィレットの事前検査 | **○** | ✗ |
+| `duocad/kernel_fillet_faults.py` | 断られたフィレットの文面に足す切り分け（連なりごとの失敗点と、近くの狭い所）。判定には使わない。`kernel` から呼ばれるだけの一方向 | **○** | ✗ |
 | `duocad/kernel_overflow.py` | はみ出し・貫通を吸収するフィレット（丸めの肉を別に作って足し引きする。[docs/FILLET_OVERFLOW.md](FILLET_OVERFLOW.md)）。kernel から呼ばれるだけの一方向 | **○** | ✗ |
 | `duocad/kernel_overflow_ends.py` | 吸収の丸める辺の端（端の面と支える面の境の辺を求め、支える面の柱を端の面に合わせる）。`kernel_overflow` から呼ばれる | **○** | ✗ |
 | `duocad/kernel_overflow_faces.py` | 吸収が見る本体の面どうしの関係（同じ平面の続き・立ち上がる面・カップの内側・前の丸めが切った元の面）。本体を読むだけで、`kernel_overflow` と `kernel` から呼ばれる | **○** | ✗ |
@@ -547,6 +548,7 @@ OCCT・STEP・STL の罠の索引は [docs/CAD_LIBRARY_PITFALLS.md](CAD_LIBRARY_
 - **OCCTのフィレットは例外を投げずに失敗し、「通ったのに壊れている」帯がある**（20mm立方体・全辺、2026-09-18 実測:
   r=9.9 成功、r=10.0 は `IsDone()=False`、**r=10.5 と 11.0 は `IsDone()` が真なのに `BRepCheck` が偽**で体積が
   4251.51 から 9246.46 へ増える。半径に対して単調ではない）→ verbのラッパで **`IsDone()` / 空でない / 体積>0 / `BRepCheck`** の4つとも通す。
+  断られた半径は少しずらして掛け直すので、duocad の r=10.0 は 9.9999 で通る（`duocad/kernel_nudge.py`）。
 - **STEP往復の体積は bit-exact ではない**（相対 約8e-16）→ 比較は `math.isclose(rel_tol=1e-6)`。
 
 ### 現行verbの制約

@@ -10,13 +10,27 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.BRepGProp import BRepGProp_Face
 from OCP.ChFi3d import ChFi3d
-from OCP.GeomAbs import GeomAbs_C0, GeomAbs_G1, GeomAbs_SurfaceType
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_EXTERNAL, TopAbs_FACE, TopAbs_INTERNAL, TopAbs_VERTEX
+from OCP.GCPnts import GCPnts_AbscissaPoint
+from OCP.GeomAbs import GeomAbs_C0, GeomAbs_CurveType, GeomAbs_G1, GeomAbs_SurfaceType
+from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec
+from OCP.Law import Law_Interpol
+from OCP.TopAbs import (
+    TopAbs_EDGE,
+    TopAbs_EXTERNAL,
+    TopAbs_FACE,
+    TopAbs_INTERNAL,
+    TopAbs_OUT,
+    TopAbs_REVERSED,
+    TopAbs_VERTEX,
+)
+from OCP.TColgp import TColgp_Array1OfPnt2d
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Vertex
 from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
@@ -168,7 +182,7 @@ def _outward_plane_normal(face: TopoDS_Shape) -> Optional[Tuple[float, float, fl
     return _brep_geometry._face_normal(face)
 
 
-def _fillet_reach(radius: float, faces: list) -> float:
+def fillet_reach(radius: float, faces: list) -> float:
     """半径 `radius` のフィレットが、辺の両側の面の中へ使う幅(接線までの距離)。
 
     辺をはさむ2つの**平面**の外向き法線のなす角を φ とすると `radius * tan(φ/2)`(直角の辺は φ=90 度で `radius`、
@@ -189,10 +203,198 @@ def _fillet_reach(radius: float, faces: list) -> float:
     return radius * math.tan(min(math.acos(cosine), math.pi - 1.0e-6) / 2.0)
 
 
+#: 触れる線の裏返りを調べる、曲がった辺1本あたりの区間の数(両端を含めて +1 点)。
+_FOLD_SAMPLES = 16
+#: `r·tan(φ/2)/ρ`(1 で裏返る)がこれ以上の点は、連なりに指定した最大の半径で調べる(`fillet_folds_off_face` の実測)。
+_NEARLY_FOLDED = 0.95
+
+
+def fillet_folds_off_face(
+    shape: TopoDS_Shape, edge_map, maker: BRepFilletAPI_MakeFillet, radii: Dict[int, float]
+) -> Optional[Tuple[int, float]]:
+    """丸めが平面の面に触れる線が裏返り、その場で面の外へ出る連なりを探す。あれば `(裏返る辺の添字, 判定に使った半径)`。
+
+    辺が面の内へ曲がり(曲率の中心が面の側。曲率半径 ρ)、丸めが面の中へ使う幅 `r·tan(φ/2)` が ρ 以上の点では、触れる線が
+    裏返る。そこで辺から面の中へ `max(r, ρ)·tan(φ/2)` 進んだ点が面の外なら、OCCT の `Build()` は
+    **ネイティブの access violation でプロセスごと落ちる**か `IsDone()=False` になる(`ChFi3d_Builder::PerformSetOfKGen` の
+    null 参照。OCCT 7.9.3)。`maker` は `radii`(`{辺の添字: 半径}`)の順に辺を足し終えた組み立て前のもの。
+
+    `r` は OCCT の半径則がその辺の上で取る最大値(`_contour_max_radii`)。裏返る寸前の点(`_NEARLY_FOLDED` 以上)だけは、
+    連なりに指定した最大値と大きいほうを使う: 半径を変えた連なりは、曲がった辺の半径が裏返りに少し足りなくても落ちる。
+
+    実測(2026-12-05。`tests/test_fillet.py` の傾いた箱の族を傾き・残る幅・半径・尺度などで振った):
+    - 半径が1つの 2,184 件: 素の `Build()` が落ちた 287 件はすべてこの条件に当たり、当たった件で OCCT が正常な形を
+      返したものは無い。裏返っても面の中に収まる件は止めない。傾き 0 度は裏返る辺が円で、条件に当たっても落ちない
+      (`IsDone()=False`)。
+    - 辺ごとに半径を変えた 3,600 件: 落ちた 622 件のうち 599 件が当たる。残り 23 件は、連なりの最大値だけで調べても
+      当たらない。通る形も 1,906 件中 219 件当たる(最大値だけで調べると 319 件)。
+
+    **平面の面でだけ測る**。
+    """
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+    for contour in range(1, maker.NbContours() + 1):
+        members = [maker.Edge(contour, number) for number in range(1, maker.NbEdges(contour) + 1)]
+        indices = [edge_map.FindIndex(member) for member in members]
+        given = {indices.index(i): float(r) for i, r in radii.items() if i in indices}
+        if not given:
+            continue
+        tops: Optional[List[float]] = None
+        for position, (member, index) in enumerate(zip(members, indices)):
+            edge = TopoDS.Edge_s(member)
+            if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+                continue
+            curve = BRepAdaptor_Curve(edge)
+            ancestors = edge_faces.FindFromKey(edge)
+            if curve.GetType() == GeomAbs_CurveType.GeomAbs_Line or ancestors.Extent() != 2:
+                continue
+            first, second = TopoDS.Face_s(ancestors.First()), TopoDS.Face_s(ancestors.Last())
+            for face, other in ((first, second), (second, first)):
+                if BRepAdaptor_Surface(face).GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
+                    continue
+                if tops is None:
+                    lengths = [_arc_length(TopoDS.Edge_s(each)) for each in members]
+                    tops = _contour_max_radii(lengths, given, maker.ClosedAndTangent(contour))
+                radius = _folds_off(edge, curve, face, other, tops[position], max(given.values()))
+                if radius is not None:
+                    return index, radius
+    return None
+
+
+def _arc_length(edge) -> float:
+    return 0.0 if BRep_Tool.Degenerated_s(edge) else GCPnts_AbscissaPoint.Length_s(BRepAdaptor_Curve(edge))
+
+
+def _contour_max_radii(lengths: List[float], given: Dict[int, float], periodic: bool) -> List[float]:
+    """連なりの辺ごとに、OCCT の半径則がその辺の上で取る最大値。
+
+    `lengths` は `maker.Edge` の順の辺の長さ、`given` は `{何番目の辺か: 半径}`(`Add` した順)。OCCT 7.9.3
+    (`ChFiDS_FilSpine`)は `Add(R, E)` で辺の両端に R を置き、共有する頂点は後の `Add` が勝つ。値の無い連なりの両端は
+    最寄りの値で埋め、周期の連なりの終端は始端の値にする。両端の値が違う辺の続きは、両端の傾きを 0 にした1本の
+    `Law_Interpol` で結ぶ(定数の辺が1本も無い周期の連なりは周期で結ぶ)。そのため辺の半径は指定した値と違い、
+    指定の最大を超えることもある(実測: 指定がすべて 0.99 以下の連なりで、間の辺が 3.1)。
+    この半径則は `Simulate`(同じ落ち方をしうる)の後でないと `GetLaw` で読めないので、同じ作りで組み立てる。
+
+    `periodic` は `maker.ClosedAndTangent`。`maker.Closed` は始点と終点が同じ頂点なら真で、そこが角の連なりを
+    OCCT は周期にしない。
+    """
+    count = len(lengths)
+    at: Dict[int, float] = {}  # 辺の端の番号(0〜count) → そこに置かれる半径
+    for position, radius in given.items():
+        at[position] = at[position + 1] = radius
+    at.setdefault(0, at[min(at)])
+    at.setdefault(count, at[max(at)])
+    if periodic:
+        at[count] = at[0]
+
+    def fixed(position: int) -> Optional[float]:
+        low = at[max(k for k in at if k <= position)]
+        high = at[min(k for k in at if k > position)]
+        return low if abs(low - high) <= 1.0e-7 else None
+
+    values = [fixed(position) for position in range(count)]
+    if periodic and all(value is None for value in values):
+        starts = [sum(lengths[:k]) for k in range(count + 1)]
+        law = _radius_law([(starts[k], at[k]) for k in sorted(at)], periodic=True)
+        return [_law_top(law, starts[position], lengths[position]) for position in range(count)]
+    tops = [0.0 if value is None else value for value in values]
+    # 周期の連なりは、定数の辺から数え始めると半径の変わる続きが継ぎ目で切れない
+    first = next((position for position, value in enumerate(values) if value is not None), 0) if periodic else 0
+    order = [(first + step) % count for step in range(count)]
+    step = 0
+    while step < count:
+        if values[order[step]] is not None:
+            step += 1
+            continue
+        run: List[Tuple[int, float]] = []  # (辺の番号, 続きの始点からの弧長)
+        points: List[Tuple[float, float]] = []
+        travelled = 0.0
+        while step < count and values[order[step]] is None:
+            position = order[step]
+            run.append((position, travelled))
+            for end, along in ((position, travelled), (position + 1, travelled + lengths[position])):
+                if end in at and (not points or along > points[-1][0] + 1.0e-7):
+                    points.append((along, at[end]))
+            travelled += lengths[position]
+            step += 1
+        law = _radius_law(points, periodic=False)
+        for position, start in run:
+            tops[position] = _law_top(law, start, lengths[position])
+    return tops
+
+
+def _radius_law(points: List[Tuple[float, float]], periodic: bool) -> Law_Interpol:
+    """`(弧長, 半径)` を OCCT の半径則と同じ作りで結ぶ。"""
+    array = TColgp_Array1OfPnt2d(1, len(points))
+    for number, (along, radius) in enumerate(points, start=1):
+        array.SetValue(number, gp_Pnt2d(along, radius))
+    law = Law_Interpol()
+    if periodic:
+        law.Set(array, True)
+    else:
+        law.Set(array, 0.0, 0.0, False)
+    return law
+
+
+def _law_top(law: Law_Interpol, start: float, length: float) -> float:
+    first, last = law.Bounds()
+    return max(law.Value(min(last, max(first, start + length * step / 32))) for step in range(33))
+
+
+def _folds_off(edge, curve: BRepAdaptor_Curve, face, other, radius: float, widest: float) -> Optional[float]:
+    """辺の標本点で、`face` に触れる線が裏返ったうえ面の外へ出れば、その判定に使った半径。
+
+    `radius` はこの辺の上の半径の最大、`widest` は連なりに指定した最大(`fillet_folds_off_face`)。
+    """
+    explorer = TopExp_Explorer(face, TopAbs_EDGE)
+    while explorer.More() and not explorer.Current().IsSame(edge):
+        explorer.Next()
+    if not explorer.More():
+        return None
+    # 面の材料は、外から見て辺の向きの左側(外向き法線 × 接線)
+    side = -1.0 if explorer.Current().Orientation() == TopAbs_REVERSED else 1.0
+    start, end = curve.FirstParameter(), curve.LastParameter()
+    for step in range(_FOLD_SAMPLES + 1):
+        parameter = start + (end - start) * step / _FOLD_SAMPLES
+        point, velocity, acceleration = gp_Pnt(), gp_Vec(), gp_Vec()
+        curve.D2(parameter, point, velocity, acceleration)
+        speed = velocity.Magnitude()
+        if speed <= _COINCIDENT:
+            continue
+        normal = _normal_at(face, edge, parameter)
+        if normal is None:
+            continue
+        inward = normal.Crossed(velocity) * (side / speed)
+        curvature = acceleration.Dot(inward) / (speed * speed)  # 面の内へ曲がる向きが正
+        if curvature <= 0.0:
+            continue
+        theirs = _normal_at(other, edge, parameter)
+        if theirs is None:
+            continue
+        cosine = max(-1.0, min(1.0, normal.Dot(theirs)))
+        factor = math.tan(min(math.acos(cosine), math.pi - 1.0e-6) / 2.0)
+        used = max(radius, widest) if radius * factor * curvature >= _NEARLY_FOLDED else radius
+        if used * factor * curvature < 1.0:
+            continue
+        need = max(used, 1.0 / curvature) * factor - _COINCIDENT
+        reached = gp_Pnt(point.XYZ() + inward.XYZ() * need)
+        if BRepClass_FaceClassifier(face, reached, _COINCIDENT).State() == TopAbs_OUT:
+            return used
+    return None
+
+
+def _normal_at(face, edge, parameter: float) -> Optional[gp_Vec]:
+    """辺の上の点(辺の曲線のパラメータ)での、面の外向き単位法線。法線が決まらない点(球の極など)は None。"""
+    uv = BRep_Tool.CurveOnSurface_s(edge, face, 0.0, 0.0).Value(parameter)
+    point, normal = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, normal)
+    return normal.Normalized() if normal.Magnitude() > _COINCIDENT else None
+
+
 def fillet_consumes_face(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Optional[Tuple[int, int]]:
     """フィレットが辺の隣の平面の面を過不足なく食い尽くすものを探す。あれば `(辺の添字, 反対側の辺の添字)`。
 
-    フィレットは辺から面の中へ幅 `w`(`_fillet_reach`。直角の辺では半径そのもの)を使う。その幅が、同じ面の別の辺
+    フィレットは辺から面の中へ幅 `w`(`fillet_reach`。直角の辺では半径そのもの)を使う。その幅が、同じ面の別の辺
     (辺と頂点を共有しない辺)までの距離と一致すると面を過不足なく食い尽くし、OCCT は `IsDone()=False` で断るか、
     **ネイティブの access violation でプロセスごと落ちる**(Python の例外にならず `except` で捕まらない)。
     落ちる実測: `BRepPrimAPI_MakeBox` の箱の上面を厚さ 2 で抜き、縁(厚さ 2 の環状の面)の外側の辺を半径 2 で丸める
@@ -240,7 +442,7 @@ def fillet_consumes_face(shape: TopoDS_Shape, edge_map, radii: Dict[int, float])
         box = Bnd_Box()
         BRepBndLib.Add_s(edge, box)
         mine = vertices_of(edge)
-        reach = _fillet_reach(float(radius), faces)
+        reach = fillet_reach(float(radius), faces)
         for face in faces:
             if BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
                 continue

@@ -19,7 +19,8 @@ from duocad import (
 DEVIATION = 0.2
 
 #: §7の実測値(20mm立方体の全辺)。**この2つが逆転したら §7 の記述が古い**。
-RADIUS_THAT_FAILS = 10.0
+#: 失敗する側に限界の 10.0 ちょうどは使わない(`kernel_nudge` が 9.9999 で通す)。
+RADIUS_THAT_FAILS = 30.0
 RADIUS_THAT_WORKS = 3.0
 
 
