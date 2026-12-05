@@ -1405,3 +1405,74 @@ def test_a_substitution_that_leaves_no_edge_between_the_two_supports_is_not_made
     for first, second, _, members in groups:
         faces = list(_brep_topology.listed(edge_faces.FindFromKey(edge_map.FindKey(members[0]))))
         assert all(any(face.IsSame(other) for other in faces) for face in (first, second))
+
+
+def _mirrored(shape):
+    """`mirror_body` と同じ鏡映(YZ 平面)。平面の面はすべて左手系の平面になる。"""
+    return kernel.mirror_shape(shape, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+
+
+def _faces_of(shape) -> list:
+    from OCP.TopAbs import TopAbs_FACE
+
+    faces = _brep_topology.indexed_map(shape, TopAbs_FACE)
+    return [faces.FindKey(number) for number in range(1, faces.Extent() + 1)]
+
+
+def _bracket_with_a_pin_on_the_wall():
+    pin = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5.0, 15.0, 9.0), gp_Dir(1.0, 0.0, 0.0)), 1.0, 5.0).Shape()
+    return _union(_l_bracket(), pin)
+
+
+@pytest.mark.parametrize(
+    "make, x, z, radius",
+    [
+        (_l_bracket, 5.0, 5.0, 22.0),  # OCCT が断る凹の辺
+        (lambda: _box(-20, -20, 0, 20, 20, 3), 20.0, 3.0, 5.0),  # OCCT が断る凸の辺
+        (_bracket_with_a_pin_on_the_wall, 5.0, 5.0, 6.0),  # OCCT はピンに当たる別の形を返す
+    ],
+    ids=["concave", "convex", "reaches_a_pin"],
+)
+def test_a_mirrored_shape_is_rounded_to_the_mirror_image(make, x, z, radius):
+    """落ちたら: 鏡映した形の端のある辺の丸めを断るか、吸収を諦めて黙って OCCT の形を返した。"""
+    shape = make()
+    flipped = _mirrored(shape)
+
+    rounded = kernel.fillet_edges(shape, {_line_edge_at(shape, x, z): radius})
+    mirror_rounded = kernel.fillet_edges(flipped, {_line_edge_at(flipped, -x, z): radius})
+
+    assert mirror_rounded["volume_after"] == pytest.approx(rounded["volume_after"], rel=1e-7)
+    assert BRepCheck_Analyzer(mirror_rounded["shape"]).IsValid()
+
+
+def test_the_outward_side_of_a_mirrored_plane_is_the_face_s_own():
+    """落ちたら: 左手系の平面で、軸の向きを面の外向きとして使った。"""
+    from duocad.kernel_overflow_faces import outward_plane
+
+    for face in _faces_of(_mirrored(_l_bracket())):
+        true = _brep_geometry.outward_normal(face, _brep_geometry._tight_a_point_on(face))
+        assert outward_plane(face)[0].Dot(true) == pytest.approx(1.0)
+
+
+def test_a_mirrored_face_and_a_plain_face_in_one_plane_are_one_support():
+    """落ちたら: 鏡映したボディと和にした形で、1つの平面に続く面を向き違いの別の面として扱った。"""
+    from duocad.kernel_overflow_faces import coplanar
+
+    shape = _boolean(BRepAlgoAPI_Fuse, _box(0, 0, 0, 10, 10, 5), _mirrored(_box(0, 0, 0, 10, 10, 5)))
+    tops = [face for face in _faces_of(shape) if abs(_bounds(face)[2] - 5.0) < 1e-3]
+
+    assert len(tops) == 2 and coplanar(*tops)
+
+
+def test_a_mirrored_cup_still_has_its_inside():
+    """落ちたら: 鏡映した形でカップの内側(肉を引く空き)を見つけられない。"""
+    from duocad.kernel_overflow_faces import pockets
+
+    def insides(shape):
+        found = pockets(shape, _brep_topology._face_edit_edge_faces(shape))
+        return sorted(_brep_geometry.volume(pocket.hull) for pocket in found)
+
+    shape = _cup_stand()
+
+    assert insides(shape)
+    assert insides(_mirrored(shape)) == pytest.approx(insides(shape))

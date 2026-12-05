@@ -62,6 +62,9 @@ def outward_plane(face: TopoDS_Shape):
         return None
     plane = surface.Plane()
     normal = gp_Vec(plane.Axis().Direction())
+    # 外部の罠: 鏡映した形(`mirror_body`)の平面は左手系になり、`Axis()` は曲面の法線(du×dv)と逆を向く。
+    if not plane.Direct():
+        normal.Reverse()
     if face.Orientation() == TopAbs_REVERSED:
         normal.Reverse()
     return normal, gp_Vec(plane.Location().XYZ()).Dot(normal)
