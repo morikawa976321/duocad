@@ -254,7 +254,7 @@ def fillet_folds_off_face(
                     continue
                 if tops is None:
                     lengths = [_arc_length(TopoDS.Edge_s(each)) for each in members]
-                    tops = _contour_max_radii(lengths, given, maker.Closed(contour))
+                    tops = _contour_max_radii(lengths, given, maker.ClosedAndTangent(contour))
                 radius = _folds_off(edge, curve, face, other, tops[position], max(given.values()))
                 if radius is not None:
                     return index, radius
@@ -265,15 +265,18 @@ def _arc_length(edge) -> float:
     return 0.0 if BRep_Tool.Degenerated_s(edge) else GCPnts_AbscissaPoint.Length_s(BRepAdaptor_Curve(edge))
 
 
-def _contour_max_radii(lengths: List[float], given: Dict[int, float], closed: bool) -> List[float]:
+def _contour_max_radii(lengths: List[float], given: Dict[int, float], periodic: bool) -> List[float]:
     """連なりの辺ごとに、OCCT の半径則がその辺の上で取る最大値。
 
     `lengths` は `maker.Edge` の順の辺の長さ、`given` は `{何番目の辺か: 半径}`(`Add` した順)。OCCT 7.9.3
     (`ChFiDS_FilSpine`)は `Add(R, E)` で辺の両端に R を置き、共有する頂点は後の `Add` が勝つ。値の無い連なりの両端は
-    最寄りの値で埋め、閉じた連なりの終端は始端の値にする。両端の値が違う辺の続きは、両端の傾きを 0 にした1本の
-    `Law_Interpol` で結ぶ(定数の辺が1本も無い閉じた連なりは周期で結ぶ)。そのため辺の半径は指定した値と違い、
+    最寄りの値で埋め、周期の連なりの終端は始端の値にする。両端の値が違う辺の続きは、両端の傾きを 0 にした1本の
+    `Law_Interpol` で結ぶ(定数の辺が1本も無い周期の連なりは周期で結ぶ)。そのため辺の半径は指定した値と違い、
     指定の最大を超えることもある(実測: 指定がすべて 0.99 以下の連なりで、間の辺が 3.1)。
     この半径則は `Simulate`(同じ落ち方をしうる)の後でないと `GetLaw` で読めないので、同じ作りで組み立てる。
+
+    `periodic` は `maker.ClosedAndTangent`。`maker.Closed` は始点と終点が同じ頂点なら真で、そこが角の連なりを
+    OCCT は周期にしない。
     """
     count = len(lengths)
     at: Dict[int, float] = {}  # 辺の端の番号(0〜count) → そこに置かれる半径
@@ -281,7 +284,7 @@ def _contour_max_radii(lengths: List[float], given: Dict[int, float], closed: bo
         at[position] = at[position + 1] = radius
     at.setdefault(0, at[min(at)])
     at.setdefault(count, at[max(at)])
-    if closed:
+    if periodic:
         at[count] = at[0]
 
     def fixed(position: int) -> Optional[float]:
@@ -290,13 +293,13 @@ def _contour_max_radii(lengths: List[float], given: Dict[int, float], closed: bo
         return low if abs(low - high) <= 1.0e-7 else None
 
     values = [fixed(position) for position in range(count)]
-    if closed and all(value is None for value in values):
+    if periodic and all(value is None for value in values):
         starts = [sum(lengths[:k]) for k in range(count + 1)]
         law = _radius_law([(starts[k], at[k]) for k in sorted(at)], periodic=True)
         return [_law_top(law, starts[position], lengths[position]) for position in range(count)]
     tops = [0.0 if value is None else value for value in values]
-    # 閉じた連なりは、定数の辺から数え始めると半径の変わる続きが継ぎ目で切れない
-    first = next((position for position, value in enumerate(values) if value is not None), 0) if closed else 0
+    # 周期の連なりは、定数の辺から数え始めると半径の変わる続きが継ぎ目で切れない
+    first = next((position for position, value in enumerate(values) if value is not None), 0) if periodic else 0
     order = [(first + step) % count for step in range(count)]
     step = 0
     while step < count:

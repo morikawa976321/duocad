@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import subprocess
 import sys
+from functools import partial
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -585,18 +586,61 @@ def _top_rim(rounded: int):
     return shape, list(max(set(kernel_chains.BlendChains(shape).of(top).values()), key=len))
 
 
+def _corner_closed_front(tilt: float = 1.5, rest: float = 0.01, rounded: float = 0.1):
+    """傾いた箱の前の面の周を、左上の角だけ残して丸めた形と連なり(始点と終点が同じ角に戻り、そこは接線でない)。"""
+    shape, _ = _leaning_slab(tilt, rest)
+    for x, z in [(10.0, 0.0), (10.0, 1.0 + rest)]:
+        (corner,) = [
+            edge["index"]
+            for edge in query.describe_edges(shape)
+            if edge["kind"] == "line"
+            and all(abs(edge[end][0] - x) < 1e-6 and abs(edge[end][2] - z) < 1e-6 for end in ("start", "end"))
+        ]
+        shape = kernel.fillet_edges(shape, {corner: rounded})["shape"]
+    lean = math.tan(math.radians(tilt))
+    front = [
+        edge["index"]
+        for edge in query.describe_edges(shape)
+        if all(abs(edge[end][1] - lean * edge[end][2]) < 1e-6 for end in ("start", "end"))
+    ]
+    return shape, list(max(set(kernel_chains.BlendChains(shape).of(front).values()), key=len))
+
+
+def test_the_guard_does_not_judge_a_chain_closed_at_a_sharp_corner_as_periodic():
+    """落ちたら: 角で始点へ戻る連なりに周期の半径則を組み、指定の範囲を外れた半径(6.5)で判定して断っている。"""
+    shape, chain = _corner_closed_front()
+    edge_map, probe = _maker(shape, {chain[0]: 0.3})
+    order = [edge_map.FindIndex(probe.Edge(1, j)) for j in range(1, probe.NbEdges(1) + 1)]
+    radii = {order[3]: 0.95, order[6]: 0.975, order[5]: 0.5}
+
+    assert _folds(shape, radii) is None
+    with pytest.raises(ValueError) as refused:  # 断るのは OCCT(`IsDone` が偽)で、文面の半径は指定したもの
+        kernel.fillet_edges(shape, radii)
+    assert str(radii) in str(refused.value) and "run off the planar face" not in str(refused.value)
+
+
+def test_the_guard_leaves_a_chain_closed_at_a_sharp_corner_that_occt_can_fillet():
+    """落ちたら: 角で始点へ戻る連なりに周期の半径則を組み、OCCT がそのまま丸められる形を事前検査が止めている。"""
+    shape, chain = _corner_closed_front(0.5, 0.1, 0.45)
+    radii = {chain[3]: 0.08, chain[5]: 0.3}
+
+    assert _folds(shape, radii) is None
+    assert "used_radii" not in kernel.fillet_edges(shape, radii)
+
+
 @pytest.mark.parametrize(
-    "rounded, picked",
+    "build, picked",
     [
-        (2, {2: 0.6, 0: 0.3, 4: 0.3, 1: 0.3}),  # 半径の変わる辺が2本続き、間で指定の最大を超える
-        (4, {0: 0.3}),  # 閉じた連なりに1つだけ
-        (4, {0: 0.3, 1: 0.5}),  # 半径の変わる続きが継ぎ目をまたぐ
-        (4, {k: 0.2 + 0.03 * k for k in range(8)}),  # 定数の辺が1本も無い閉じた連なり(周期の補間)
+        (partial(_top_rim, 2), {2: 0.6, 0: 0.3, 4: 0.3, 1: 0.3}),  # 半径の変わる辺が2本続き、間で指定の最大を超える
+        (partial(_top_rim, 4), {0: 0.3}),  # 閉じた連なりに1つだけ
+        (partial(_top_rim, 4), {0: 0.3, 1: 0.5}),  # 半径の変わる続きが継ぎ目をまたぐ
+        (partial(_top_rim, 4), {k: 0.2 + 0.03 * k for k in range(8)}),  # 定数の辺が1本も無い閉じた連なり(周期の補間)
+        (_corner_closed_front, {3: 0.95, 6: 0.975, 5: 0.5}),  # 始点へ角で戻る連なり(周期でない)
     ],
 )
-def test_the_rebuilt_radius_law_matches_occt(rounded, picked):
+def test_the_rebuilt_radius_law_matches_occt(build, picked):
     """落ちたら: 事前検査が使う辺ごとの半径が、OCCT の半径則と違う。`picked` は `{連なりの何番目の辺か: 半径}`(足す順)。"""
-    shape, chain = _top_rim(rounded)
+    shape, chain = build()
     edge_map, probe = _maker(shape, {chain[0]: 0.3})
     order = [edge_map.FindIndex(probe.Edge(1, j)) for j in range(1, probe.NbEdges(1) + 1)]
     radii = {order[position]: radius for position, radius in picked.items()}
@@ -605,7 +649,7 @@ def test_the_rebuilt_radius_law_matches_occt(rounded, picked):
     indices = [edge_map.FindIndex(member) for member in members]
     lengths = [kernel_chains._arc_length(member) for member in members]
     mine = kernel_chains._contour_max_radii(
-        lengths, {indices.index(index): radius for index, radius in radii.items()}, maker.Closed(1)
+        lengths, {indices.index(index): radius for index, radius in radii.items()}, maker.ClosedAndTangent(1)
     )
 
     maker.Simulate(1)  # `GetLaw` はこの後でないと読めない
@@ -618,9 +662,9 @@ def test_the_rebuilt_radius_law_matches_occt(rounded, picked):
         law = maker.GetLaw(1, member)
         first, last = law.Bounds()
         start, period = sum(lengths[:position]), sum(lengths)
-        if maker.Closed(1) and start + lengths[position] < first + 1e-6:
+        if maker.ClosedAndTangent(1) and start + lengths[position] < first + 1e-6:
             start += period
-        elif maker.Closed(1) and start > last - 1e-6:
+        elif maker.ClosedAndTangent(1) and start > last - 1e-6:
             start -= period
         theirs.append(max(law.Value(min(last, max(first, start + lengths[position] * k / 32))) for k in range(33)))
     assert mine == pytest.approx(theirs, abs=1e-9)
