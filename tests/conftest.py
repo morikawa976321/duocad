@@ -11,9 +11,9 @@ from duocad.topopt import trace
 from document_support import document_with_box
 from session_support import session_with_box
 
-#: 全件を並べるワーカー数。縛るのは CPU(14コア)ではなくメモリで、別のセッションが同時に回しても空きに収まる数にする
-#: (4本でピーク 3.2 GB、8本で 4.9 GB・時間は 15 秒しか縮まない。2026-10-24 実測、docs/DEV_NOTES.md「環境」)。
-WORKERS_FOR_THE_WHOLE_SUITE = 4
+#: 全件を並べるワーカー数(2026-12-06 本人決定)。縛るのは CPU(14コア)ではなくメモリ: 4本 2分18秒・4.9 GB、
+#: 6本 1分45秒・6.0 GB、8本 1分33秒・7.1 GB(2026-12-06 実測、docs/DEV_NOTES.md「環境」)。
+WORKERS_FOR_THE_WHOLE_SUITE = 6
 
 #: 形状最適化だけを守るテスト。開発も製品での公開も凍結中なので、既定の実行では集めない(docs/STABLE.md「安定版で出さない機能」)。
 FROZEN_TOPOPT = Path(__file__).resolve().parent / "topopt"
@@ -32,21 +32,6 @@ def pytest_xdist_auto_num_workers(config):
 
 def pytest_addoption(parser):
     parser.addoption("--topopt", action="store_true", help="凍結中の形状最適化のテスト(tests/topopt/)も集める")
-    parser.addoption("--related-selection", help="tools/related_tests.py が選んだテストの一覧(JSON)。それ以外を外す")
-
-
-def pytest_configure(config):
-    """各テストが実行した関数を毎回記録する(tools/related_tests.py が選ぶのに使う。記録しても時間は変わらない)。"""
-    from deps_recorder import RecordingPlugin
-
-    config.pluginmanager.register(RecordingPlugin(config), "duocad-record-deps")
-
-
-def pytest_collection_modifyitems(config, items):
-    if config.getoption("related_selection"):
-        from deps_recorder import keep_selected
-
-        keep_selected(config, items)
 
 
 def pytest_report_header(config):

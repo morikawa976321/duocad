@@ -37,7 +37,7 @@ testpaths = ["tests"]
 # これが無いと `python -m pytest`（CWDがsys.pathに入る）でしか走らず、素の `pytest` では
 # `ModuleNotFoundError: No module named 'duocad'` で収集エラーになる（実測）。
 pythonpath = ["."]
-# 全件は4ワーカーで並べ、ファイルやテストを名指ししたときは直列(`pytest_xdist_auto_num_workers`)。
+# 全件は6ワーカーで並べ、ファイルやテストを名指ししたときは直列(`pytest_xdist_auto_num_workers`)。
 # worksteal は、重いテストが1つのワーカーに偏って最後に1本だけ走り続けるのを避ける(4本で 2分23秒 → 1分48秒。2026-10-24 実測)。
 addopts = "-n auto --dist worksteal"
 
