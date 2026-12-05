@@ -1335,8 +1335,8 @@ def _column(face: TopoDS_Shape, height: float, concave: bool) -> TopoDS_Shape:
     face = BRepBuilderAPI_Copy(face, True, False).Shape()
     surface = BRepAdaptor_Surface(TopoDS.Face_s(face))
     if surface.GetType() == GeomAbs_SurfaceType.GeomAbs_Plane:
-        direction = gp_Vec(surface.Plane().Axis().Direction())
-        if (face.Orientation() == TopAbs_REVERSED) == concave:
+        direction = outward_plane(face)[0]
+        if not concave:
             direction.Reverse()
         # 外部の罠: 統合(UnifySameDomain)は軸が逆向きの円柱を同じ面と見なさない。円の辺から押し出した円柱面の軸の
         # 向きは押し出す向きで決まり、スケッチの押し出しで作った円板の壁と揃うのはこの向き(面から外へ)。
