@@ -165,15 +165,22 @@ def _face_pairs(edge_map, edge_faces, radius_of: Dict[int, float], chains) -> Li
     restored = set()
     for chain in set(chains.values()):
         siblings = [(edge_map.FindKey(member), *pairs[member]) for member in chain]
+        found_for: Dict[int, Tuple[TopoDS_Shape, TopoDS_Shape]] = {}
         for index in chain:
             edge = edge_map.FindKey(index)
             others = [sibling for sibling in siblings if not sibling[0].IsSame(edge)]
             for kept, cut_by in (pairs[index], pairs[index][::-1]):
                 found = original_face(cut_by, kept, edge, others, edge_faces)
                 if found is not None:
-                    pairs[index] = (kept, found)
-                    restored.add(index)
+                    found_for[index] = (kept, found)
                     break
+        # 置き換え先は、元の2面のまま残る辺がある組に限る。角丸が2つだけの縁では2つの角が互いを元の面と読み、
+        # 入れ替わった組には両面の間の辺が1本も残らない。
+        own = [pairs[member] for member in chain if member not in found_for]
+        for index, pair in found_for.items():
+            if any(_same_supports(pair, kept_pair, edge_faces) for kept_pair in own):
+                pairs[index] = pair
+                restored.add(index)
 
     groups: List[Tuple[TopoDS_Shape, TopoDS_Shape, float, List[int]]] = []
     for index in sorted(radius_of, key=lambda number: (number in restored, number)):
@@ -183,15 +190,20 @@ def _face_pairs(edge_map, edge_faces, radius_of: Dict[int, float], chains) -> Li
             if BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType() not in EXTENDABLE:
                 raise Unsupported(f"edge {index} borders a surface that cannot be extended")
         for one, two, size, members in groups:
-            if size == radius and (
-                (joined(one, first, edge_faces) and joined(two, second, edge_faces))
-                or (joined(one, second, edge_faces) and joined(two, first, edge_faces))
-            ):
+            if size == radius and _same_supports((one, two), (first, second), edge_faces):
                 members.append(index)
                 break
         else:
             groups.append((first, second, radius, [index]))
     return groups
+
+
+def _same_supports(one, other, edge_faces) -> bool:
+    """2つの面の組が、順序を問わず同じ支える面の組か(`joined`)。"""
+    (first, second), (third, fourth) = one, other
+    return (joined(first, third, edge_faces) and joined(second, fourth, edge_faces)) or (
+        joined(first, fourth, edge_faces) and joined(second, third, edge_faces)
+    )
 
 
 class _Probe(NamedTuple):
@@ -290,12 +302,13 @@ def _material(
         if rolled is not None:
             return _out_of_pockets(rolled, edges, columns), concave
 
+    spines = _edges_through(wedge, edges)
     maker = BRepFilletAPI_MakeFillet(wedge)
-    for spine in _edges_through(wedge, edges):
-        maker.Add(radius, spine)
     try:
+        for spine in spines:
+            maker.Add(radius, spine)
         maker.Build()
-    except Exception as error:  # noqa: BLE001  OCCTは例外でも失敗しうる
+    except Exception as error:  # noqa: BLE001  OCCTは例外でも失敗しうる(`Add` も投げる: `ChFi3d_Builder:only 2 faces`)
         raise Unsupported(f"the wedge could not be rounded: {error}") from error
     if not maker.IsDone():
         raise Unsupported("the wedge could not be rounded")

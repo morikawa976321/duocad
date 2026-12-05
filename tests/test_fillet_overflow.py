@@ -1292,3 +1292,116 @@ def test_a_split_end_face_is_followed_along_its_whole_boundary():
     expected = _corner_cut_off(shape, 5.0, 2.0)
     assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(expected), abs=1e-4)
 
+
+
+def _rounded_end_prism(x0, y0, z0, x1, y1, z1, corner: float):
+    """y=y1 側の縦の2辺だけを半径 `corner` で丸めた角柱。"""
+    box = _box(x0, y0, z0, x1, y1, z1)
+    maker = BRepFilletAPI_MakeFillet(box)
+    for x in (x0, x1):
+        maker.Add(corner, TopoDS.Edge_s(_brep_topology.edge_of(box, _edge_between(box, (x, y1, z0), (x, y1, z1)))))
+    maker.Build()
+    return maker.Shape()
+
+
+@pytest.mark.parametrize("kind", ["notch", "boss"])
+def test_two_rounded_corners_of_an_outline_are_not_taken_for_previous_roundings(kind):
+    """落ちたら: 角丸が2つある縁(切り欠き・出っ張り)の角を前の丸めと取り違え、支える面を相手の角に入れ替える。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    from duocad import kernel_overflow
+
+    plate = _box(0, 0, 0, 40, 40, 5)
+    if kind == "notch":
+        shape = _boolean(BRepAlgoAPI_Cut, plate, _rounded_end_prism(10, -5, -1, 30, 30, 6, 6.0))
+        index = _edge_between(shape, (10, 0, 5), (10, 24, 5))
+    else:
+        shape = _union(plate, _rounded_end_prism(10, 5, 5, 30, 30, 15, 6.0))
+        index = _edge_between(shape, (10, 5, 5), (10, 24, 5))
+
+    absorbed = kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 1.0}).shape
+
+    assert BRepCheck_Analyzer(absorbed).IsValid()
+    assert _brep_geometry.volume(absorbed) == pytest.approx(_brep_geometry.volume(_native(shape, index, 1.0)), abs=1e-3)
+
+
+def test_an_occt_exception_while_adding_the_wedge_edge_is_a_refusal(monkeypatch):
+    """落ちたら: くさびの辺を足す所の OCCT の例外が、断りの理由ではなく生の例外のまま利用者に出る。"""
+    from duocad import kernel_overflow
+
+    class Refusing:
+        def __init__(self, shape):
+            pass
+
+        def Add(self, radius, edge):
+            raise RuntimeError("ChFi3d_Builder:only 2 faces")
+
+    monkeypatch.setattr(kernel_overflow, "BRepFilletAPI_MakeFillet", Refusing)
+    shape = _box(0, 0, 0, 20, 20, 5)
+    index = _edge_between(shape, (0, 0, 5), (0, 20, 5))
+
+    with pytest.raises(kernel_overflow.Unsupported, match="could not be rounded"):
+        kernel_overflow.absorb(shape, _brep_topology._edge_map(shape), {index: 1.0})
+
+
+def test_a_bulging_side_of_a_boss_is_not_taken_for_a_previous_rounding():
+    """落ちたら: 直接つながる R10 と R5 の側面の片方だけを元の面に置き換え、根元が丸め足りないまま断らずに返る。"""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+    from OCP.GC import GC_MakeArcOfCircle
+
+    def at(x, y):
+        return gp_Pnt(x, y, 5.0)
+
+    def arc(start, middle, end):
+        return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(start, middle, end).Value()).Edge()
+
+    s = math.sqrt(0.5)
+    outline = BRepBuilderAPI_MakeWire()
+    for edge in (
+        BRepBuilderAPI_MakeEdge(at(-10, -10), at(0, -10)).Edge(),
+        arc(at(0, -10), at(10 * s, -10 * s), at(10, 0)),
+        arc(at(10, 0), at(5 + 5 * s, 5 * s), at(5, 5)),
+        BRepBuilderAPI_MakeEdge(at(5, 5), at(-10, 5)).Edge(),
+        BRepBuilderAPI_MakeEdge(at(-10, 5), at(-10, -10)).Edge(),
+    ):
+        outline.Add(edge)
+    boss = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(outline.Wire()).Face(), gp_Vec(0, 0, 10)).Shape()
+    shape = _union(_box(-30, -30, 0, 30, 30, 5), boss)
+    root = _edge_between(shape, (-10, -10, 5), (0, -10, 5))
+    far = _edge_between(shape, (-30, -30, 5), (-30, 30, 5))  # 板厚を越える半径で、丸め全体が吸収へ回る
+
+    together = kernel.fillet_edges(shape, {root: 1.0, far: 7.0})
+
+    root_alone = kernel.fillet_edges(shape, {root: 1.0})
+    far_alone = kernel.fillet_edges(shape, {far: 7.0})
+    expected = root_alone["volume_after"] + far_alone["volume_after"] - _brep_geometry.volume(shape)
+    assert together["volume_after"] == pytest.approx(expected, abs=1e-2)
+
+
+def test_a_substitution_that_leaves_no_edge_between_the_two_supports_is_not_made(monkeypatch):
+    """落ちたら: 角の面どうしが互いを元の面と読んだとき、両面の間の辺が無い組ができる。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    from duocad import kernel_overflow
+    from duocad.kernel_chains import BlendChains
+
+    shape = _boolean(BRepAlgoAPI_Cut, _box(0, 0, 0, 40, 40, 5), _rounded_end_prism(10, -5, -1, 30, 30, 6, 6.0))
+    index = _edge_between(shape, (10, 0, 5), (10, 24, 5))
+    edge_map = _brep_topology._edge_map(shape)
+    edge_faces = _brep_topology._face_edit_edge_faces(shape)
+    chains = BlendChains(shape).of([index])
+
+    def swap_the_corners(cut_by, kept, along, siblings, faces):
+        if BRepAdaptor_Surface(TopoDS.Face_s(cut_by)).GetType() != GeomAbs_Cylinder:
+            return None
+        return next(
+            face for _, first, second in siblings for face in (first, second)
+            if BRepAdaptor_Surface(TopoDS.Face_s(face)).GetType() == GeomAbs_Cylinder and not face.IsSame(cut_by)
+        )
+
+    monkeypatch.setattr(kernel_overflow, "original_face", swap_the_corners)
+    groups = kernel_overflow._face_pairs(edge_map, edge_faces, {member: 1.0 for member in chains[index]}, chains)
+
+    for first, second, _, members in groups:
+        faces = list(_brep_topology.listed(edge_faces.FindFromKey(edge_map.FindKey(members[0]))))
+        assert all(any(face.IsSame(other) for other in faces) for face in (first, second))
