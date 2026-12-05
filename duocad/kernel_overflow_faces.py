@@ -1,5 +1,5 @@
 """はみ出しの吸収(`kernel_overflow`)が見る、本体の面どうしの関係: 同じ平面の続き、立ち上がる隣の面、別の形の中の空き(カップの
-内側)、前の丸めが切った元の面。どれも本体を読むだけで、肉は作らない。"""
+内側)、前の丸めが切った元の面、丸めの届く距離より狭い支える面。どれも本体を読むだけで、肉は作らない。"""
 from __future__ import annotations
 
 import math
@@ -16,10 +16,11 @@ from OCP.BRepTools import BRepTools
 from OCP.Bnd import Bnd_Box
 from OCP.ChFi3d import ChFi3d
 from OCP.ChFiDS import ChFiDS_TypeOfConcavity
-from OCP.GeomAbs import GeomAbs_SurfaceType
+from OCP.GeomAbs import GeomAbs_CurveType, GeomAbs_SurfaceType
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCP.ShapeAnalysis import ShapeAnalysis_FreeBounds
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX, TopAbs_WIRE
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopTools import TopTools_HSequenceOfShape
@@ -133,6 +134,174 @@ def rising(edge, face: TopoDS_Shape, neighbour) -> Optional[bool]:
     if kind == ChFiDS_TypeOfConcavity.ChFiDS_Convex:
         return False
     return rises_beside(edge, face, TopoDS.Face_s(neighbour))
+
+
+def without_footprints(face: TopoDS_Shape, edge_faces) -> TopoDS_Shape:
+    """面の内側の輪のうち、別の形が立っている足元(隣の面と凹で接する輪)を外した面。本当の穴の輪は残す。
+    残す輪だけを、同じ曲面・同じ位置の空の面へ入れ直す(辺の pcurve をそのまま使える)。"""
+    wires = _brep_topology.indexed_map(face, TopAbs_WIRE)
+    if wires.Extent() <= 1:
+        return face
+    outer = BRepTools.OuterWire_s(TopoDS.Face_s(face))
+    filled = TopoDS.Face_s(face.EmptyCopied())
+    builder = BRep_Builder()
+    for number in range(1, wires.Extent() + 1):
+        wire = wires.FindKey(number)
+        if wire.IsSame(outer) or not _is_footprint(wire, face, edge_faces):
+            builder.Add(filled, wire)
+    return filled
+
+
+def _is_footprint(wire: TopoDS_Shape, face: TopoDS_Shape, edge_faces) -> bool:
+    """内側の輪の上に別の形が立っているか(穴でなく足元か)。輪の最初の辺で見る。
+
+    鋭い辺は凹凸で決める(凹なら足元、凸なら穴)。接線で続く辺(根元を先に丸めた柱の足元、入口を丸めた穴)は凹凸が
+    出ないので、辺から向こうの面の中へ少し進んだ点が `face` の外側(空気の側)にあるかで決める。
+    凹凸だけで決めると、根元を丸めた柱の足元を穴と見なして柱の脇に幅 0.05 の溝を残した。向こうの面全体の重心で決めると、
+    板から立ち上がって板の裏へ回り込むトーラスの足元を穴と見なした(どちらも Codex レビューの反例)。
+    """
+    edges = _brep_topology.indexed_map(wire, TopAbs_EDGE)
+    for number in range(1, edges.Extent() + 1):
+        edge = TopoDS.Edge_s(edges.FindKey(number))
+        if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+            continue
+        neighbours = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
+        if not neighbours:
+            return False
+        return rising(edge, face, neighbours[0])
+    return False
+
+
+# --------------------------------------------------------------------------------------
+# 丸めの届く距離より狭い支える面(docs/FILLET_OVERFLOW.md「届く距離より狭い支える面」)
+# --------------------------------------------------------------------------------------
+#: 辺1本あたり、支える面の幅を測る点の数(辺を等分した区間の中点)。
+_WIDTH_SAMPLES = 48
+#: 幅が届く距離にこれだけ足りなくても通し、細い所が辺に沿ってこれ以下しかない辺も通す[mm](0.01mm 以内は指示どおりとみなす)。
+_WIDTH_SLACK = 0.01
+
+
+class ShortSupport(NamedTuple):
+    """支える面が、丸めの届く距離の手前で、次の面がなめらかに続く縁に終わる所(辺の中でいちばん狭い点)。"""
+
+    width: float  # 辺から縁まで[mm]
+    reach: float  # 丸めが辺から届く距離[mm]
+    fitting: float  # この幅に収まる半径の上限[mm]
+    point: gp_Pnt  # 辺の上の点
+
+
+def short_support(edge, face: TopoDS_Shape, other: TopoDS_Shape, rounded: list, edge_faces, radius: float) -> Optional[ShortSupport]:
+    """辺 `edge` の脇の面 `face` を辺に直角にたどり、半径 `radius` の丸めが触れる点より手前で、接線か浅い折れ目
+    (`NEAR_TANGENT` 未満)で次の面へ続く縁に終わる所を探す。`other` は反対側の支える面、`rounded` は一緒に丸める辺
+    (縁に数えない)。鋭い縁で終わる面(本当のはみ出し)と、無い場合は None。
+    """
+    boundary = []
+    members = coplanar_region(face, edge_faces)
+    for member in members:
+        edges = _brep_topology.indexed_map(without_footprints(member, edge_faces), TopAbs_EDGE)
+        for number in range(1, edges.Extent() + 1):
+            candidate = TopoDS.Edge_s(edges.FindKey(number))
+            if BRep_Tool.Degenerated_s(candidate) or not edge_faces.Contains(candidate):
+                continue
+            if any(candidate.IsSame(known) for known in rounded):
+                continue
+            beyond = [
+                found for found in _brep_topology.listed(edge_faces.FindFromKey(candidate))
+                if not any(found.IsSame(known) for known in members)
+            ]
+            if beyond:  # 同じ平面の続きや周期面の継ぎ目は縁ではない
+                box = Bnd_Box()
+                BRepBndLib.Add_s(candidate, box)
+                boundary.append((BRepAdaptor_Curve(candidate), box, member, beyond[0]))
+    if not boundary:
+        return None
+
+    curve = BRepAdaptor_Curve(edge)
+    first, last = curve.FirstParameter(), curve.LastParameter()
+    narrow: List[ShortSupport] = []
+    for sample in range(_WIDTH_SAMPLES):
+        point, derivative = gp_Pnt(), gp_Vec()
+        curve.D1(first + (last - first) * (sample + 0.5) / _WIDTH_SAMPLES, point, derivative)
+        normals = _brep_geometry.outward_normal(face, point), _brep_geometry.outward_normal(other, point)
+        if None in normals or derivative.Magnitude() < 1.0e-12:
+            continue
+        tangent = derivative.Normalized()
+        inward = _into(face, edge, normals[0], tangent)
+        if inward is None:
+            continue
+        half = math.tan(min(normals[0].Angle(normals[1]), math.pi - 0.05) / 2.0)
+        reach = radius * half
+        around = Bnd_Box()
+        around.Add(point)
+        around.Enlarge(reach)
+        ahead = []
+        for line, box, member, beyond in boundary:
+            if around.IsOut(box):
+                continue
+            for crossing in _crossings(line, point, tangent):
+                step = gp_Vec(point, crossing)
+                if 1.0e-6 < step.Magnitude() <= reach and step.Dot(inward) > 0.0:
+                    ahead.append((step.Magnitude(), crossing, member, beyond))
+        if not ahead:
+            continue
+        width = min(item[0] for item in ahead)
+        if width >= reach - _WIDTH_SLACK:
+            continue
+        if all(_continues(member, beyond, at) for distance, at, member, beyond in ahead if distance <= width + 1.0e-6):
+            narrow.append(ShortSupport(width, reach, width / half, point))
+    if len(narrow) * _brep_geometry._overflow_edge_length(edge) / _WIDTH_SAMPLES <= _WIDTH_SLACK:
+        return None
+    least = min(found.width for found in narrow)
+    narrowest = [found for found in narrow if found.width <= least + 1.0e-6]
+    return narrowest[len(narrowest) // 2]
+
+
+def _into(face: TopoDS_Shape, edge, normal: gp_Vec, tangent: gp_Vec) -> Optional[gp_Vec]:
+    """辺の上の点から、辺に直角に `face` の中へ向かう単位ベクトル。"""
+    explorer = TopExp_Explorer(face, TopAbs_EDGE)
+    while explorer.More():
+        found = explorer.Current()
+        if found.IsSame(edge):
+            # 外部の罠: 面を辿って得た辺の向きは面の向きを合成済みで、外向き法線 × その向きの接線が面の内側になる。
+            along = tangent.Reversed() if found.Orientation() == TopAbs_REVERSED else tangent
+            inward = normal.Crossed(along)
+            return inward.Normalized() if inward.Magnitude() > 1.0e-12 else None
+        explorer.Next()
+    return None
+
+
+def _crossings(curve, point: gp_Pnt, tangent: gp_Vec):
+    """曲線が、`point` を通り `tangent` に直角な平面を横切る点。"""
+    first, last = curve.FirstParameter(), curve.LastParameter()
+
+    def side(parameter: float) -> float:
+        return gp_Vec(point, curve.Value(parameter)).Dot(tangent)
+
+    steps = 1 if curve.GetType() == GeomAbs_CurveType.GeomAbs_Line else 32
+    previous, before = first, side(first)
+    for step in range(1, steps + 1):
+        current = first + (last - first) * step / steps
+        after = side(current)
+        if before * after <= 0.0 and before != after:
+            low, high, at_low = previous, current, before
+            if steps == 1:
+                yield curve.Value(low + (high - low) * at_low / (at_low - after))
+            else:
+                for _ in range(40):
+                    middle = 0.5 * (low + high)
+                    value = side(middle)
+                    if at_low * value <= 0.0:
+                        high = middle
+                    else:
+                        low, at_low = middle, value
+                yield curve.Value(0.5 * (low + high))
+        previous, before = current, after
+
+
+def _continues(face: TopoDS_Shape, beyond: TopoDS_Shape, at: gp_Pnt) -> bool:
+    """`at` で、`face` の先の面 `beyond` が接線か浅い折れ目(`NEAR_TANGENT` 未満)で続くか。"""
+    normals = _brep_geometry.outward_normal(face, at), _brep_geometry.outward_normal(beyond, at)
+    return None not in normals and normals[0].Angle(normals[1]) < NEAR_TANGENT
 
 
 # --------------------------------------------------------------------------------------

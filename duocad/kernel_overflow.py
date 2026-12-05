@@ -16,7 +16,8 @@ Fusion 360 はどちらも、支える2面だけで丸めた面をはみ出し�
 
 **対応する形だけを引き受け、それ以外は `Unsupported` で断る**(呼び出し側は OCCT の結果か元の失敗へ戻る):
 両側の面が延長できる曲面(平面・円柱・円錐・球・トーラス・直線押し出し面)、選んだ辺の連なりどうしが頂点を共有しない
-(角の頂点の丸めはしない。辺ごとの肉の和では Fusion の角にならない)、1本の連なりの中で半径が1つ。
+(角の頂点の丸めはしない。辺ごとの肉の和では Fusion の角にならない)、1本の連なりの中で半径が1つ、
+支える面が丸めの届く距離より狭いまま先がなめらかに続く所が無い(肉を柱で切るので丸め足りなくなる)。
 """
 from __future__ import annotations
 
@@ -48,7 +49,6 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeSphere,
     BRepPrimAPI_MakeTorus,
 )
-from OCP.BRepTools import BRepTools
 from OCP.Bnd import Bnd_Box
 from OCP.ChFi3d import ChFi3d
 from OCP.ChFiDS import ChFiDS_TypeOfConcavity
@@ -62,7 +62,7 @@ from OCP.GeomFill import GeomFill_Trihedron
 from OCP.GProp import GProp_GProps
 from OCP.TColStd import TColStd_HArray1OfBoolean
 from OCP.TColgp import TColgp_Array1OfVec, TColgp_HArray1OfPnt
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_ON, TopAbs_OUT, TopAbs_REVERSED, TopAbs_VERTEX, TopAbs_WIRE
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_ON, TopAbs_OUT, TopAbs_REVERSED, TopAbs_VERTEX
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_ListOfShape
@@ -70,7 +70,16 @@ from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 
 from .kernel_chains import BlendChains
 from .kernel_overflow_ends import chain_ends, end_limits, end_lines, fit_to_ends, overreach
-from .kernel_overflow_faces import EXTENDABLE, coplanar_region, joined, original_face, outward_plane, pockets, rising
+from .kernel_overflow_faces import (
+    EXTENDABLE,
+    coplanar_region,
+    joined,
+    original_face,
+    outward_plane,
+    pockets,
+    short_support,
+    without_footprints,
+)
 
 from . import (
     brep_checks as _brep_checks,
@@ -109,10 +118,12 @@ def absorb(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Absorbed:
 
     # 安い検査(凹凸・球が入るか)を全部の組で先に済ませる: 断る形で重い箱の分割まで進むと、断るだけで 5 秒かかった
     # (PC ケースの部品で半径 12、球が入らない辺)。
+    pairs = _face_pairs(edge_map, edge_faces, radius_of, chains)
     groups = [
         (_probe([edge_map.FindKey(i) for i in members], first, second, radius), [edge_map.FindKey(i) for i in members], first, second, radius)
-        for first, second, radius, members in _face_pairs(edge_map, edge_faces, radius_of, chains)
+        for first, second, radius, members in pairs
     ]
+    _refuse_short_supports(edge_map, edge_faces, pairs)
     columns = _Columns(shape, edge_faces)
     ends = chain_ends(shape, edge_map, radius_of)
     pieces = [_material(probe, edges, first, second, radius, columns, ends) for probe, edges, first, second, radius in groups]
@@ -146,6 +157,32 @@ def _refuse_corners(shape: TopoDS_Shape, edge_map, chains: set) -> None:
                 key = vertex_map.FindIndex(vertex)
                 if key and owner.setdefault(key, chain) != chain:
                     raise Unsupported(f"edge chains {sorted(owner[key])} and {sorted(chain)} meet at a corner")
+
+
+def _refuse_short_supports(edge_map, edge_faces, pairs) -> None:
+    """支える面が丸めの届く距離より狭く、その先がなめらかに続く所があれば断る(`kernel_overflow_faces.short_support`)。
+    肉は支える面の柱で切るので、そのまま作ると丸め足りない形が成功扱いで返る。"""
+    found = []
+    for first, second, radius, members in pairs:
+        edges = [TopoDS.Edge_s(edge_map.FindKey(i)) for i in members]
+        for index, edge in zip(members, edges):
+            for face in _brep_topology.listed(edge_faces.FindFromKey(edge)):
+                # 支える面を元の面へ置き換えた辺(`original_face`)の、辺に接する前の丸めの面は支える面ではないので見ない。
+                across = [other for support, other in ((first, second), (second, first)) if joined(support, face, edge_faces)]
+                short = short_support(edge, face, across[0], edges, edge_faces, radius) if across else None
+                if short is not None:
+                    found.append((short, index, radius))
+    if not found:
+        return
+    short, index, radius = min(found, key=lambda item: item[0].width)
+    others = sorted({number for _, number, _ in found} - {index})
+    also = f"(辺 {', '.join(map(str, others))} の脇にも同じ帯がある)" if others else ""
+    x, y, z = short.point.Coord()
+    raise Unsupported(
+        f"辺 {index} の脇の支える面が ({x:.2f}, {y:.2f}, {z:.2f}) の所で幅 {short.width:.3g} mm しかなく、その先がなめらかに続く"
+        f"{also}。半径 {radius:g} の丸めは辺から {short.reach:.3g} mm まで届くので、この帯の端で切れて丸め足りなくなる。"
+        f"帯を無くすか幅を {short.reach:.3g} mm 以上にするか、半径を {short.fitting:.3g} mm より小さくする"
+    )
 
 
 def _face_pairs(edge_map, edge_faces, radius_of: Dict[int, float], chains) -> List[Tuple[TopoDS_Shape, TopoDS_Shape, float, List[int]]]:
@@ -507,7 +544,7 @@ class _Support:
         self.surface = surface.BasisSurface() if isinstance(surface, Geom_RectangularTrimmedSurface) else surface
         self.flip = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
         edge_faces = columns.edge_faces
-        self.filled = [_without_footprints(member, edge_faces) for member in coplanar_region(face, edge_faces)]
+        self.filled = [without_footprints(member, edge_faces) for member in coplanar_region(face, edge_faces)]
         seen: Dict[int, list] = {}
         for member in self.filled:
             member_edges = _brep_topology.indexed_map(member, TopAbs_EDGE)
@@ -1281,47 +1318,11 @@ class _Columns:
 
 def _region_column(face: TopoDS_Shape, edge_faces, height: float, concave: bool) -> TopoDS_Shape:
     """`face` と同じ平面に続く面すべての柱を合わせた立体(足元は塞ぐ)。"""
-    columns = [_column(_without_footprints(member, edge_faces), height, concave) for member in coplanar_region(face, edge_faces)]
+    columns = [_column(without_footprints(member, edge_faces), height, concave) for member in coplanar_region(face, edge_faces)]
     combined = columns[0]
     for other in columns[1:]:
         combined = _boolean("fuse", combined, other).Shape()
     return combined
-
-
-def _without_footprints(face: TopoDS_Shape, edge_faces) -> TopoDS_Shape:
-    """面の内側の輪のうち、別の形が立っている足元(隣の面と凹で接する輪)を外した面。本当の穴の輪は残す。
-    残す輪だけを、同じ曲面・同じ位置の空の面へ入れ直す(辺の pcurve をそのまま使える)。"""
-    wires = _brep_topology.indexed_map(face, TopAbs_WIRE)
-    if wires.Extent() <= 1:
-        return face
-    outer = BRepTools.OuterWire_s(TopoDS.Face_s(face))
-    filled = TopoDS.Face_s(face.EmptyCopied())
-    builder = BRep_Builder()
-    for number in range(1, wires.Extent() + 1):
-        wire = wires.FindKey(number)
-        if wire.IsSame(outer) or not _is_footprint(wire, face, edge_faces):
-            builder.Add(filled, wire)
-    return filled
-
-
-def _is_footprint(wire: TopoDS_Shape, face: TopoDS_Shape, edge_faces) -> bool:
-    """内側の輪の上に別の形が立っているか(穴でなく足元か)。輪の最初の辺で見る。
-
-    鋭い辺は凹凸で決める(凹なら足元、凸なら穴)。接線で続く辺(根元を先に丸めた柱の足元、入口を丸めた穴)は凹凸が
-    出ないので、辺から向こうの面の中へ少し進んだ点が `face` の外側(空気の側)にあるかで決める。
-    凹凸だけで決めると、根元を丸めた柱の足元を穴と見なして柱の脇に幅 0.05 の溝を残した。向こうの面全体の重心で決めると、
-    板から立ち上がって板の裏へ回り込むトーラスの足元を穴と見なした(どちらも Codex レビューの反例)。
-    """
-    edges = _brep_topology.indexed_map(wire, TopAbs_EDGE)
-    for number in range(1, edges.Extent() + 1):
-        edge = TopoDS.Edge_s(edges.FindKey(number))
-        if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
-            continue
-        neighbours = [other for other in _brep_topology.listed(edge_faces.FindFromKey(edge)) if not other.IsSame(face)]
-        if not neighbours:
-            return False
-        return rising(edge, face, neighbours[0])
-    return False
 
 
 def _column(face: TopoDS_Shape, height: float, concave: bool) -> TopoDS_Shape:
