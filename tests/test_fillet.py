@@ -6,11 +6,16 @@
 """
 from __future__ import annotations
 
+import math
 import subprocess
 import sys
 
 import pytest
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism
+from OCP.gp import gp_Pnt, gp_Vec
 
 from duocad import kernel, kernel_chains, kernel_shell, query
 from duocad.paths import REPO_ROOT
@@ -385,6 +390,106 @@ def test_the_guard_still_finds_the_radius_that_consumes_the_slanted_face():
     found = kernel_chains.fillet_consumes_face(shape, edge_map, {index: 10.0})
 
     assert found is not None and found[0] == index
+
+
+def _leaning_slab(tilt: float, rest: float, notch: float | None = None):
+    """YZ 平面の多角形を X へ 10 押し出した薄い箱を、x=0・z=0 の辺で R1 に丸めた形と、前の面のいちばん長い辺の連なりの
+    1本の添字。前の面は y = tan(`tilt` 度)·z に傾き、高さは 1 + `rest`(`rest` は丸めの上に残る幅)。`notch` があれば、
+    曲がりから離れた x > 3 の高さを 1 + `notch` へ下げる。"""
+    height, lean = 1.0 + rest, math.tan(math.radians(tilt))
+    polygon = BRepBuilderAPI_MakePolygon()
+    for y, z in [(0.0, 0.0), (10.0, 0.0), (10.0, height), (lean * height, height)]:
+        polygon.Add(gp_Pnt(0.0, y, z))
+    polygon.Close()
+    shape = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire()).Face(), gp_Vec(10.0, 0.0, 0.0)).Shape()
+    if notch is not None:
+        above = BRepPrimAPI_MakeBox(gp_Pnt(3.0, -5.0, 1.0 + notch), gp_Pnt(11.0, 15.0, height + 5.0)).Shape()
+        shape = BRepAlgoAPI_Cut(shape, above).Shape()
+    (corner,) = [
+        edge["index"]
+        for edge in query.describe_edges(shape)
+        if edge["kind"] == "line" and all(abs(edge[end][0]) < 1e-6 and abs(edge[end][2]) < 1e-6 for end in ("start", "end"))
+    ]
+    shape = kernel.fillet_edges(shape, {corner: 1.0})["shape"]
+    front = [
+        edge["index"]
+        for edge in query.describe_edges(shape)
+        if all(abs(edge[end][1] - lean * edge[end][2]) < 1e-6 for end in ("start", "end"))
+    ]
+    return shape, max(set(kernel_chains.BlendChains(shape).of(front).values()), key=len)[0]
+
+
+def _folds(shape, index: int, radius: float):
+    edge_map = _brep_topology._edge_map(shape)
+    maker = BRepFilletAPI_MakeFillet(shape)
+    maker.Add(radius, _brep_topology._edge_at(edge_map, index))
+    return kernel_chains.fillet_folds_off_face(shape, edge_map, maker, {index: radius})
+
+
+#: `(傾き[度], 丸めの上に残る幅, 後の半径)`。素の `MakeFillet.Build()` が access violation でプロセスごと落ちる組(実測)。
+_FOLDING = [(1.5, 0.01, 1.0), (1.5, 0.02, 0.98), (0.5, 0.005, 1.0), (5.0, 0.02, 0.975), (-1.5, 0.05, 1.15), (1.5, 0.1, 1.1)]
+
+
+@pytest.mark.parametrize("tilt, rest, radius", _FOLDING)
+def test_the_guard_finds_a_fillet_that_folds_off_the_leaning_face(tilt, rest, radius):
+    """落ちたら: その組で OCCT の `Build()` がプロセスごと落ちる
+    (`test_a_fillet_that_folds_off_a_face_does_not_kill_the_process`)。"""
+    shape, index = _leaning_slab(tilt, rest)
+
+    found = _folds(shape, index, radius)
+
+    assert found is not None and found[0] == index
+    assert query.describe_edges(shape)[found[1] - 1]["kind"] == "other"  # 先の丸めと傾いた面の交線(楕円の弧)
+
+
+@pytest.mark.parametrize(
+    "tilt, rest, radius, notch",
+    [
+        (1.5, 0.05, 1.0, None),  # 触れる線は裏返るが、面の中に収まる
+        (1.5, 0.5, 1.1, None),
+        (-1.5, 0.05, 1.07, None),
+        (0.0, 0.01, 1.0, None),
+        (20.0, 0.4, 1.0, None),  # 裏返る点ごとの曲率半径と角度で測る
+        (1.5, 0.1, 1.0, 0.005),  # 面が足りないのは曲がりから離れた所だけ
+    ],
+)
+def test_the_guard_leaves_a_fillet_that_stays_on_the_face_to_occt(tilt, rest, radius, notch):
+    """落ちたら: OCCT がそのまま丸められる形を、事前検査が止めている。"""
+    shape, index = _leaning_slab(tilt, rest, notch)
+
+    assert _folds(shape, index, radius) is None
+    assert "used_radii" not in kernel.fillet_edges(shape, {index: radius})
+
+
+_FOLD_CHILD = """
+import sys
+sys.path.insert(0, "tests")
+from duocad import kernel
+from test_fillet import _FOLDING, _leaning_slab
+
+for tilt, rest, radius in _FOLDING:
+    shape, index = _leaning_slab(tilt, rest)
+    try:
+        kernel.fillet_edges(shape, {index: radius})
+    except ValueError as error:
+        print(tilt, rest, radius, "refused", "run off the planar face" in str(error), flush=True)
+    else:
+        print(tilt, rest, radius, "built", flush=True)
+print("survived")
+"""
+
+
+def test_a_fillet_that_folds_off_a_face_does_not_kill_the_process():
+    """傾いた面で、先の丸めの縁より大きい丸めがはみ出す形は、元の形の `MakeFillet` を呼ばずに断る(別プロセスで試す)。
+    落ちたら: プロセスごと死ぬか、断りの理由がこの検査のものでない。"""
+    done = subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", _FOLD_CHILD],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, (done.returncode, done.stdout, done.stderr[-800:])
+    lines = done.stdout.splitlines()
+    assert lines[-1] == "survived"
+    assert [line.split()[3:] for line in lines[:-1]] == [["refused", "True"]] * len(_FOLDING), done.stdout
 
 
 _CONSUME_CHILD = """

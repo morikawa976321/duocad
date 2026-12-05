@@ -10,13 +10,24 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.BRepGProp import BRepGProp_Face
 from OCP.ChFi3d import ChFi3d
-from OCP.GeomAbs import GeomAbs_C0, GeomAbs_G1, GeomAbs_SurfaceType
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_EXTERNAL, TopAbs_FACE, TopAbs_INTERNAL, TopAbs_VERTEX
+from OCP.GeomAbs import GeomAbs_C0, GeomAbs_CurveType, GeomAbs_G1, GeomAbs_SurfaceType
+from OCP.gp import gp_Pnt, gp_Vec
+from OCP.TopAbs import (
+    TopAbs_EDGE,
+    TopAbs_EXTERNAL,
+    TopAbs_FACE,
+    TopAbs_INTERNAL,
+    TopAbs_OUT,
+    TopAbs_REVERSED,
+    TopAbs_VERTEX,
+)
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Vertex
 from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
@@ -187,6 +198,96 @@ def _fillet_reach(radius: float, faces: list) -> float:
         return radius
     cosine = max(-1.0, min(1.0, sum(a * b for a, b in zip(first, second))))
     return radius * math.tan(min(math.acos(cosine), math.pi - 1.0e-6) / 2.0)
+
+
+#: 触れる線の裏返りを調べる、曲がった辺1本あたりの区間の数(両端を含めて +1 点)。
+_FOLD_SAMPLES = 16
+
+
+def fillet_folds_off_face(
+    shape: TopoDS_Shape, edge_map, maker: BRepFilletAPI_MakeFillet, radii: Dict[int, float]
+) -> Optional[Tuple[int, int]]:
+    """丸めが平面の面に触れる線が裏返り、その場で面の外へ出る連なりを探す。あれば `(選んだ辺の添字, 裏返る辺の添字)`。
+
+    辺が面の内へ曲がり(曲率の中心が面の側。曲率半径 ρ)、丸めが面の中へ使う幅 `R·tan(φ/2)` が ρ 以上の点では、触れる線が
+    裏返る。そこで辺から面の中へ `max(R, ρ)·tan(φ/2)` 進んだ点が面の外なら、OCCT の `Build()` は
+    **ネイティブの access violation でプロセスごと落ちる**か `IsDone()=False` になる(`ChFi3d_Builder::PerformSetOfKGen` の
+    null 参照。OCCT 7.9.3)。`maker` は辺を足し終えた組み立て前のもの(連なりを読むだけ)。
+
+    実測(2026-12-05。`tests/test_fillet.py` の傾いた箱の族を傾き・残る幅・半径・尺度などで振った 2,184 件): 素の `Build()` が
+    落ちた 287 件はすべてこの条件に当たり、当たった件で OCCT が正常な形を返したものは無い。裏返っても面の中に収まる件は止めない。
+    傾き 0 度は裏返る辺が円で、条件に当たっても落ちない(`IsDone()=False`)。**平面の面でだけ測る**。
+    """
+    edge_faces = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces)
+    for contour in range(1, maker.NbContours() + 1):
+        members = [maker.Edge(contour, number) for number in range(1, maker.NbEdges(contour) + 1)]
+        indices = [edge_map.FindIndex(member) for member in members]
+        chosen = [index for index in indices if index in radii]
+        if not chosen:
+            continue
+        radius = max(float(radii[index]) for index in chosen)
+        for member, index in zip(members, indices):
+            edge = TopoDS.Edge_s(member)
+            if BRep_Tool.Degenerated_s(edge) or not edge_faces.Contains(edge):
+                continue
+            curve = BRepAdaptor_Curve(edge)
+            ancestors = edge_faces.FindFromKey(edge)
+            if curve.GetType() == GeomAbs_CurveType.GeomAbs_Line or ancestors.Extent() != 2:
+                continue
+            first, second = TopoDS.Face_s(ancestors.First()), TopoDS.Face_s(ancestors.Last())
+            for face, other in ((first, second), (second, first)):
+                if BRepAdaptor_Surface(face).GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
+                    continue
+                if _folds_off(edge, curve, face, other, radius):
+                    return chosen[0], index
+    return None
+
+
+def _folds_off(edge, curve: BRepAdaptor_Curve, face, other, radius: float) -> bool:
+    """辺の標本点で、`face` に触れる線が裏返ったうえ面の外へ出るか(`fillet_folds_off_face` の条件)。"""
+    explorer = TopExp_Explorer(face, TopAbs_EDGE)
+    while explorer.More() and not explorer.Current().IsSame(edge):
+        explorer.Next()
+    if not explorer.More():
+        return False
+    # 面の材料は、外から見て辺の向きの左側(外向き法線 × 接線)
+    side = -1.0 if explorer.Current().Orientation() == TopAbs_REVERSED else 1.0
+    start, end = curve.FirstParameter(), curve.LastParameter()
+    for step in range(_FOLD_SAMPLES + 1):
+        parameter = start + (end - start) * step / _FOLD_SAMPLES
+        point, velocity, acceleration = gp_Pnt(), gp_Vec(), gp_Vec()
+        curve.D2(parameter, point, velocity, acceleration)
+        speed = velocity.Magnitude()
+        if speed <= _COINCIDENT:
+            continue
+        normal = _normal_at(face, edge, parameter)
+        if normal is None:
+            continue
+        inward = normal.Crossed(velocity) * (side / speed)
+        curvature = acceleration.Dot(inward) / (speed * speed)  # 面の内へ曲がる向きが正
+        if curvature <= 0.0:
+            continue
+        theirs = _normal_at(other, edge, parameter)
+        if theirs is None:
+            continue
+        cosine = max(-1.0, min(1.0, normal.Dot(theirs)))
+        factor = math.tan(min(math.acos(cosine), math.pi - 1.0e-6) / 2.0)
+        if radius * factor * curvature < 1.0:
+            continue
+        need = max(radius, 1.0 / curvature) * factor - _COINCIDENT
+        reached = gp_Pnt(point.XYZ() + inward.XYZ() * need)
+        if BRepClass_FaceClassifier(face, reached, _COINCIDENT).State() == TopAbs_OUT:
+            return True
+    return False
+
+
+def _normal_at(face, edge, parameter: float) -> Optional[gp_Vec]:
+    """辺の上の点(辺の曲線のパラメータ)での、面の外向き単位法線。法線が決まらない点(球の極など)は None。"""
+    uv = BRep_Tool.CurveOnSurface_s(edge, face, 0.0, 0.0).Value(parameter)
+    point, normal = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, normal)
+    return normal.Normalized() if normal.Magnitude() > _COINCIDENT else None
 
 
 def fillet_consumes_face(shape: TopoDS_Shape, edge_map, radii: Dict[int, float]) -> Optional[Tuple[int, int]]:

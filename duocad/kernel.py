@@ -1211,6 +1211,7 @@ def fillet_edges(shape: "TopoDS_Shape", radii: dict) -> dict:
     **薄肉では限界値ちょうどの半径が `IsDone()=False` でなく access violation になる**(`BRepPrimAPI_MakeBox` の箱を
     厚さ 2 で抜き、縁の辺を半径 2 で丸める。Python の例外にならず `except` で捕まらない)。辺から同じ平面の面の
     別の辺までの距離と半径が一致するフィレットは、元の形の `MakeFillet` を呼ばない(`kernel_chains.fillet_consumes_face`)。
+    辺の曲がりより大きい丸めが、曲がりの所で隣の平面の面をはみ出すときも呼ばない(`kernel_chains.fillet_folds_off_face`)。
     これで守れるのは実測した範囲だけで、他の形の同種の異常終了を防ぐ保証は無い。
 
     **OCCT が断るか、丸めた辺に関係の無い面まで変えたとき(別の形に当たった)は、はみ出しを吸収して作る**
@@ -1273,11 +1274,18 @@ def _fillet_at(
         maker.Add(radius, _brep_topology._edge_at(edge_map, index))
     native: Optional[dict] = None
     clash = kernel_chains.fillet_consumes_face(shape, edge_map, radii)
+    fold = None if clash is not None else kernel_chains.fillet_folds_off_face(shape, edge_map, maker, radii)
     if clash is not None:
         failure = ValueError(
             f"fillet radius {radii[clash[0]]:g} on edge {clash[0]} would consume the whole planar face next to it "
             f"(it reaches exactly as far as the face's edge {clash[1]}): 面を過不足なく食い尽くす半径は OCCT がプロセスごと"
             "落ちることがあるので、この半径ではそのまま掛けない"
+        )
+    elif fold is not None:
+        failure = ValueError(
+            f"fillet radius {radii[fold[0]]:g} on edge {fold[0]} is larger than the bend of edge {fold[1]} and would run "
+            "off the planar face next to it: 辺の曲がりより大きい丸めが、その曲がりの所で隣の平らな面をはみ出す形は OCCT が"
+            "プロセスごと落ちることがあるので、この半径ではそのまま掛けない"
         )
     else:
         try:
