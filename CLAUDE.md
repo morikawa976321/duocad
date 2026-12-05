@@ -36,6 +36,12 @@
 - **変更を実ブラウザで確かめたいときは、使い捨ての検査をリポジトリの外に書いて走らせ、コミットしない**（[docs/SMOKE_TESTING.md](docs/SMOKE_TESTING.md)「使い捨ての検査」）。
 - **常設の smoke が仕様変更で落ちたら、上の基準を満たさない項目は直さずに消す。**
 
+## pytest は関係する分だけ回す（2026-12-06 本人の依頼で導入）
+
+- **作業中に回すのは `.venv/Scripts/python.exe tools/related_tests.py`**（変えたコードを前に実行していたテストだけ。
+  選び方と拾えないものは [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)「pytest」）。コミット済みの変更は `--base <変える前の ref>`。
+- **全件（`pytest -q`）は develop → main の前の `tools/gate.ps1` で回す。** 作業中に全件を回すのは、選び方に疑いがあるときだけ。
+
 ## 本人の発言を原文で残さない（2026-11-04 本人指示）
 
 リポジトリは公開している。docs・コミットメッセージ・Issue・コードのコメントに**本人の発言を原文で引かない**
