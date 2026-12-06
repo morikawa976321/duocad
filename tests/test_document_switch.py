@@ -63,11 +63,13 @@ def test_mcp_stops_tools_after_a_switch_until_the_document_is_described_again(se
     session.new_document()
     server = McpServer(DocumentTools(session))
     call(server, "describe_document")
-    call(server, "sketch_create", {"base_plane": "XY"})
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
 
     session.new_document()
     error = call_error(server, "sketch_create", {"base_plane": "XY"})
     assert error["code"] == "document_changed"
+    # スケッチの取り出しでは解けない(短いIDは文書をまたいで重なる)。
+    assert call_error(server, "describe_document", {"sketch_id": sketch_id})["code"] == "document_changed"
     # 止めただけでは解かない: 確かめずに打ち直しても通らない。
     assert call_error(server, "sketch_create", {"base_plane": "XY"})["code"] == "document_changed"
     assert session.document.sketches == []

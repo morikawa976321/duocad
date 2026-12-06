@@ -30,8 +30,10 @@
 
 ## 呼び方の型
 
-1. `describe_document` で `body_id` / スケッチ / 図形と数値を知る（図形はスケッチごとに種類別の表 `entities.<種類>` =
-   `{cols, rows}` と件数 `by_kind`。行の先頭が `entity_id`、値の無い所は `null`）。手前の部品を隠すなら `set_visible(body_id, false)`
+1. `describe_document` で `body_id` / スケッチを知る。引数なしは目次で、スケッチは件数 `entity_count`・種類ごとの件数 `by_kind`・
+   スケッチ平面上の外接箱 `bbox` だけを返す（非表示も含む）。図形の値は `describe_document(sketch_id=..., kinds=[...])` で取る
+   （種類別の表 `entities.<種類>` = `{cols, rows}`。行の先頭が `entity_id`、値の無い所は `null`。`kinds` を省くと全種類で、
+   表が 40,000 字を超えると省いて `note` で絞り方を返す）。手前の部品を隠すなら `set_visible(body_id, false)`
    （人間の画面からも消える。**可視性は操作ログに載らないので `undo` では戻らない** —— 戻すのは `set_visible(body_id, true)`）
 2. `set_selection`（`refs` か `predicate`）→ 必要なら `measure` で確認
    - `measure` は**測るだけ**（verb ではない）。頂点・直線の辺・平らな面・スケッチの点・スケッチの線分・領域・原点の7パーツ（点・軸・平面）を2つ置くと `between.distance`
@@ -187,8 +189,8 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
   書き出しは通る）。`selection_empty` は選択が**丸ごと空**のとき、`selection_kind_mismatch` は**空ではないが要求した種別が無い**とき
   （例: フィレットを呼んだが面3枚が選ばれている）で、実際に選ばれている種別と件数を `present_kinds` で返す。
 - **人は画面で文書を切り替えられ、AIには知らせない**（issue #102）。`describe_document` は今のファイル名 `current_name` と世代
-  `generation`（開く・新規・閉じるで進む）を返す。MCP は最後に `describe_document` で見た世代を覚え、違っていれば
-  `describe_document` 以外のツールを `document_changed` で止める（解くのは `describe_document` だけ。まだ一度も見ていなければ照合しない）。
+  `generation`（開く・新規・閉じるで進む）を返す。MCP は最後に目次（`sketch_id` の無い `describe_document`）で見た世代を覚え、違っていれば
+  目次以外のツールを `document_changed` で止める（スケッチの取り出しも止める。解くのは目次だけ。まだ一度も見ていなければ照合しない）。
   **覚える場所はトランスポートごとに1つ**で、HTTP に2クライアントを繋ぐと片方の確認でもう片方も通る（`Mcp-Session-Id` 未実装。
   2本目を繋ぐときに要る）。アプリ内AIは別の仕組みで、実行中の切り替えで中断する（`docs/AI_INTEGRATION.md`）。
 - 契約は `tests/test_mcp.py` / `tests/test_mcp_verbs.py` / `tests/test_mcp_selection.py`。

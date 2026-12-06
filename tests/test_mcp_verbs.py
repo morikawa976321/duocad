@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 
-from duocad import kernel, kernel_sketch, query
+from duocad import kernel, kernel_sketch, mcp_server, query
 from duocad.catalog import COMMANDS
 from duocad.document import Body
 from duocad.entry import entry_for
@@ -741,23 +741,89 @@ def test_undo_with_nothing_to_undo_is_a_structured_failure(server: McpServer):
     assert error["code"] == "invalid_argument"
 
 
-def test_describe_document_lists_sketches_and_their_entities(empty_session: Session):
-    """`describe_document()` はボディ・スケッチの一覧。スケッチが見えないと `pattern_rectangular(entities=[...])` の引数をAIが作れない。"""
+def test_describe_document_without_arguments_is_a_table_of_contents(empty_session: Session):
+    """落ちたら: 引数なしの応答に図形の値が戻って依頼ごとの先渡しが膨らんだか、目次から件数・外接箱が消えて AI がどのスケッチを開くか決められない。"""
     server = McpServer(DocumentTools(empty_session))
     sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
-    entity_id = call(
-        server, "add_circle", {"sketch_id": sketch_id, "center": [0, 0], "diameter": 20.0}
-    )["entity_id"]
+    call(server, "add_circle", {"sketch_id": sketch_id, "center": [0, 0], "diameter": 20.0})
+    call(server, "add_line", {"sketch_id": sketch_id, "p0": [0, 0], "p1": [30, 5]})
+    empty_id = call(server, "sketch_create", {"base_plane": "XZ"})["sketch_id"]
 
-    payload = call(server, "describe_document")
+    sketches = {sketch["sketch_id"]: sketch for sketch in call(server, "describe_document")["sketches"]}
 
-    sketches = {sketch["sketch_id"]: sketch for sketch in payload["sketches"]}
-    assert sketch_id in sketches
     assert sketches[sketch_id]["plane"]["name"] == "XY"
-    assert sketches[sketch_id]["by_kind"] == {"circle": 1}
-    assert sketches[sketch_id]["entities"] == {
-        "circle": {"cols": ["entity_id", "cx", "cy", "diameter"], "rows": [[entity_id, 0, 0, 20]]}
+    assert sketches[sketch_id]["entity_count"] == 2
+    assert sketches[sketch_id]["by_kind"] == {"circle": 1, "line": 1}
+    assert sketches[sketch_id]["bbox"] == {"min": [-10, -10], "max": [30, 10]}
+    assert "entities" not in sketches[sketch_id]
+    assert sketches[empty_id]["entity_count"] == 0 and "bbox" not in sketches[empty_id]
+
+
+def test_sketch_bbox_in_contents_is_tight_for_arcs_and_beziers(empty_session: Session):
+    """落ちたら: 目次の外接箱が円弧を円全体で、ベジエを制御点で囲んでいて実際の図形より広いか、
+    領域検出の補助面の箱まで狭めていて保存済みの文書の再生が変わる(`kernel_sketch._entities_bbox_2d`)。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    call(server, "add_arc", {"sketch_id": sketch_id, "center": [0, 0], "radius": 10, "start_deg": 0, "end_deg": 90})
+    quarter = {"kind": "arc", "params": {"cx": 0.0, "cy": 0.0, "radius": 10.0, "start_deg": 0.0, "end_deg": 90.0}}
+
+    assert call(server, "describe_document")["sketches"][0]["bbox"] == {"min": [0, 0], "max": [10, 10]}
+    assert kernel_sketch._entities_bbox_2d([quarter]) == (-10, 10, -10, 10)
+    wrapped = {"cx": 0.0, "cy": 0.0, "radius": 10.0, "start_deg": 300.0, "end_deg": 60.0}
+    assert kernel_sketch.entities_extent_2d([{"kind": "arc", "params": wrapped}]) == pytest.approx((5, 10, -8.660254, 8.660254))
+    hump = {"x0": 0.0, "y0": 0.0, "cx1": 0.0, "cy1": 10.0, "cx2": 10.0, "cy2": 10.0, "x1": 10.0, "y1": 0.0}
+    assert kernel_sketch.entities_extent_2d([{"kind": "bezier", "params": hump}]) == pytest.approx((0, 10, 0, 7.5))
+
+
+def test_describe_document_with_sketch_id_returns_its_entity_tables(empty_session: Session):
+    """落ちたら: スケッチを指定しても図形の表が返らず、AI が `pattern_rectangular(entities=[...])` の ID を作れない。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    circle = call(server, "add_circle", {"sketch_id": sketch_id, "center": [0, 0], "diameter": 20.0})["entity_id"]
+    line = call(server, "add_line", {"sketch_id": sketch_id, "p0": [0, 0], "p1": [30, 5]})["entity_id"]
+
+    whole = call(server, "describe_document", {"sketch_id": sketch_id})
+    lines_only = call(server, "describe_document", {"sketch_id": sketch_id, "kinds": ["line", "arc"]})
+
+    assert whole["by_kind"] == {"circle": 1, "line": 1}
+    assert whole["entities"] == {
+        "circle": {"cols": ["entity_id", "cx", "cy", "diameter"], "rows": [[circle, 0, 0, 20]]},
+        "line": {"cols": ["entity_id", "x0", "y0", "x1", "y1"], "rows": [[line, 0, 0, 30, 5]]},
     }
+    assert lines_only["by_kind"] == {"circle": 1, "line": 1}
+    assert lines_only["entities"] == {"line": whole["entities"]["line"]}
+
+
+def test_describe_document_rejects_arguments_it_cannot_resolve(empty_session: Session):
+    """落ちたら: 誤ったスケッチID・種類名を黙って空の結果にしていて、AI が「図形が無い」と読む。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+
+    unknown_sketch = call_error(server, "describe_document", {"sketch_id": "nope"})
+    unknown_kind = call_error(server, "describe_document", {"sketch_id": sketch_id, "kinds": ["circles"]})
+    kinds_alone = call_error(server, "describe_document", {"kinds": ["line"]})
+
+    assert unknown_sketch["code"] == "not_found" and sketch_id in unknown_sketch["message"]
+    assert unknown_kind["code"] == "invalid_argument" and "circle" in unknown_kind["valid_kinds"]
+    assert kinds_alone["code"] == "invalid_argument"
+
+
+def test_sketch_tables_over_the_budget_are_withheld_until_kinds_narrow_them(
+    empty_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    """落ちたら: 大きなスケッチの表を丸ごと返していて、Claude Code では結果がファイルへ逃げて読み直しの往復が増える。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    for index in range(5):
+        call(server, "add_line", {"sketch_id": sketch_id, "p0": [index, 0], "p1": [index, 10]})
+    monkeypatch.setattr(mcp_server, "SKETCH_TABLES_MAX_CHARS", 50)
+
+    withheld = call(server, "describe_document", {"sketch_id": sketch_id})
+    narrowed = call(server, "describe_document", {"sketch_id": sketch_id, "kinds": ["line"]})
+
+    assert "entities" not in withheld and "kinds" in withheld["note"]
+    assert withheld["by_kind"] == {"line": 5}
+    assert len(narrowed["entities"]["line"]["rows"]) == 5
 
 
 def test_entity_table_keeps_values_under_their_columns_when_old_rectangles_lack_angle(empty_session: Session):
@@ -780,7 +846,7 @@ def test_entity_table_keeps_values_under_their_columns_when_old_rectangles_lack_
         server, "add_rectangle", {"sketch_id": sketch_id, "corner": [3, 4], "width": 6, "height": 7, "angle": 30}
     )["entity_id"]
 
-    described = call(server, "describe_document")["sketches"][0]
+    described = call(server, "describe_document", {"sketch_id": sketch_id})
 
     assert described["by_kind"] == {"rectangle": 2, "line": 1}
     rectangles = described["entities"]["rectangle"]
@@ -795,7 +861,7 @@ def test_numbers_returned_to_ai_are_rounded(empty_session: Session):
     sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
     call(server, "add_circle", {"sketch_id": sketch_id, "center": [0.1 + 0.2, 1 / 3], "diameter": 2.0})
 
-    circles = call(server, "describe_document")["sketches"][0]["entities"]["circle"]
+    circles = call(server, "describe_document", {"sketch_id": sketch_id})["entities"]["circle"]
 
     assert circles["rows"][0][1:] == [0.3, 0.333333333, 2]
 

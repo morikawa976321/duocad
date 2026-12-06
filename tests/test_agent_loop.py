@@ -90,11 +90,13 @@ def test_a_tool_result_is_the_same_text_the_mcp_server_hands_out():
     surface = tools()
     sketch_id = surface.call("sketch_create", {"base_plane": "XY"})["sketch_id"]
     surface.call("add_circle", {"sketch_id": sketch_id, "center": [0.1 + 0.2, 1 / 3], "diameter": 2.0})
-    provider = RecordedProvider([tool_use("describe_document", {}), spoke("見ました")])
+    provider = RecordedProvider([tool_use("describe_document", {"sketch_id": sketch_id}), spoke("見ました")])
     AgentLoop(surface, provider).run("見て")
 
     in_app = provider.requests[1]["turns"][-1].results[0].content
-    over_mcp = McpServer(surface)._handle_request("tools/call", {"name": "describe_document", "arguments": {}})
+    over_mcp = McpServer(surface)._handle_request(
+        "tools/call", {"name": "describe_document", "arguments": {"sketch_id": sketch_id}}
+    )
     assert in_app == over_mcp["content"][0]["text"]
     assert ",0.3,0.333333333,2]" in in_app
 
