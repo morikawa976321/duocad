@@ -1573,7 +1573,8 @@ MCP の確定の配信をループの外へ(中〜高)、移動の undo/redo で
 - 決めた(本人):
   - 引数なしの `describe_document` は目次にする。ボディ一覧と、スケッチごとの件数と範囲だけを返し、図形の値は載せない。
   - 図形の表は `sketch_id`(と種類を絞る `kinds`)を渡して取る。ボディ単位で絞る引数は作らない。
-  - 目次は依頼のたびに先に渡す。アプリ内AIと Claude Code で分けない(Claude Code へ渡す仕組みは次の段)。
+  - 目次はアプリ内AIへ依頼のたびに先に渡す(今の先読みの仕組みのまま)。Claude Code へ依頼ごとに渡す仕組み(`UserPromptSubmit` フック)は
+    作らない。Claude Code は目次を自分で `describe_document` で読む。
 - 細部(AIの判断):
   - 目次のスケッチは `entity_count`・`by_kind`・`bbox`(スケッチ平面の (u, v) の `min` / `max`。図形の無いスケッチには付けない)。
     非表示のボディ・スケッチも載せる(`visible` で分かる)。
