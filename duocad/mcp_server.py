@@ -62,16 +62,19 @@ from websockets.asyncio.server import serve
 from . import (
     catalog,
     kernel,
+    kernel_sketch,
     kernel_worker,
     meshbody,
     predicates,
     query,
     region,
     selection,
+    sketch,
 )
 from .net import wire
 from .channel import CHANNELS, StableUpdater, describe, hidden_features
 from .agent.loop import VersionChanged
+from .document import unknown_id_message
 from .entry import entry_for
 from .paths import REPO_ROOT
 from .session import DocumentBusy
@@ -116,6 +119,20 @@ _HOW_TO_SELECT = {
     "edge": 'select edges first: set_selection(predicate={"kind": "edge", "body": body_id, "where": [...]})',
     "face": 'select faces first: set_selection(predicate={"kind": "face", "body": body_id, "where": [...]})',
 }
+
+
+#: `describe_document(sketch_id=...)` が `kinds` 無しで返す表の上限(AI へ渡す本文の文字数)。超えたら表を省いて種類で
+#: 絞るよう返す。Claude Code は MCP の結果が 50,000 文字を超えるとファイルへ逃がし、AI はそれを読み直す往復を払う。
+#: 40,000 はその手前に置いた値で、実測から決めたものではない。
+SKETCH_TABLES_MAX_CHARS = 40_000
+
+
+def _count_by_kind(entities: list) -> dict:
+    """種類ごとの件数(種類は最初に現れた順)。"""
+    counts: dict[str, int] = {}
+    for entity in entities:
+        counts[entity.kind] = counts.get(entity.kind, 0) + 1
+    return counts
 
 
 def _entity_tables(entities: list) -> tuple[dict, dict]:
@@ -288,11 +305,23 @@ class DocumentTools:
         self,
         include_bbox: bool = False,
         include_regions: bool = False,
+        sketch_id: Optional[str] = None,
+        kinds: Optional[list] = None,
     ) -> dict:
-        """ボディ一覧とスケッチ一覧(図形はスケッチごとに種類別の表と件数 `by_kind`)。
+        """引数なしは目次: ボディ一覧と、スケッチごとの件数 `by_kind`・`entity_count`・平面上の外接箱 `bbox`
+        (図形の値は載せない)。`sketch_id` を渡すと、そのスケッチの図形を種類別の表で返す(`kinds` で種類を絞る)。
 
         `include_regions` は領域の数え上げに計算コストがあるので任意。
         """
+        if sketch_id is not None:
+            if include_bbox:
+                raise ToolError(
+                    "invalid_argument",
+                    "include_bbox はボディの境界箱なので、sketch_id と一緒には使えない(引数なしで呼ぶ)",
+                )
+            return self._describe_sketch(sketch_id, kinds, include_regions)
+        if kinds is not None:
+            raise ToolError("invalid_argument", "kinds は sketch_id と一緒に渡す(どのスケッチの図形かを決めるため)")
         document = self.session.document
         bodies = []
         for body in document.bodies:
@@ -317,15 +346,19 @@ class DocumentTools:
 
         sketches_out = []
         for sk in document.sketches:
-            by_kind, tables = _entity_tables(sk.entities)
             sketch_entry: dict[str, Any] = {
                 "sketch_id": sk.id,
                 "name": sk.name,
                 "plane": dict(sk.plane),
                 "visible": sk.visible,
-                "by_kind": by_kind,
-                "entities": tables,
+                "entity_count": len(sk.entities),
+                "by_kind": _count_by_kind(sk.entities),
             }
+            if sk.entities:
+                u_min, u_max, v_min, v_max = kernel_sketch.entities_extent_2d(
+                    [{"kind": entity.kind, "params": entity.params} for entity in sk.entities]
+                )
+                sketch_entry["bbox"] = {"min": [u_min, v_min], "max": [u_max, v_max]}
             if include_regions:
                 sketch_entry["region_count"] = len(region.regions(document, sk.id))
             sketches_out.append(sketch_entry)
@@ -351,6 +384,36 @@ class DocumentTools:
             # 作業空間(issue #153)。人が画面で起動した verb と途中の引数、編集中のスケッチ。AI が「人と一緒に進める」ときの出発点。
             **self._workspace_payload(),
         }
+
+    def _describe_sketch(self, sketch_id: str, kinds: Optional[list], include_regions: bool) -> dict:
+        """1つのスケッチの図形を種類別の表で返す(`describe_document(sketch_id=...)`)。"""
+        document = self.session.document
+        found = next((sk for sk in document.sketches if sk.id == sketch_id), None)
+        if found is None:
+            raise ToolError("not_found", unknown_id_message("sketch", sketch_id, [sk.id for sk in document.sketches]))
+        if kinds is not None:
+            unknown = [kind for kind in kinds if kind not in sketch.ENTITY_KINDS]
+            if unknown:
+                raise ToolError(
+                    "invalid_argument",
+                    f"kinds に知らない種類がある: {unknown}",
+                    valid_kinds=list(sketch.ENTITY_KINDS),
+                )
+        wanted = found.entities if kinds is None else [entity for entity in found.entities if entity.kind in kinds]
+        by_kind = _count_by_kind(found.entities)
+        _counts, tables = _entity_tables(wanted)
+        out: dict[str, Any] = {"sketch_id": found.id, "name": found.name, "by_kind": by_kind}
+        size = len(wire.ai_text(tables))
+        if kinds is None and size > SKETCH_TABLES_MAX_CHARS:
+            out["note"] = (
+                f"図形の表が大きい(約{size}文字)ので省いた。by_kind を見て、kinds で種類を絞って呼び直すこと"
+                f"(例: kinds=[{next(iter(by_kind))!r}])"
+            )
+        else:
+            out["entities"] = tables
+        if include_regions:
+            out["region_count"] = len(region.regions(document, found.id))
+        return out
 
     def set_visible(self, body_id: str, visible: bool) -> dict:
         """可視性を切り替える。**コアを経由する**(`Session.set_visible`)ので、文書の `Body.visible`
@@ -892,9 +955,10 @@ class McpServer:
         try:
             # stdout は起動時に `_claim_stdout` が fd ごと stderr へ退避済みなので、
             # ここで囲み直さない(囲んでも stderr を stderr に振り替えるだけになる)。
-            # 切り替えの後は `describe_document` 以外を止める。解くのは `describe_document` だけ(止めた時点で解くと、
-            # 確かめずに打ち直した verb が新しい文書に効く)。
-            looks = name == "describe_document"
+            # 切り替えの後は目次(`sketch_id` の無い `describe_document`)以外を止める。解くのも目次だけ(止めた時点で解くと、
+            # 確かめずに打ち直した verb が新しい文書に効く)。スケッチの取り出しも止める側: 短いID(`s1`)は文書をまたいで
+            # 重なるので、前の文書のつもりで新しい文書の図形を読む。
+            looks = name == "describe_document" and "sketch_id" not in arguments
             payload = self.tools.call(
                 name, arguments, expected_generation=None if looks else self._seen_generation
             )

@@ -384,12 +384,14 @@ COMMANDS: tuple[Command, ...] = (
         name="describe_document",
         category="query",
         description=(
-            "開いている文書のボディ一覧(body_id・名前・種別・可視性・面数・体積)と"
-            "スケッチ一覧を返す。スケッチの図形は種類ごとの表 entities.<種類> = {cols, rows} で、"
+            "引数なしで文書の目次を返す: ボディ一覧(body_id・名前・種別・可視性・面数・体積)と、"
+            "スケッチ一覧(sketch_id・名前・平面・可視性・図形数 entity_count・種類ごとの件数 by_kind・"
+            "スケッチ平面上の外接箱 bbox)。非表示のものも含む。図形の座標や寸法は載らない。"
+            "図形の値が要るときだけ sketch_id(と kinds)を渡して、そのスケッチの図形を"
+            "種類ごとの表 entities.<種類> = {cols, rows} で取る。"
             "rows の1行が図形1つ(先頭が entity_id、続く値は cols の順。値の無い所は null)。"
-            "種類ごとの件数は by_kind。set_visible や describe_shape、"
-            "pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
-            "存在するかを知るために最初に呼ぶ。"
+            "set_visible や describe_shape、pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
+            "存在するかを知るために使う。"
             "document_open が false なら人が文書を開いていない(トップ画面)ので、"
             "形を変えるツールは断られる。人に画面で新規か既存の文書を開いてもらうこと。"
         ),
@@ -408,6 +410,22 @@ COMMANDS: tuple[Command, ...] = (
                 "各スケッチの領域数(region_count)を含めるか。"
                 "押し出す前に閉領域がいくつあるか確かめたいときに true。"
                 "数え上げは計算なので既定 false",
+                required=False,
+                ws=False,
+            ),
+            Param(
+                "sketch_id",
+                "string",
+                "図形の表を取るスケッチのID。渡すと目次ではなく、そのスケッチの by_kind と図形の表 entities を返す。"
+                "表が大きすぎるときは表を省いて note を返すので、kinds で種類を絞って呼び直す",
+                required=False,
+                ws=False,
+            ),
+            Param(
+                "kinds",
+                "array",
+                "取る図形の種類の配列(例: [\"arc\"]、[\"line\", \"circle\"])。sketch_id と一緒に渡す。"
+                "省略すると全種類",
                 required=False,
                 ws=False,
             ),
@@ -1817,8 +1835,8 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "entities",
                 "array",
-                "反復する図形IDの配列。describe_document の"
-                " sketches[].entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
+                "反復する図形IDの配列。describe_document(sketch_id=...) の"
+                " entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
                 "**IDを推測して組み立てない**(存在しないIDはエラーになる)",
             ),
             Param("dx", "number", "u方向(スケッチ平面の横軸)の間隔(mm)", dimension=True),
@@ -1854,8 +1872,8 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "entities",
                 "array",
-                "反復する図形IDの配列。describe_document の"
-                " sketches[].entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
+                "反復する図形IDの配列。describe_document(sketch_id=...) の"
+                " entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
                 "**IDを推測して組み立てない**(存在しないIDはエラーになる)",
             ),
             Param("center", "array", "回転中心 [u, v]"),

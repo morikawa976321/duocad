@@ -1204,16 +1204,59 @@ def _bbox_ellipse(params: dict) -> Tuple[float, float, float, float]:
 
 
 def _bbox_arc(params: dict) -> Tuple[float, float, float, float]:
-    # 安全側: 円全体の外接箱で囲む（補助面が少し大きくなるだけ）。
+    # 円全体の外接箱で囲む。図形の範囲に狭めない(理由は `_entities_bbox_2d`。範囲は `_extent_arc`)。
     radius = float(params["radius"])
     return _bbox_around(float(params["cx"]), float(params["cy"]), radius, radius)
 
 
+def _extent_arc(params: dict) -> Tuple[float, float, float, float]:
+    """端点と、掃く範囲に入る軸方向の極(0°・90°・180°・270°)で囲む(向きと掃引は `_edges_arc` と同じ)。"""
+    cx, cy, radius = float(params["cx"]), float(params["cy"]), float(params["radius"])
+    start_deg = float(params["start_deg"])
+    sweep_deg = (float(params["end_deg"]) - start_deg) % 360.0
+    angles = [start_deg, start_deg + sweep_deg]
+    angles.extend(axis for axis in (0.0, 90.0, 180.0, 270.0) if (axis - start_deg) % 360.0 <= sweep_deg)
+    us = [cx + radius * math.cos(math.radians(angle)) for angle in angles]
+    vs = [cy + radius * math.sin(math.radians(angle)) for angle in angles]
+    return (min(us), max(us), min(vs), max(vs))
+
+
+def _bezier_extent_1d(p0: float, p1: float, p2: float, p3: float) -> Tuple[float, float]:
+    """3次ベジエの1軸の値域。端点と、導関数(2次式)の根のうち 0<t<1 にあるもの。"""
+    d0, d1, d2 = p1 - p0, p2 - p1, p3 - p2
+    a, b, c = d0 - 2.0 * d1 + d2, 2.0 * (d1 - d0), d0
+    roots: List[float] = []
+    if a == 0.0:
+        if b != 0.0:
+            roots.append(-c / b)
+    else:
+        discriminant = b * b - 4.0 * a * c
+        if discriminant >= 0.0:
+            q = -0.5 * (b + math.copysign(math.sqrt(discriminant), b))
+            roots.append(q / a)
+            if q != 0.0:
+                roots.append(c / q)
+    values = [p0, p3]
+    for t in roots:
+        if 0.0 < t < 1.0:
+            s = 1.0 - t
+            values.append(s * s * s * p0 + 3.0 * s * s * t * p1 + 3.0 * s * t * t * p2 + t * t * t * p3)
+    return min(values), max(values)
+
+
 def _bbox_bezier(params: dict) -> Tuple[float, float, float, float]:
-    """制御点の凸包で押さえる(真のbboxより広いことはあっても狭くはない。補助面の大きさにしか使わない)。"""
+    """制御点の凸包で押さえる(真のbboxより広いことはあっても狭くはない。補助面の大きさにしか使わない。狭めない: `_entities_bbox_2d`)。"""
     xs = [float(params[key_x]) for key_x, _ in BEZIER_POINT_KEYS]
     ys = [float(params[key_y]) for _, key_y in BEZIER_POINT_KEYS]
     return (min(xs), max(xs), min(ys), max(ys))
+
+
+def _extent_bezier(params: dict) -> Tuple[float, float, float, float]:
+    xs = [float(params[key_x]) for key_x, _ in BEZIER_POINT_KEYS]
+    ys = [float(params[key_y]) for _, key_y in BEZIER_POINT_KEYS]
+    u_min, u_max = _bezier_extent_1d(*xs)
+    v_min, v_max = _bezier_extent_1d(*ys)
+    return (u_min, u_max, v_min, v_max)
 
 
 def _bbox_rectangle(params: dict) -> Tuple[float, float, float, float]:
@@ -1259,15 +1302,38 @@ def _entity_edges(ax3: "gp_Ax3", entity: dict) -> List[Any]:
 
 
 def _entities_bbox_2d(entities: list) -> Tuple[float, float, float, float]:
-    """図形群の 2D バウンディングボックス (u_min, u_max, v_min, v_max)。"""
+    """領域検出の補助面に使う 2D バウンディングボックス (u_min, u_max, v_min, v_max)。円弧は円全体、ベジエは制御点まで含む。
+
+    **狭めない**: 実測で、円弧の箱を図形の範囲に狭めると、検出される領域の面積・辺数・頂点数は同じなのに、その面を押し出した
+    ボディの辺の数が変わり、保存済みの文書の再生がフィレットの辺番号の範囲外で失敗した(辺 339 を指す文書で 326 本)。
+    """
+    return _union_bbox_2d(entities, lambda kind: _kernel_entity_kind_ops(kind).bbox)
+
+
+#: 図形の範囲(`entities_extent_2d`)で、領域検出の箱と測り方が違う種類。
+_EXTENT_OVERRIDES: Dict[str, Callable[[dict], Tuple[float, float, float, float]]] = {
+    "arc": _extent_arc,
+    "bezier": _extent_bezier,
+}
+
+
+def entities_extent_2d(entities: list) -> Tuple[float, float, float, float]:
+    """図形群(`{"kind", "params"}` の並び)が実際に占める範囲 (u_min, u_max, v_min, v_max)。空なら全部 0。"""
+    return _union_bbox_2d(
+        entities, lambda kind: _EXTENT_OVERRIDES.get(kind) or _kernel_entity_kind_ops(kind).bbox
+    )
+
+
+def _union_bbox_2d(
+    entities: list, measure_of: Callable[[str], Callable[[dict], Tuple[float, float, float, float]]]
+) -> Tuple[float, float, float, float]:
     u_min = float("inf")
     u_max = float("-inf")
     v_min = float("inf")
     v_max = float("-inf")
 
     for entity in entities:
-        ops = _kernel_entity_kind_ops(entity["kind"])
-        eu_min, eu_max, ev_min, ev_max = ops.bbox(entity["params"])
+        eu_min, eu_max, ev_min, ev_max = measure_of(entity["kind"])(entity["params"])
         u_min = min(u_min, eu_min)
         u_max = max(u_max, eu_max)
         v_min = min(v_min, ev_min)
