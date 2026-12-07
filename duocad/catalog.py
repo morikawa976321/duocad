@@ -371,7 +371,9 @@ PREDICATE_HELP = (
     '"entity" はスケッチの図形で、body の代わりに "sketch": sketch_id で絞る(省略すると見えているスケッチ全部)。'
     'where は全条件のAND。省略はできず、条件なし(その種別の全部)は "where": [] と書く。'
     "ORと「〜以外」は modify_selection の add_predicate / remove_predicate で書く"
-    '(例: 平面 Z=c に乗らない辺は、"where": [] で辺を全部選んでから remove_predicate で within Z・min=max=c を外す)。'
+    '(例: 平面 Z=c に乗らない辺は、set_selection の predicate {"kind": "edge", "where": []} で辺を全部選んでから、'
+    'modify_selection の remove_predicate {"kind": "edge", "where": [{"op": "within", "axis": "Z", "min": c, "max": c}]} で外す。'
+    "remove_predicate にも kind と where が要る)。"
     '面・辺・図形に共通: {"op": "within", "axis": "X"|"Y"|"Z", "min": 数, "max": 数}'
     "(その軸の範囲が min〜max に収まる。端を含む。片方は省ける。図形は X・Y だけでスケッチの座標)。"
     '面の条件: {"op": "normal_dot_gt", "axis": "X"|"Y"|"Z"|[x,y,z], "value": 数}'

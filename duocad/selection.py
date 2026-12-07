@@ -161,7 +161,11 @@ def set_selection(
     `measure` の合計が二重に数えられ、`toggle_selection` が1回で両方外す)。
     """
     if (refs is None) == (predicate is None):
-        raise ValueError("set_selection needs exactly one of refs or predicate")
+        # 実測(2026-12-07、Qwen4): 参照と述語を1回で混ぜようとして2回断られた。混ぜ方を返す。
+        raise ValueError(
+            "set_selection needs exactly one of refs or predicate "
+            "(to combine them, set one here and add the other with modify_selection add / add_predicate)"
+        )
 
     if refs is not None:
         items = _unique_refs(_coerce_refs(doc, expand_grouped_refs(refs)))
