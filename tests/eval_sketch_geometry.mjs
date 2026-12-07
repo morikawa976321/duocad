@@ -17,6 +17,7 @@ import {
   ellipseFromPoints,
   lineFromPoints,
   rectFromPoints,
+  centerRectFromPoints,
 } from '../web/src/commands/sketchGeometry.ts'
 
 function close(actual, expected, what) {
@@ -104,6 +105,20 @@ function close(actual, expected, what) {
   close(half.height, 25, '幅だけ打ったときの高さ')
 
   assert.equal(rectFromPoints([0, 0], [0, 5], undefined, undefined), null, '幅0の長方形は作れない')
+
+  // 傾けた長方形は2点目を傾けた軸の向きに読む(90度では幅が +v、高さが -u)
+  const tilted = rectFromPoints([10, 5], [6, 11], undefined, undefined, 90)
+  assert.deepEqual([tilted.corner, tilted.width, tilted.height], [[10, 5], 6, 4], '90度で左上へ引く')
+  const behind = rectFromPoints([10, 5], [14, -1], undefined, undefined, 90)
+  assert.deepEqual([behind.corner, behind.width, behind.height], [[14, -1], 6, 4], '90度で右下へ引くと基準の角が動く')
+
+  // 中心と角: 全幅と全高は中心からの距離の2倍。打った寸法の符号は見ない
+  const centered = centerRectFromPoints([1, 1], [4, -1], undefined, undefined)
+  assert.deepEqual([centered.width, centered.height], [6, 4], '中心と角')
+  const turned = centerRectFromPoints([0, 0], [3, 2], undefined, undefined, 90)
+  assert.deepEqual([turned.width, turned.height], [4, 6], '中心指定でも傾けた軸の向きに測る')
+  assert.equal(centerRectFromPoints([0, 0], [3, 2], -10, undefined).width, 10, '中心指定の負の寸法は絶対値')
+  assert.equal(centerRectFromPoints([0, 0], [0, 2], undefined, undefined), null, '中心指定でも幅0は作れない')
   assert.equal(rectFromPoints([0, 0], [5, 5], 0, 5), null, '幅0を打っても作れない')
 }
 

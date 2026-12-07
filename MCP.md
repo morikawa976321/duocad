@@ -32,7 +32,8 @@
 
 1. `describe_document` で `body_id` / スケッチを知る。引数なしは目次で、スケッチは件数 `entity_count`・種類ごとの件数 `by_kind`・
    スケッチ平面上の外接箱 `bbox` だけを返す（非表示も含む）。図形の値は `describe_document(sketch_id=..., kinds=[...])` で取る
-   （種類別の表 `entities.<種類>` = `{cols, rows}`。行の先頭が `entity_id`、値の無い所は `null`。`kinds` を省くと全種類で、
+   （種類別の表 `entities.<種類>` = `{cols, rows}`。行の先頭が `entity_id`、値の無い所は `null`。長方形は `x`,`y` が基準の角、
+   `cx`,`cy` が中心で、`add_rectangle` は `anchor="center"` と `center` で中心からも描ける。`kinds` を省くと全種類で、
    表が 40,000 字を超えると省いて `note` で絞り方を返す）。手前の部品を隠すなら `set_visible(body_id, false)`
    （人間の画面からも消える。**可視性は操作ログに載らないので `undo` では戻らない** —— 戻すのは `set_visible(body_id, true)`）
 2. `set_selection`（`refs` か `predicate`）→ 必要なら `measure` で確認

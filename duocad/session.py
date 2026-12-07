@@ -1713,8 +1713,14 @@ def _verb_method(verb: str, function: Any) -> Any:
     位置引数・既定値は入口(`duocad/entry.py`)の引数の並びに従う(Pythonから組み立てる側のため。WebSocket と MCP は `apply` を直接呼ぶ)。
     """
     signature = inspect.signature(function)
+    #: 入口が引数をキーワード専用にしているときの、位置引数の並び(`_enter_add_rectangle`)
+    positional = getattr(function, "positional", None)
 
     def method(self: "Session", *args: Any, **kwargs: Any) -> dict:
+        if positional is not None:
+            if len(args) > len(positional) or set(positional[: len(args)]) & set(kwargs):
+                raise TypeError(f"{verb}: 位置引数は {positional} の順")
+            args, kwargs = (), {**dict(zip(positional, args)), **kwargs}
         bound = signature.bind(self.document, *args, **kwargs)
         return self.apply(verb, dict(list(bound.arguments.items())[1:]))
 

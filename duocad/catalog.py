@@ -399,6 +399,7 @@ COMMANDS: tuple[Command, ...] = (
             "図形の値が要るときだけ sketch_id(と kinds)を渡して、そのスケッチの図形を"
             "種類ごとの表 entities.<種類> = {cols, rows} で取る。"
             "rows の1行が図形1つ(先頭が entity_id、続く値は cols の順。値の無い所は null)。"
+            "長方形の x,y は基準の角、cx,cy は中心。"
             "set_visible や describe_shape、pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
             "存在するかを知るために使う。"
             "document_open が false なら人が文書を開いていない(トップ画面)ので、"
@@ -790,20 +791,24 @@ COMMANDS: tuple[Command, ...] = (
         name="add_rectangle",
         returns=(Result("entity_id", "string"),),
         category="sketch",
-        description="スケッチに長方形を足すときに呼ぶ。",
+        description=(
+            "スケッチに長方形を足すときに呼ぶ。位置は基準の角(corner)か中心(center)のどちらか一方で指定する。"
+            "ほかの図形と中心を揃えるときは anchor=\"center\" で中心を渡すと、角の座標を計算しなくてよい。"
+        ),
         params=(
             _SKETCH_ID,
-            Param("corner", "array", "基準コーナー [u, v]"),
+            Param("corner", "array", "基準の角 [u, v]。anchor が \"corner\"(省略時)のときに渡す", required=False),
             Param("width", "number", "幅(mm)", dimension=True),
             Param("height", "number", "高さ(mm)", dimension=True),
             Param(
                 "angle",
                 "number",
-                "傾き(度・反時計。省略で0)",
+                "傾き(度・反時計。省略で0)。角で指定すれば角まわり、中心で指定すれば中心まわり",
                 required=False,
-                ws=False,
                 dimension=True,
             ),
+            Param("anchor", "string", "位置の指定の仕方: \"corner\"(省略時)か \"center\"", required=False),
+            Param("center", "array", "中心 [u, v]。anchor が \"center\" のときに渡す", required=False),
         ),
         session="add_rectangle",
         resets_selection=True,

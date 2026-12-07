@@ -155,6 +155,11 @@ def _entity_tables(entities: list) -> tuple[dict, dict]:
         }
         for kind, (keys, members) in groups.items()
     }
+    if "rectangle" in tables:
+        # `x`,`y` は基準の角。傾いた長方形の中心を AI に三角関数で計算させないため、中心の列を足す
+        tables["rectangle"]["cols"] += ["cx", "cy"]
+        for row, entity in zip(tables["rectangle"]["rows"], groups["rectangle"][1]):
+            row += kernel_sketch.rectangle_center(entity.params)
     return by_kind, tables
 
 

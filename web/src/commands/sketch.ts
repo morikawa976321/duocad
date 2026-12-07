@@ -26,6 +26,7 @@ import {
   lineFromPoints,
   lineLength,
   rectFromPoints,
+  centerRectFromPoints,
 } from './sketchGeometry'
 
 /** 幽霊の組み立ては `../entityKinds` の唯一の表にある(README.md「モジュールとimport境界」)。ここは再エクスポートだけ。 */
@@ -224,16 +225,32 @@ export const ADD_ELLIPSE: CommandDef<'add_ellipse'> = {
   },
 }
 
-/** 長方形。マウスで置く長方形は軸平行に限る(`add_rectangle` の `angle` は省略され、コアの既定 0 が効く)。 */
+/**
+ * 長方形。指し方は「角」(1点目が角、2点目が対角)か「中心」(1点目が中心、2点目が角)を選ぶ(`add_rectangle` の `anchor`)。
+ * 傾きは欄に打つ(空欄は 0)。2点目は傾けた軸の向きに読む。
+ */
 export const ADD_RECTANGLE: CommandDef<'add_rectangle'> = {
   id: 'add_rectangle',
   label: '長方形',
   buttonId: 'sketch-rectangle',
-  title: '角と対角を指して長方形を描く',
+  title: '角と対角、または中心と角を指して長方形を描く',
   preview: 'local',
   args: [
-    { kind: 'point', name: 'corner', label: '1つ目の角' },
-    { kind: 'point', name: 'opposite', label: '対角' },
+    {
+      kind: 'choice',
+      name: 'anchor',
+      label: '指し方',
+      default: 'corner',
+      beforePoints: true,
+      options: [
+        { value: 'corner', label: '角', buttonId: 'sketch-rect-anchor-corner', title: '角と対角を指す' },
+        { value: 'center', label: '中心', buttonId: 'sketch-rect-anchor-center', title: '中心と角を指す' },
+      ],
+    },
+    { kind: 'point', name: 'corner', label: '1つ目の角', when: (values) => values.anchor !== 'center' },
+    { kind: 'point', name: 'opposite', label: '対角', when: (values) => values.anchor !== 'center' },
+    { kind: 'point', name: 'center', label: '中心', when: (values) => values.anchor === 'center' },
+    { kind: 'point', name: 'rim', label: '角', when: (values) => values.anchor === 'center' },
     {
       kind: 'number',
       name: 'width',
@@ -254,12 +271,29 @@ export const ADD_RECTANGLE: CommandDef<'add_rectangle'> = {
       fromPoints: true,
       hint: '幅と高さを両方打つと、負の値で逆向きに伸ばせる',
     },
+    {
+      kind: 'number',
+      name: 'angle',
+      label: '傾き',
+      unit: '°',
+      inputId: 'sketch-rect-angle',
+      reject: () => null,
+      fromPoints: true,
+      hint: '空欄は0。反時計まわり。幅と高さは傾けた向きに測る',
+    },
   ],
   build(values) {
-    const corner = values.corner as Point2 | undefined
-    const opposite = values.opposite as Point2 | undefined
-    if (!corner || !opposite) return { ok: false, reason: '角と対角の2点が要る' }
-    const rect = rectFromPoints(corner, opposite, typed(values, 'width'), typed(values, 'height'))
+    const centered = values.anchor === 'center'
+    const first = (centered ? values.center : values.corner) as Point2 | undefined
+    const second = (centered ? values.rim : values.opposite) as Point2 | undefined
+    if (!first || !second) return { ok: false, reason: centered ? '中心と角の2点が要る' : '角と対角の2点が要る' }
+    const angle = typed(values, 'angle') ?? 0
+    if (centered) {
+      const rect = centerRectFromPoints(first, second, typed(values, 'width'), typed(values, 'height'), angle)
+      if (rect === null) return { ok: false, reason: '幅と高さは0より大きい値' }
+      return { ok: true, args: { anchor: 'center', center: rect.center, width: rect.width, height: rect.height, angle } }
+    }
+    const rect = rectFromPoints(first, second, typed(values, 'width'), typed(values, 'height'), angle)
     if (rect === null) {
       const w = typed(values, 'width')
       const h = typed(values, 'height')
@@ -269,7 +303,7 @@ export const ADD_RECTANGLE: CommandDef<'add_rectangle'> = {
         reason: negativeAlone ? '負の値で逆向きにできるのは幅と高さを両方打ったとき' : '幅と高さは0より大きい値(両方打てば負は逆向き)',
       }
     }
-    return { ok: true, args: { corner: rect.corner, width: rect.width, height: rect.height } }
+    return { ok: true, args: { corner: rect.corner, width: rect.width, height: rect.height, angle } }
   },
 }
 

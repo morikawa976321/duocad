@@ -56,8 +56,17 @@ export function lineAngleDeg(p0: Point2, p1: Point2): number {
   return angleDeg(p0, p1)
 }
 
+/** `from` から見た `to` を、傾き `angle`(度・反時計)の長方形の軸の座標 [幅の向き, 高さの向き] にする。 */
+function alongTilted(from: Point2, to: Point2, angle: number): [number, number] {
+  const [cos, sin] = unitAtDeg(angle)
+  const dx = to[0] - from[0]
+  const dy = to[1] - from[1]
+  return [dx * cos + dy * sin, dy * cos - dx * sin]
+}
+
 /**
- * 軸平行の長方形。幅と高さを両方打ったときは打った符号が向きを決める(正は +u / +v 側、負は逆側。マウスの位置は見ない)。
+ * 1つ目の角と対角から、傾き `angle` の長方形。幅と高さは傾けた軸の向きに測る。返す `corner` は基準の角。
+ * 幅と高さを両方打ったときは打った符号が向きを決める(正は軸の正の側、負は逆側。マウスの位置は見ない)。
  * 片方しか打っていなければ、打った寸法も「引いた向き」へ伸ばす(符号は対角がどちら側かで決まる)ので、負は作れない。
  * `opposite === corner`(点を1つ置いて寸法だけ打つ経路)では正側。
  */
@@ -66,23 +75,32 @@ export function rectFromPoints(
   opposite: Point2,
   typedWidth: number | undefined,
   typedHeight: number | undefined,
+  angle = 0,
 ): { corner: Point2; width: number; height: number } | null {
-  if (typedWidth !== undefined && typedHeight !== undefined) {
-    const w = Math.abs(typedWidth)
-    const h = Math.abs(typedHeight)
-    if (!(w > 0) || !(h > 0)) return null
-    return {
-      corner: [typedWidth < 0 ? corner[0] - w : corner[0], typedHeight < 0 ? corner[1] - h : corner[1]],
-      width: w,
-      height: h,
-    }
-  }
-  const width = dimension(typedWidth, Math.abs(opposite[0] - corner[0]))
-  const height = dimension(typedHeight, Math.abs(opposite[1] - corner[1]))
+  const both = typedWidth !== undefined && typedHeight !== undefined
+  const [du, dv] = alongTilted(corner, opposite, angle)
+  const width = both ? Math.abs(typedWidth) : dimension(typedWidth, Math.abs(du))
+  const height = both ? Math.abs(typedHeight) : dimension(typedHeight, Math.abs(dv))
   if (!(width > 0) || !(height > 0)) return null
-  const x = opposite[0] < corner[0] ? corner[0] - width : corner[0]
-  const y = opposite[1] < corner[1] ? corner[1] - height : corner[1]
-  return { corner: [x, y], width, height }
+  const u = (both ? typedWidth : du) < 0 ? -width : 0
+  const v = (both ? typedHeight : dv) < 0 ? -height : 0
+  const [cos, sin] = unitAtDeg(angle)
+  return { corner: [corner[0] + u * cos - v * sin, corner[1] + u * sin + v * cos], width, height }
+}
+
+/** 中心と角の1点から、傾き `angle` の長方形の全幅と全高。打った寸法の符号は見ない(中心から両側へ伸びる)。 */
+export function centerRectFromPoints(
+  center: Point2,
+  rim: Point2,
+  typedWidth: number | undefined,
+  typedHeight: number | undefined,
+  angle = 0,
+): { center: Point2; width: number; height: number } | null {
+  const [du, dv] = alongTilted(center, rim, angle)
+  const width = Math.abs(dimension(typedWidth, 2 * Math.abs(du)))
+  const height = Math.abs(dimension(typedHeight, 2 * Math.abs(dv)))
+  if (!(width > 0) || !(height > 0)) return null
+  return { center, width, height }
 }
 
 export function circleFromPoints(

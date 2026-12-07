@@ -703,11 +703,28 @@ def add_rectangle(
     width: float,
     height: float,
     angle: float = 0.0,
+    *,
+    anchor: str = "corner",
+    center: Any = None,
 ) -> EntityId:
-    """`corner` を基準の角とする幅 `width`・高さ `height` の長方形を足して EntityId を返す。
-    `angle`(度・反時計回り)は基準の角まわりの傾き。
+    """幅 `width`・高さ `height` の長方形を足して EntityId を返す。位置は `anchor` で指定の仕方を選ぶ:
+    "corner" は基準の角 `corner`(`angle` はその角まわり)、"center" は中心 `center`(`angle` は中心まわり)。
+    選んでいない方の点を渡すと ValueError。図形とログに持つのは、どちらでも基準の角。
     """
-    x, y = point_2d(corner, "corner")
+    if anchor == "corner":
+        if corner is None or center is not None:
+            raise ValueError(
+                'anchor "corner"(省略時)は corner を渡し、center は渡さない。中心で指定するなら anchor="center" と center を渡す'
+            )
+        x, y = point_2d(corner, "corner")
+    elif anchor == "center":
+        if center is None or corner is not None:
+            raise ValueError('anchor "center" は center を渡し、corner は渡さない')
+        x, y = kernel_sketch.rectangle_corner_from_center(
+            point_2d(center, "center"), float(width), float(height), float(angle)
+        )
+    else:
+        raise ValueError(f'anchor は "corner" か "center": {anchor!r}')
     params = {
         "x": x,
         "y": y,
@@ -1016,9 +1033,22 @@ def _enter_add_ellipse(
 
 @entry(VERB_ADD_RECTANGLE)
 def _enter_add_rectangle(
-    document: Document, sketch_id: str, corner: Any, width: float, height: float, angle: float = 0.0
+    document: Document,
+    sketch_id: str,
+    *,
+    width: float,
+    height: float,
+    corner: Any = None,
+    angle: float = 0.0,
+    anchor: str = "corner",
+    center: Any = None,
 ) -> dict:
-    return {"entity_id": add_rectangle(document, _drawable(document, sketch_id), corner, width, height, angle)}
+    sketch = _drawable(document, sketch_id)
+    return {"entity_id": add_rectangle(document, sketch, corner, width, height, angle, anchor=anchor, center=center)}
+
+
+# `corner` は省略できるのに `width`・`height` より前に渡すので、`Session.add_rectangle` の位置引数の並びを宣言する
+_enter_add_rectangle.positional = ("sketch_id", "corner", "width", "height", "angle")
 
 
 @entry(VERB_ADD_ARC)

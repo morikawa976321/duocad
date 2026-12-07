@@ -240,6 +240,12 @@ function rectangleCorners(params: Record<string, number>): Array<[number, number
   return offsets.map(([ox, oy]) => [x + ox * cosA - oy * sinA, y + ox * sinA + oy * cosA])
 }
 
+/** 中心 `center`・傾き `angle`(中心まわり)の長方形の基準の角。コアの `kernel_sketch.rectangle_corner_from_center` と同じ規則でなければならない。 */
+function rectangleCornerFromCenter(center: [number, number], width: number, height: number, angle: number): [number, number] {
+  const corners = rectangleCorners({ x: 0, y: 0, width, height, angle })
+  return [center[0] - (corners[0][0] + corners[2][0]) / 2, center[1] - (corners[0][1] + corners[2][1]) / 2]
+}
+
 /** 楕円の局所座標(中心を原点、`angle` の向きを第1軸)と (u,v) の行き来。 */
 function ellipseFrame(params: Record<string, number>) {
   const radians = (params.angle * Math.PI) / 180
@@ -473,14 +479,14 @@ const ENTITY_KIND_TABLE: Record<EntityKind, EntityKindSpec> = {
       return translateAtCenter(params, 'x', 'y', ncx - ecx, ncy - ecy)
     },
     fromArgs(args) {
-      const corner = args.corner as [number, number]
-      return {
-        x: corner[0],
-        y: corner[1],
-        width: args.width as number,
-        height: args.height as number,
-        angle: (args.angle as number | undefined) ?? 0,
-      }
+      const width = args.width as number
+      const height = args.height as number
+      const angle = (args.angle as number | undefined) ?? 0
+      const corner =
+        args.anchor === 'center'
+          ? rectangleCornerFromCenter(args.center as [number, number], width, height, angle)
+          : (args.corner as [number, number])
+      return { x: corner[0], y: corner[1], width, height, angle }
     },
     toPoints(params) {
       const corners = rectangleCorners(params)

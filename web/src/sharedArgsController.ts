@@ -63,6 +63,8 @@ export function publishedArgs(
     if (spec.kind === 'selection' || spec.kind === 'entities' || spec.kind === 'plane') continue
     let value: unknown = values[spec.name]
     if (spec.kind === 'choice') {
+      // 点の指し方は、既定のままなら出さない(省略と同じ意味。起動しただけで共有の引数が増えない)
+      if (spec.beforePoints === true && value === spec.default) continue
       const option = spec.options.find((candidate) => candidate.value === value)
       value = option === undefined ? undefined : choiceSends(option)
     }
