@@ -407,3 +407,12 @@ def test_a_bad_predicate_in_modify_selection_returns_the_vocabulary(server: McpS
     )
     assert error["code"] == "invalid_predicate"
     assert error["valid_ops"] == predicates.describe_ops()
+
+
+def test_a_bare_condition_passed_as_a_predicate_is_told_to_be_wrapped(server: McpServer):
+    """述語の代わりに条件1つを渡したら、包み方を返す(実測で AI がこの形を書いた)。"""
+    error = call_error(
+        server, "modify_selection", {"remove_predicate": {"op": "within", "axis": "Z", "min": 0, "max": 0}}
+    )
+    assert error["code"] == "invalid_predicate"
+    assert '"where": [condition]' in error["message"]

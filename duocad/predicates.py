@@ -105,7 +105,13 @@ def validate(predicate: dict) -> dict:
     # 知らないキーを黙って捨てない(`body_id` を無視すると全ボディの辺が選ばれたまま成功する)。
     unknown = sorted(set(predicate) - set(PREDICATE_KEYS))
     if unknown:
-        raise ValueError(f"unknown predicate key(s): {unknown} (allowed: {', '.join(PREDICATE_KEYS)})")
+        # 実測(2026-12-07、Haiku 5.5): `remove_predicate` に条件1つ({"op": ...})をそのまま渡し、断られてから包み直した。
+        wrap = (
+            '; this looks like one where condition: wrap it as {"kind": ..., "where": [condition]}'
+            if "op" in predicate
+            else ""
+        )
+        raise ValueError(f"unknown predicate key(s): {unknown} (allowed: {', '.join(PREDICATE_KEYS)}){wrap}")
     if "kind" not in predicate:
         raise ValueError("predicate is missing 'kind'")
     kind = predicate["kind"]
