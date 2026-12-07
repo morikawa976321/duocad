@@ -8,7 +8,7 @@ import pytest
 from duocad import kernel, predicates, query, selection
 from duocad.document import Body, Document
 from duocad.region import region_ref
-from duocad.sketch import add_circle, add_rectangle, base_plane, sketch_create
+from duocad.sketch import add_circle, add_point, add_rectangle, base_plane, sketch_create
 from duocad.selection import set_visible
 from duocad.verbs import extrude
 from document_support import BOX_X, BOX_Y, BOX_Z, box_shape as _box_shape, shape_ref
@@ -285,6 +285,14 @@ def test_a_zero_match_proposal_still_replaces_the_previous_selection(doc: Docume
         ({"kind": "edge"}, "whereが無い"),
         ({"kind": "edge", "where": {"op": "length_gt", "value": 20}}, "whereがリストでない"),
         ({"kind": "edge", "where": [{"op": "parallel_to", "axis": "W"}]}, "未知の軸"),
+        ({"kind": "edge", "where": [{"op": "within", "axis": "Z"}]}, "範囲が無い"),
+        ({"kind": "edge", "where": [{"op": "within", "axis": "Z", "min": 2, "max": 1}]}, "min > max"),
+        ({"kind": "entity", "where": [{"op": "within", "axis": "Z", "max": 1}]}, "図形にZ軸"),
+        ({"kind": "entity", "body": "box", "where": []}, "図形に body"),
+        ({"kind": "edge", "sketch": "s", "where": []}, "辺に sketch"),
+        ({"kind": "entity", "where": [{"op": "kind_is", "value": "circle"},
+                                      {"op": "param_eq", "name": "radius", "value": 1}]},
+         "円に radius は無い(diameter)。黙って0件にしない"),
     ],
 )
 def test_invalid_predicates_are_rejected(doc: Document, bad: dict, why: str):
@@ -431,3 +439,94 @@ def test_a_large_but_finite_axis_vector_is_normalized():
 def test_a_threshold_that_is_not_a_finite_number_is_a_value_error(value):
     with pytest.raises(ValueError):
         predicates.validate({"kind": "edge", "where": [{"op": "length_gt", "value": value}]})
+
+
+def _on_plane_z(edge: dict, z: float) -> bool:
+    return abs(edge["start"][2] - z) < LENGTH_TOLERANCE and abs(edge["end"][2] - z) < LENGTH_TOLERANCE
+
+
+def test_edges_not_on_a_plane_are_all_edges_minus_within(doc: Document):
+    """平面 Z=0 に乗る辺は `within` Z・min=max=0 で選べ、全部の辺から `remove_predicate` で外すと残りになる。
+    落ちたら「平面に乗らない辺」を述語で書けず、AIは辺の番号を列挙する。"""
+    edges = _edges_by_index(doc.bodies[0].shape)
+    on_bottom = {index for index, edge in edges.items() if _on_plane_z(edge, 0.0)}
+    assert len(on_bottom) == 4
+    plane = {"kind": "edge", "where": [{"op": "within", "axis": "Z", "min": 0, "max": 0}]}
+
+    assert {item["index"] for item in predicates.evaluate(doc, plane)} == on_bottom
+    selection.set_selection(doc, predicate={"kind": "edge", "where": []})
+    selection.modify_selection(doc, remove_predicate=plane)
+    assert {item["index"] for item in selection.get_selection(doc).items} == set(edges) - on_bottom
+
+
+def test_within_accepts_one_bound_and_works_on_faces(doc: Document):
+    """`within` の片側だけの範囲(上だけ・下だけ)で、上面・底面がそれぞれ1枚だけ選ばれる。"""
+    top = predicates.evaluate(doc, {"kind": "face", "where": [{"op": "within", "axis": "Z", "min": BOX_Z}]})
+    bottom = predicates.evaluate(doc, {"kind": "face", "where": [{"op": "within", "axis": "Z", "max": 0}]})
+    assert [item["index"] for item in top] == [_top_face_index(doc.bodies[0].shape)]
+    assert len(bottom) == 1 and bottom != top
+
+
+def test_a_plane_height_copied_from_a_rounded_reply_still_selects_the_face():
+    """応答の座標(小数9桁に丸めたもの)を min=max に写しても、その高さの面が外れない(`WITHIN_TOLERANCE`)。"""
+    height = 10.0 / 3.0
+    document = Document()
+    document.add_body(Body(id="box", name="box", kind="solid", shape=_box_shape(BOX_X, BOX_Y, height)))
+    copied = round(height, 9)
+    matched = predicates.evaluate(
+        document, {"kind": "face", "where": [{"op": "within", "axis": "Z", "min": copied, "max": copied}]}
+    )
+    assert [item["index"] for item in matched] == [_top_face_index(document.bodies[0].shape)]
+
+
+def test_sketch_entities_are_selected_by_kind_and_parameter_and_added_by_predicate():
+    """「直径3の円と19.05角の正方形」を、述語2つ(`set_selection` と `add_predicate`)で選べる。
+    表から写した値(小数9桁に丸めたもの)も一致する。"""
+    document = Document()
+    sketch_id = sketch_create(document, base_plane("XY"))
+    holes = [add_circle(document, sketch_id, (x, 0.0), 3.0) for x in (0.0, 10.0)]
+    add_circle(document, sketch_id, (20.0, 0.0), 5.0)
+    squares = [add_rectangle(document, sketch_id, (x, 10.0), 19.05, 19.05) for x in (0.0, 30.0)]
+    add_rectangle(document, sketch_id, (60.0, 10.0), 19.05, 10.0)
+
+    selection.set_selection(
+        document,
+        predicate={"kind": "entity", "where": [
+            {"op": "kind_is", "value": "circle"}, {"op": "param_eq", "name": "diameter", "value": 3.0},
+        ]},
+    )
+    selection.modify_selection(
+        document,
+        add_predicate={"kind": "entity", "sketch": sketch_id, "where": [
+            {"op": "kind_is", "value": "rectangle"},
+            {"op": "param_eq", "name": "width", "value": 19.05},
+            {"op": "param_eq", "name": "height", "value": round(19.05 + 4e-10, 9)},
+        ]},
+    )
+    assert [item["entity"] for item in selection.get_selection(document).items] == holes + squares
+
+
+def test_entity_within_uses_the_sketch_coordinates_and_refers_to_a_point_as_a_click_does():
+    """図形の `within` の Y はスケッチの y(XZ 平面のスケッチでは世界の Y ではない)。点の図形は画面のクリックと
+    同じ `point: "cx"` の参照になる(違う形だと、同じ点が選択に2度入る)。"""
+    document = Document()
+    sketch_id = sketch_create(document, base_plane("XZ"))
+    inside = add_point(document, sketch_id, (5.0, 50.0))
+    add_point(document, sketch_id, (5.0, 10.0))
+
+    matched = predicates.evaluate(document, {"kind": "entity", "where": [{"op": "within", "axis": "Y", "min": 40}]})
+    assert matched == [selection.select_sketch_entity(document, sketch_id, inside)]
+    assert matched[0]["point"] == "cx"
+
+
+def test_a_bad_predicate_in_modify_selection_leaves_the_selection_untouched(doc: Document):
+    """`modify_selection` の述語が不正なら、同じ呼び出しの `add` も効かず、選択は変わらない。"""
+    selection.set_selection(doc, refs=[shape_ref(doc, "box", "edge", 1)])
+    before = list(selection.get_selection(doc).items)
+    with pytest.raises(ValueError):
+        selection.modify_selection(
+            doc,
+            add=[shape_ref(doc, "box", "edge", 2)],
+            remove_predicate={"kind": "edge", "where": [{"op": "within", "axis": "Z"}]},
+        )
+    assert selection.get_selection(doc).items == before

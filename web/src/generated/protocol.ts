@@ -109,7 +109,7 @@ export const COMMAND_PARAMS: Record<CommandName, readonly string[]> = {
   measure: [],
   check_interference: ['clearance'],
   cancel_interference: [],
-  modify_selection: ['add', 'remove'],
+  modify_selection: ['add', 'remove', 'add_predicate', 'remove_predicate'],
   toggle_selection: ['refs'],
   clear_selection: [],
   select_face_boundaries: [],

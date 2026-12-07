@@ -158,6 +158,22 @@ def _entity_tables(entities: list) -> tuple[dict, dict]:
     return by_kind, tables
 
 
+def _check_predicate(predicate: Optional[dict]) -> None:
+    """不正な述語をコアに渡す前に `invalid_predicate` で断る(語彙を添えて、AIが自力で直せるように)。
+    不可視Body等の ValueError を `invalid_predicate` に潰さないため、`validate` が通るものだけをセッションへ渡す。"""
+    if predicate is None:
+        return
+    try:
+        predicates.validate(predicate)
+    except ValueError as error:
+        raise ToolError(
+            "invalid_predicate",
+            _exception_message(error),
+            valid_ops=predicates.describe_ops(),
+            valid_kinds=list(predicates.PREDICATE_KINDS),
+        ) from error
+
+
 class ToolError(Exception):
     """ツール実行の構造化失敗(`isError` の封筒へ畳む)。プロトコル層の誤りには使わない。"""
 
@@ -654,23 +670,23 @@ class DocumentTools:
           そのまま添える(AIが自力で直せるように)
         - 不正な参照は `invalid_argument`(形)/ `not_found`(Body)。いずれも選択を変えない
         """
-        # 不正な述語はコアに渡す前に弾く —— 不可視Body等の ValueError を
-        # `invalid_predicate` に潰さないため(`validate` が通るものだけセッションへ)。
-        if predicate is not None and refs is None:
-            try:
-                predicates.validate(predicate)
-            except ValueError as error:
-                raise ToolError(
-                    "invalid_predicate",
-                    _exception_message(error),
-                    valid_ops=predicates.describe_ops(),
-                    valid_kinds=list(predicates.PREDICATE_KINDS),
-                ) from error
+        if refs is None:
+            _check_predicate(predicate)
         event = self.session.set_selection(refs=refs, predicate=predicate)
         return self._as_selection_payload(event["selection"])
 
-    def modify_selection(self, add: Optional[list] = None, remove: Optional[list] = None) -> dict:
-        event = self.session.modify_selection(add=add, remove=remove)
+    def modify_selection(
+        self,
+        add: Optional[list] = None,
+        remove: Optional[list] = None,
+        add_predicate: Optional[dict] = None,
+        remove_predicate: Optional[dict] = None,
+    ) -> dict:
+        _check_predicate(add_predicate)
+        _check_predicate(remove_predicate)
+        event = self.session.modify_selection(
+            add=add, remove=remove, add_predicate=add_predicate, remove_predicate=remove_predicate
+        )
         return self._as_selection_payload(event["selection"])
 
     def toggle_selection(self, refs: list) -> dict:
@@ -737,7 +753,7 @@ class DocumentTools:
 
         戻り値: `{"kinds": [...], "ops": <describe_ops()>, "where_is": "and", "example": {...}}`。
         `where_is: "and"` と**ORが無いこと**まで出すのは、AIが無い機能を試して失敗するのを防ぐため
-        (ORが要るときは2回評価して `modify_selection(add=...)`)。`example` は
+        (ORと「〜以外」は `modify_selection(add_predicate=... / remove_predicate=...)`)。`example` は
         `predicates.validate()` を通る本物であること。
         """
         example = {
@@ -750,6 +766,8 @@ class DocumentTools:
         return {
             "kinds": list(predicates.PREDICATE_KINDS),
             "body": "省略可。1つのボディだけを対象にするときの body_id(省略時は見えているボディ全部)",
+            "sketch": "kind entity のときだけ。省略可。1つのスケッチだけを対象にするときの sketch_id(省略時は見えているスケッチ全部)",
+            "or_and_except": "modify_selection の add_predicate で足し、remove_predicate で外す",
             "ops": predicates.describe_ops(),
             "where_is": "and",
             "example": example,

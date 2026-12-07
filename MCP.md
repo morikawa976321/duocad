@@ -6,7 +6,7 @@
 静的配信）—— 別プロセスにすると「AIが変えた文書」と「人が見ている文書」が別物になる。
 
 面・辺・領域などの**形は引数で受けず、選択から取る**（数値・名前・パスだけが引数）。選択に出所の区別は無く、人もAIも同じ操作
-（`modify_selection` / `toggle_selection` / `clear_selection`。AIだけ述語を書ける `set_selection`）で付け外しし、そのまま verb に渡せる。
+（`modify_selection` / `toggle_selection` / `clear_selection`。述語はAIだけが書け、`set_selection` と `modify_selection` の `add_predicate` / `remove_predicate` で渡す）で付け外しし、そのまま verb に渡せる。
 `toggle_selection` は画面の素のクリックと同じ（あれば外し、無ければ足す）。
 
 ## 公開ツール
@@ -15,7 +15,7 @@
 |---|---|
 | 問い合わせ | `describe_document` / `describe_shape` / `check_interference` / `measure` —— `measure` は選択の各項目の寸法に加え、**ちょうど2項目なら** `between`（点・直線・平面のあいだの距離。平行でない線・面どうしは角度）を返す。画面の「測定」と同じ計算。`check_interference` は見えているボディどうしの干渉（重なり・接触・離れ）を調べ、`clearance`（mm）でははめ合いの隙間も見る読み取り専用の問い合わせで、重い計算は子プロセスで時間の上限つき |
 | 述語の自己記述 | `describe_predicates` |
-| 選択 | `get_selection` / `set_selection` / `modify_selection` / `toggle_selection` / `clear_selection` —— 人（ブラウザ）が使う選択操作と同じ集合に、AIだけが述語を書ける `set_selection` を足したもの |
+| 選択 | `get_selection` / `set_selection` / `modify_selection` / `toggle_selection` / `clear_selection` —— 人（ブラウザ）が使う選択操作と同じ集合に、AIだけが述語を書ける `set_selection` を足したもの。述語の OR と「〜以外」は `modify_selection` の `add_predicate` / `remove_predicate`（ブラウザからは渡せない） |
 | スケッチ | `sketch_create` / `sketch_create_offset` / `add_point` / `add_line` / `add_circle` / `add_ellipse` / `add_rectangle` / `add_arc` / `import_svg` / `move_sketch_entities` / `mirror_sketch_entities` / `envelope_regions` / `project_to_sketch` / `project_outline` —— `project_to_sketch` は選択のソリッドの辺・面（外周と穴）を、`project_outline` は選択が属するボディを法線方向から見た外形（影の境界。外周と貫通穴）を、`sketch_id` のスケッチの平面へ写した普通の図形として足す（元の形に追従しない。点に潰れる辺は図形にせず、全部潰れると失敗）。`envelope_regions` は選択の複数の領域を、へこみに沿って包む**単一の領域線**（線分・円弧・円・楕円・3次ベジエ。正確な図形に直せない辺は誤差 0.001 mm 以下のベジエで近似）を同じスケッチへ足す。`radius`（埋める半径）と `offset`（広げる量・負で内へ）は省略で 0。1つの領域にならないと失敗して何も変わらない |
 | フィーチャ | `extrude` / `revolve` / `loft` / `fillet` / `chamfer` / `shell_body` / `thread` / `delete_faces` / `offset_faces` / `boolean_body` / `pattern_rectangular` / `pattern_circular` / `move_body` / `mirror_body` / `split_body` / `delete` / `delete_items` / `rename` |
 | 可視性 | `set_visible` / `set_sketch_visible` —— ボディ/スケッチで対。どちらも操作ログに載らず undo では戻らない。ボディを隠すと、そのボディのボディ・面・辺・頂点の選択項目は選択から外れ、戻しても選択は戻らない。**寸法を打ち直して後ろの形を作り直す口は無い**（作らないと決めた。[issue #329](https://github.com/morikawa976321/duocad/issues/329)）。 |

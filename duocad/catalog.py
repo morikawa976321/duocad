@@ -365,10 +365,15 @@ _SKETCH_FRAME_HELP = (
 #: 1往復を払っていた。語彙の正は `predicates.describe_ops()` で、ここに無い op が増えたら
 #: `tests/test_mcp_selection.py` が落ちる(このモジュールは `predicates` を import しない)。
 PREDICATE_HELP = (
-    '述語。{"kind": "face"|"edge", "body": body_id, "where": [条件, ...]} の形。'
+    '述語。{"kind": "face"|"edge"|"entity", "body": body_id, "where": [条件, ...]} の形。'
     "body は省略でき、省略すると見えているボディ全部が対象になる"
     "(1つのボディだけに掛けたいときは必ず付ける。fillet / chamfer は1つのボディの辺しか受けない)。"
-    'where は全条件のAND。省略はできず、条件なし(その種別の全部)は "where": [] と書く。ORは無い。'
+    '"entity" はスケッチの図形で、body の代わりに "sketch": sketch_id で絞る(省略すると見えているスケッチ全部)。'
+    'where は全条件のAND。省略はできず、条件なし(その種別の全部)は "where": [] と書く。'
+    "ORと「〜以外」は modify_selection の add_predicate / remove_predicate で書く"
+    '(例: 平面 Z=c に乗らない辺は、"where": [] で辺を全部選んでから remove_predicate で within Z・min=max=c を外す)。'
+    '面・辺・図形に共通: {"op": "within", "axis": "X"|"Y"|"Z", "min": 数, "max": 数}'
+    "(その軸の範囲が min〜max に収まる。端を含む。片方は省ける。図形は X・Y だけでスケッチの座標)。"
     '面の条件: {"op": "normal_dot_gt", "axis": "X"|"Y"|"Z"|[x,y,z], "value": 数}'
     "(外向き法線と軸の内積が value より大きい。上面なら axis Z・value 0.9。曲面は面の中央での法線なので、平面だけにしたいときは kind_is plane と併用) / "
     '{"op": "area_gt", "value": 数} / '
@@ -376,6 +381,8 @@ PREDICATE_HELP = (
     '辺の条件: {"op": "parallel_to", "axis": 軸}(直線の辺だけ。円弧などは選ばない) / {"op": "length_gt", "value": 数} / '
     '{"op": "length_lt", "value": 数} / {"op": "kind_is", "value": "line"|"circle"|"other"} / '
     '{"op": "on_boundary_of_face", "face": 面の番号}(その面の外周の辺。body が要る)。'
+    '図形の条件: {"op": "kind_is", "value": "point"|"line"|"circle"|"ellipse"|"rectangle"|"arc"|"bezier"} / '
+    '{"op": "param_eq", "name": "diameter" など params のキー, "value": 数}(差が 1e-6 以下なら等しい)。'
     "refs とは同時に渡せない"
 )
 
@@ -612,11 +619,19 @@ COMMANDS: tuple[Command, ...] = (
         name="modify_selection",
         category="selection",
         description=(
-            "選択の過不足を差分で直すときに呼ぶ。"
+            "選択の過不足を差分で直すときに呼ぶ。述語で足す(OR)・外す(〜以外)こともできる。"
         ),
         params=(
             Param("add", "array", "選択に足す参照の配列(書き方は set_selection の refs と同じ。まとめ書きも使える)", required=False),
             Param("remove", "array", "選択から外す参照の配列(書き方は set_selection の refs と同じ。まとめ書きも使える)", required=False),
+            Param("add_predicate", "object", "述語に一致したものを足す(書き方は set_selection の predicate と同じ)", required=False, ws=False),
+            Param(
+                "remove_predicate",
+                "object",
+                "述語に一致したものを外す(書き方は set_selection の predicate と同じ。足す側より後に外す)",
+                required=False,
+                ws=False,
+            ),
         ),
         session="modify_selection",
         ws="special",

@@ -179,8 +179,13 @@ def modify_selection(
     doc: Document,
     add: Iterable[dict] = (),
     remove: Iterable[dict] = (),
+    add_predicate: Optional[dict] = None,
+    remove_predicate: Optional[dict] = None,
 ) -> Selection:
     """差分編集(作り直しではない)を行う。
+
+    `add_predicate` / `remove_predicate` は述語(`duocad.predicates`)に一致したものを `add` / `remove` の後ろへ足す
+    (述語の OR と「〜以外」はこの2つで書く)。不正な述語は ValueError で、選択を変更しない。
 
     - 同じ参照を2回 `add` しても重複しない(等価判定は `body`/`kind`/`index`、領域は `sketch`/`index`)。
     - 選択に無い参照の `remove` は空振りでよい。`add` と `remove` に同じ参照があれば **remove が勝つ**。
@@ -198,6 +203,14 @@ def modify_selection(
     counts: dict = {}
     coerced_add = _coerce_refs(doc, add_list, bodies=bodies, counts=counts)
     coerced_remove = _coerce_refs(doc, remove_list, bodies=bodies, counts=counts, allow_hidden=True)
+    if add_predicate is not None or remove_predicate is not None:
+        from . import predicates
+
+        # 述語の結果は見えているものから作った参照なので、`_coerce_refs` に通さない(`set_selection` の述語と同じ)。
+        if add_predicate is not None:
+            coerced_add = coerced_add + predicates.evaluate(doc, add_predicate)
+        if remove_predicate is not None:
+            coerced_remove = coerced_remove + predicates.evaluate(doc, remove_predicate)
 
     selection = get_selection(doc)
     items = list(selection.items)
