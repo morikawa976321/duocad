@@ -59,6 +59,26 @@ def describe_edges(shape: Any) -> list:
     return [_describe_edge(_brep_topology._edge_at(edge_map, index), index) for index in range(1, edge_map.Extent() + 1)]
 
 
+def subshape_bounds(shape: Any, kind: str) -> list:
+    """面(`kind="face"`)か辺(`"edge"`)ごとの境界箱 `(x_min, y_min, z_min, x_max, y_max, z_max)` を添字の順に返す
+    (添字 i が i-1 番目。数え方は `describe_faces` / `describe_edges` と同じ)。箱が取れないもの(退化した辺)は None。
+    OCCT の箱は内部許容差ぶん(実測 1e-7mm)膨らむ(`brep_geometry._bounding_box_extents`)。"""
+    raw = _unwrap(shape)
+    if kind == "face":
+        subshapes, at = _brep_topology._face_map(raw), _brep_topology._face_at
+    elif kind == "edge":
+        subshapes, at = _brep_topology._edge_map(raw), _brep_topology._edge_at
+    else:
+        raise ValueError(f"subshape_bounds takes face or edge, got {kind!r}")
+    bounds = []
+    for index in range(1, subshapes.Extent() + 1):
+        try:
+            bounds.append(tuple(float(value) for value in _brep_geometry._bounding_box_extents(at(subshapes, index))))
+        except ValueError:
+            bounds.append(None)
+    return bounds
+
+
 def describe_edge(shape: Any, edge_index: int) -> dict:
     """`describe_edges` の1件を**辺1本ぶんだけ**測る(選択1件の表示で全辺を測らない)。範囲外は ValueError。"""
     index = int(edge_index)

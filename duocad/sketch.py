@@ -388,38 +388,40 @@ class EntityKindOps:
     mirror: Callable[[Dict[str, float], float, float, float, float], Dict[str, float]]
     #: 動かせる点の (xキー, yキー)。**xキーがその点の名前**(選択の参照が持つ値)。
     points: Tuple[Tuple[str, str], ...] = ()
+    #: `params` のキー(述語 `param_eq` が名前を検査する。`Entity` の説明の一覧と同じ)。
+    params: Tuple[str, ...] = ()
 
 
 _ENTITY_KIND_TABLE: Dict[str, EntityKindOps] = {
     # 点は円と同じく `cx`/`cy` だけで位置が決まる(回転・鏡映も円の式がそのまま使える)
     "point": EntityKindOps(
         _validate_point, _translate_cxcy, _rotate_circle, _center_cxcy, _mirror_circle,
-        points=(("cx", "cy"),),
+        points=(("cx", "cy"),), params=("cx", "cy"),
     ),
     "line": EntityKindOps(
         _validate_line, _translate_line, _rotate_line, _center_line, _mirror_line,
-        points=(("x0", "y0"), ("x1", "y1")),
+        points=(("x0", "y0"), ("x1", "y1")), params=("x0", "y0", "x1", "y1"),
     ),
     "circle": EntityKindOps(
         _validate_circle, _translate_cxcy, _rotate_circle, _center_cxcy, _mirror_circle,
-        points=(("cx", "cy"),),
+        points=(("cx", "cy"),), params=("cx", "cy", "diameter"),
     ),
     "ellipse": EntityKindOps(
         _validate_ellipse, _translate_cxcy, _rotate_ellipse, _center_cxcy, _mirror_ellipse,
-        points=(("cx", "cy"),),
+        points=(("cx", "cy"),), params=("cx", "cy", "width", "height", "angle"),
     ),
     "rectangle": EntityKindOps(
         _validate_rectangle, _translate_rectangle, _rotate_rectangle, _center_rectangle,
         _mirror_rectangle,
-        points=(("x", "y"),),
+        points=(("x", "y"),), params=("x", "y", "width", "height", "angle"),
     ),
     "arc": EntityKindOps(
         _validate_arc, _translate_cxcy, _rotate_arc, _center_cxcy, _mirror_arc,
-        points=(("cx", "cy"),),
+        points=(("cx", "cy"),), params=("cx", "cy", "radius", "start_deg", "end_deg"),
     ),
     "bezier": EntityKindOps(
         _validate_bezier, _translate_bezier, _rotate_bezier, _center_bezier, _mirror_bezier,
-        points=kernel_sketch.BEZIER_POINT_KEYS,
+        points=kernel_sketch.BEZIER_POINT_KEYS, params=BEZIER_KEYS,
     ),
 }
 
@@ -432,6 +434,11 @@ def entity_kind_ops(kind: str) -> EntityKindOps:
         return _ENTITY_KIND_TABLE[kind]
     except KeyError:
         raise ValueError(f"unknown entity kind: {kind!r} (one of {list(ENTITY_KINDS)})") from None
+
+
+def entity_param_keys(kind: str) -> Tuple[str, ...]:
+    """その種別の `params` のキー。表に無い種別は ValueError。"""
+    return entity_kind_ops(kind).params
 
 
 def entity_point_keys(kind: str) -> Tuple[Tuple[str, str], ...]:

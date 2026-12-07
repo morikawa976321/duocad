@@ -308,7 +308,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 
 - **操作ログが唯一の正で、形状はそこから導出されるキャッシュ。** 保存形式はJSON。開くときはログから再生する。
 - **選択集合はアプリ層ではなくコアにある。** 出所（AIか人か）を区別しない1つの集合で、人もAIも同じ操作
-  （`modify_selection` / `toggle_selection` / `clear_selection`。AIだけ述語を書ける `set_selection`）で触る。
+  （`modify_selection` / `toggle_selection` / `clear_selection`。述語はAIだけが書け、`set_selection` と `modify_selection` の
+  `add_predicate` / `remove_predicate` で渡す）で触る。
   **verbが食う面・辺・領域は、MCPからもWebSocketからも引数で渡さない** —— この集合から取る。
 - **起動中のコマンド（verb と途中の引数）とモードもコアにある**（`Session.workspace`。issue #153）。選択と同じく操作ログに
   載らず undo でも戻らず保存もされない短命の共有状態で、人（画面）も AI も同じ操作（`begin_command` / `set_command_args` /

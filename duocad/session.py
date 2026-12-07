@@ -460,12 +460,16 @@ class Session:
         add: Optional[list] = None,
         remove: Optional[list] = None,
         client_op: Optional[int] = None,
+        add_predicate: Optional[dict] = None,
+        remove_predicate: Optional[dict] = None,
     ) -> dict:
         """差分編集。足し引きして、変更イベントを発火して**そのイベント**を返す。"""
         selection.modify_selection(
             self.document,
             add=() if add is None else add,
             remove=() if remove is None else remove,
+            add_predicate=add_predicate,
+            remove_predicate=remove_predicate,
         )
         return self._emit(self._selection_event(client_op))
 

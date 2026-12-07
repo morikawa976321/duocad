@@ -11,7 +11,11 @@
 パースに成功して意味が違う失敗(黙って別の辺を丸める)を作りうる。
 
 `where` は**AND**(全条件を満たすものだけ)。空リストはその種別の全部を意味する。ORが要るときは
-述語を2回評価して `modify_selection(add=...)` で足す —— 述語言語に論理演算子を持ち込まない。
+`modify_selection(add_predicate=...)` で足し、「〜以外」は `remove_predicate` で外す —— 述語言語に論理演算子を
+持ち込まない。
+
+`kind: "entity"` はスケッチの図形を選ぶ。`body` の代わりに `sketch` で絞り(省略時は**可視スケッチ全部**)、
+座標はスケッチの座標(X が x、Y が y)。
 
 **失敗と0件は別物**:
 
@@ -38,22 +42,27 @@ from .selection import selectable_bodies
 from . import (
     brep_geometry as _brep_geometry,
     brep_topology as _brep_topology,
+    kernel_sketch as _kernel_sketch,
+    sketch as _sketch,
 )
 
-#: 述語が対象にできる種別(領域の述語はスケッチ側の話なので持たない)
-PREDICATE_KINDS = ("face", "edge")
+#: 述語が対象にできる種別(`entity` はスケッチの図形。領域の述語は持たない)
+PREDICATE_KINDS = ("face", "edge", "entity")
 
-#: 述語に書けるキー
-PREDICATE_KEYS = ("kind", "body", "where")
+#: 述語に書けるキー(`body` は面・辺だけ、`sketch` は図形だけ)
+PREDICATE_KEYS = ("kind", "body", "sketch", "where")
 
 #: 面の述語で使える `op`
-FACE_OPS = ("normal_dot_gt", "area_gt", "kind_is")
+FACE_OPS = ("normal_dot_gt", "area_gt", "kind_is", "within")
 
 #: 辺の述語で使える `op`(`on_boundary_of_face` が**関係述語**)
 #:
 #: `on_boundary_of_face` の `face` は**Body局所の1始まり添字**。可視Bodyが複数あるときは
 #: `body` の指定が要る(無ければ ValueError)。ちょうど1つなら省略してよい。
-EDGE_OPS = ("parallel_to", "length_gt", "length_lt", "kind_is", "on_boundary_of_face")
+EDGE_OPS = ("parallel_to", "length_gt", "length_lt", "kind_is", "on_boundary_of_face", "within")
+
+#: スケッチの図形の述語で使える `op`
+ENTITY_OPS = ("kind_is", "param_eq", "within")
 
 #: `axis` に書ける名前(3要素のベクトルを直接書いてもよい)
 AXES = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
@@ -68,7 +77,19 @@ PARALLEL_TOLERANCE = 1e-6
 #: 丸めの向きで変えないため(層をまたぐ契約)。
 BOUNDARY_TOLERANCE = 1e-9
 
-_OPS_BY_KIND = {"face": FACE_OPS, "edge": EDGE_OPS}
+#: `within` で、範囲の外へはみ出してよい量[mm]。AI への応答の数は小数9桁に丸めてあり(`net/wire.for_ai`)、応答の座標を
+#: min=max に写し返しても平面の上の面・辺を外さないため(層をまたぐ契約)。OCCT の箱が内部許容差ぶん膨らむ場合
+#: (`brep_geometry._bounding_box_extents`)も吸う。1e-6 は置いた値。
+WITHIN_TOLERANCE = 1e-6
+
+#: `param_eq` で等しいとみなす差。AI への応答の数は小数9桁に丸めてあり(`net/wire.for_ai`)、表の値を写し返しても
+#: 一致させるための幅。1e-6 は置いた値。
+PARAM_TOLERANCE = 1e-6
+
+_OPS_BY_KIND = {"face": FACE_OPS, "edge": EDGE_OPS, "entity": ENTITY_OPS}
+
+#: 種別ごとに使えるキー(`body` を図形に、`sketch` を面・辺に書いたら断る。黙って無視すると全部が対象のまま成功する)
+_SCOPE_KEY = {"face": "body", "edge": "body", "entity": "sketch"}
 
 
 def validate(predicate: dict) -> dict:
@@ -84,7 +105,13 @@ def validate(predicate: dict) -> dict:
     # 知らないキーを黙って捨てない(`body_id` を無視すると全ボディの辺が選ばれたまま成功する)。
     unknown = sorted(set(predicate) - set(PREDICATE_KEYS))
     if unknown:
-        raise ValueError(f"unknown predicate key(s): {unknown} (allowed: {', '.join(PREDICATE_KEYS)})")
+        # 実測(2026-12-07、Haiku 5.5): `remove_predicate` に条件1つ({"op": ...})をそのまま渡し、断られてから包み直した。
+        wrap = (
+            '; this looks like one where condition: wrap it as {"kind": ..., "where": [condition]}'
+            if "op" in predicate
+            else ""
+        )
+        raise ValueError(f"unknown predicate key(s): {unknown} (allowed: {', '.join(PREDICATE_KEYS)}){wrap}")
     if "kind" not in predicate:
         raise ValueError("predicate is missing 'kind'")
     kind = predicate["kind"]
@@ -101,10 +128,19 @@ def validate(predicate: dict) -> dict:
     if not isinstance(where, list):
         raise ValueError(f"'where' must be a list, got {type(where).__name__}")
 
+    wrong_scope = "sketch" if _SCOPE_KEY[kind] == "body" else "body"
+    if wrong_scope in predicate:
+        raise ValueError(
+            f"'{wrong_scope}' is not a key for kind {kind!r} (use '{_SCOPE_KEY[kind]}')"
+        )
+
     normalized_where = [_normalize_condition(kind, condition) for condition in where]
+    if kind == "entity":
+        _check_param_names(normalized_where)
     result = {"kind": kind, "where": normalized_where}
-    if "body" in predicate:
-        result["body"] = predicate["body"]
+    scope = _SCOPE_KEY[kind]
+    if scope in predicate:
+        result[scope] = predicate[scope]
     return result
 
 
@@ -114,8 +150,10 @@ def evaluate(doc: Document, predicate: dict) -> List[dict]:
     順序は「`doc.bodies` の順 × 添字の昇順」。
     """
     normalized = validate(predicate)
-    bodies = _target_bodies(doc, normalized.get("body"), normalized["where"])
     kind = normalized["kind"]
+    if kind == "entity":
+        return _match_entities(doc, normalized.get("sketch"), normalized["where"])
+    bodies = _target_bodies(doc, normalized.get("body"), normalized["where"])
     matched: List[dict] = []
     for body in bodies:
         if kind == "face":
@@ -128,7 +166,7 @@ def evaluate(doc: Document, predicate: dict) -> List[dict]:
 def describe_ops() -> dict:
     """MCPのツールスキーマへそのまま出せる形の一覧を返す。
 
-    `{"face": [{"op":.., "args": {..}, "doc": ..}, ..], "edge": [...]}`。
+    `{"face": [{"op":.., "args": {..}, "doc": ..}, ..], "edge": [...], "entity": [...]}`。
     opの定義はここ1箇所を正にする(二重管理だと片方だけ増えたopが黙って通る)。
     """
     return {
@@ -148,6 +186,7 @@ def describe_ops() -> dict:
                 "args": {"value": "|".join(_brep_geometry.FACE_KINDS)},
                 "doc": "面の種別が value と一致する(kernel.classify_face)",
             },
+            _WITHIN_DOC,
         ],
         "edge": [
             {
@@ -175,8 +214,33 @@ def describe_ops() -> dict:
                 "args": {"face": "int (Body局所・1始まり)"},
                 "doc": "指定面の外周(outer wire)を成す辺。穴の縁は含まない",
             },
+            _WITHIN_DOC,
+        ],
+        "entity": [
+            {
+                "op": "kind_is",
+                "args": {"value": "|".join(_sketch.ENTITY_KINDS)},
+                "doc": "図形の種別が value と一致する",
+            },
+            {
+                "op": "param_eq",
+                "args": {"name": "str (diameter / width など params のキー)", "value": "number"},
+                "doc": "図形の params[name] が value と等しい(差が 1e-6 以下)。そのキーを持たない図形は対象外。kind_is と併用したときはその種別のキーでなければ断る",
+            },
+            {
+                "op": "within",
+                "args": {"axis": "X|Y (スケッチの座標)", "min": "number", "max": "number"},
+                "doc": "図形がその軸で min〜max に収まる(端は含む。min・max の片方は省ける)",
+            },
         ],
     }
+
+
+_WITHIN_DOC = {
+    "op": "within",
+    "args": {"axis": "X|Y|Z", "min": "number", "max": "number"},
+    "doc": "その軸で min〜max に収まる(端は含み、1e-6 まではみ出してよい。min・max の片方は省ける。平面 Z=c の上なら min=max=c)",
+}
 
 
 # --------------------------------------------------------------------------------------
@@ -204,7 +268,11 @@ def _normalize_condition(kind: str, condition: dict) -> dict:
         value = condition["value"]
         if not isinstance(value, str):
             raise ValueError(f"'value' for kind_is must be a str, got {type(value).__name__}")
-        known = _brep_geometry.FACE_KINDS if kind == "face" else _brep_geometry.EDGE_KINDS
+        known = {
+            "face": _brep_geometry.FACE_KINDS,
+            "edge": _brep_geometry.EDGE_KINDS,
+            "entity": _sketch.ENTITY_KINDS,
+        }[kind]
         if value not in known:
             raise ValueError(f"unknown kind value: {value!r}")
         return {"op": op, "value": value}
@@ -215,6 +283,16 @@ def _normalize_condition(kind: str, condition: dict) -> dict:
         return {"op": op, "axis": list(axis)}
     if op in ("length_gt", "length_lt"):
         return {"op": op, "value": _require_number(condition, "value")}
+    if op == "within":
+        return _normalize_within(kind, condition)
+    if op == "param_eq":
+        name = condition.get("name")
+        if not isinstance(name, str):
+            raise ValueError(f"param_eq needs 'name' as a str, got {type(name).__name__}")
+        known = sorted({key for entity_kind in _sketch.ENTITY_KINDS for key in _sketch.entity_param_keys(entity_kind)})
+        if name not in known:
+            raise ValueError(f"unknown param name: {name!r} (one of {known})")
+        return {"op": op, "name": name, "value": _require_number(condition, "value")}
     if op == "on_boundary_of_face":
         if "face" not in condition:
             raise ValueError("on_boundary_of_face is missing 'face'")
@@ -223,6 +301,35 @@ def _normalize_condition(kind: str, condition: dict) -> dict:
             raise ValueError(f"'face' must be an int, got {type(face).__name__}")
         return {"op": op, "face": int(face)}
     raise ValueError(f"unhandled op: {op!r}")
+
+
+def _normalize_within(kind: str, condition: dict) -> dict:
+    axes = ("X", "Y") if kind == "entity" else ("X", "Y", "Z")
+    axis = condition.get("axis")
+    if axis not in axes:
+        where = " (a sketch entity is 2D: X and Y are the sketch's own x and y)" if kind == "entity" else ""
+        raise ValueError(f"within needs 'axis' as one of {list(axes)}, got {axis!r}{where}")
+    if "min" not in condition and "max" not in condition:
+        raise ValueError("within needs 'min', 'max' or both")
+    normalized = {"op": "within", "axis": axis}
+    for bound in ("min", "max"):
+        if bound in condition:
+            normalized[bound] = _finite_number(condition[bound], f"'{bound}'")
+    if "min" in normalized and "max" in normalized and normalized["min"] > normalized["max"]:
+        raise ValueError(f"within has min > max: {normalized['min']} > {normalized['max']}")
+    return normalized
+
+
+def _check_param_names(where: Sequence[dict]) -> None:
+    """`kind_is` と `param_eq` を併せたとき、その種別に無いキーを断る(円の `radius` は黙って0件になる。円は `diameter`)。"""
+    kinds = {condition["value"] for condition in where if condition["op"] == "kind_is"}
+    if len(kinds) != 1:
+        return
+    (entity_kind,) = kinds
+    keys = _sketch.entity_param_keys(entity_kind)
+    for condition in where:
+        if condition["op"] == "param_eq" and condition["name"] not in keys:
+            raise ValueError(f"{entity_kind} has no param {condition['name']!r} (one of {list(keys)})")
 
 
 def _require_number(condition: dict, name: str) -> float:
@@ -301,8 +408,33 @@ def _needs_single_body(where: Sequence[dict]) -> bool:
     return any(condition["op"] == "on_boundary_of_face" for condition in where)
 
 
+def _within(low: float, high: float, condition: dict) -> bool:
+    if "min" in condition and low < condition["min"] - WITHIN_TOLERANCE:
+        return False
+    if "max" in condition and high > condition["max"] + WITHIN_TOLERANCE:
+        return False
+    return True
+
+
+def _attach_bounds(items: list, shape, kind: str, where: Sequence[dict]) -> None:
+    """`within` があるときだけ、各項目へ境界箱 `bounds` を足す(箱は全面・全辺を測るので、要らなければ取らない)。"""
+    if not any(condition["op"] == "within" for condition in where):
+        return
+    for item, bounds in zip(items, query.subshape_bounds(shape, kind)):
+        item["bounds"] = bounds
+
+
+def _shape_within(item: dict, condition: dict) -> bool:
+    bounds = item["bounds"]
+    if bounds is None:
+        return False
+    axis = "XYZ".index(condition["axis"])
+    return _within(bounds[axis], bounds[axis + 3], condition)
+
+
 def _match_faces(body, where: Sequence[dict]) -> List[dict]:
     faces = query.describe_faces(body.shape)
+    _attach_bounds(faces, body.shape, "face", where)
     matched = []
     for face in faces:
         if all(_face_matches(face, condition) for condition in where):
@@ -318,6 +450,7 @@ def _match_faces(body, where: Sequence[dict]) -> List[dict]:
 
 def _match_edges(body, where: Sequence[dict]) -> List[dict]:
     edges = query.describe_edges(body.shape)
+    _attach_bounds(edges, body.shape, "edge", where)
     boundary_sets = _boundary_sets(body, where)
     matched = []
     for edge in edges:
@@ -363,6 +496,8 @@ def _face_matches(face: dict, condition: dict) -> bool:
         return face["area"] > condition["value"] + BOUNDARY_TOLERANCE
     if op == "kind_is":
         return face["kind"] == condition["value"]
+    if op == "within":
+        return _shape_within(face, condition)
     raise ValueError(f"unhandled face op: {op!r}")
 
 
@@ -378,7 +513,43 @@ def _edge_matches(edge: dict, condition: dict, boundary_sets: dict) -> bool:
         return edge["kind"] == condition["value"]
     if op == "on_boundary_of_face":
         return edge["index"] in boundary_sets[condition["face"]]
+    if op == "within":
+        return _shape_within(edge, condition)
     raise ValueError(f"unhandled edge op: {op!r}")
+
+
+def _match_entities(doc: Document, sketch_id, where: Sequence[dict]) -> List[dict]:
+    """図形の述語。順序は「`doc.sketches` の順 × スケッチの中の並び(作成順)」。参照は `select_sketch_entity` で作る
+    (点の図形は `point: "cx"` を指す。画面のクリックと同じ形にしないと、同じ点が別の項目として2度入る)。"""
+    from .selection import _visible_sketch, select_sketch_entity
+
+    if sketch_id is not None:
+        sketches = [_visible_sketch(doc, sketch_id)]
+    else:
+        sketches = [sketch for sketch in doc.sketches if sketch.visible]
+    matched = []
+    for sketch in sketches:
+        for entity in sketch.entities:
+            if all(_entity_matches(entity, condition) for condition in where):
+                matched.append(select_sketch_entity(doc, sketch.id, entity.id))
+    return matched
+
+
+def _entity_matches(entity, condition: dict) -> bool:
+    op = condition["op"]
+    if op == "kind_is":
+        return entity.kind == condition["value"]
+    if op == "param_eq":
+        value = entity.params.get(condition["name"])
+        return value is not None and abs(value - condition["value"]) <= PARAM_TOLERANCE
+    if op == "within":
+        u_min, u_max, v_min, v_max = _kernel_sketch.entities_extent_2d(
+            [{"kind": entity.kind, "params": entity.params}]
+        )
+        if condition["axis"] == "X":
+            return _within(u_min, u_max, condition)
+        return _within(v_min, v_max, condition)
+    raise ValueError(f"unhandled entity op: {op!r}")
 
 
 def _is_parallel(edge: dict, axis: Sequence[float]) -> bool:
