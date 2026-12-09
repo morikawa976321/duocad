@@ -605,21 +605,21 @@ def test_switching_the_thinking_keeps_the_conversation_and_applies_from_the_next
         loop_obj = server._ensure_ai_loop()
         loop_obj.provider._transport = fake_transport
         loop_obj.run("一つ目")
-        await server._dispatch(connection, json.dumps({"cmd": "ai_set_thinking", "thinking": "medium"}))
+        await server._dispatch(connection, json.dumps({"cmd": "ai_set_thinking", "thinking": "high"}))
         same_conversation = server._ensure_ai_loop() is loop_obj
         loop_obj.run("二つ目")
-        await server._dispatch(connection, json.dumps({"cmd": "ai_set_thinking", "thinking": "xhigh"}))
+        await server._dispatch(connection, json.dumps({"cmd": "ai_set_thinking", "thinking": "medium"}))
         return server, connection, same_conversation
 
     server, connection, same_conversation = asyncio.run(scenario())
     statuses = connection.of_type("ai_status")
-    assert statuses[0]["thinking"] == "medium" and "error" not in statuses[0]
-    assert statuses[0]["thinking_choices"] == ["off", "low", "medium", "server"]
+    assert statuses[0]["thinking"] == "high" and "error" not in statuses[0]
+    assert statuses[0]["thinking_choices"] == ["off", "low", "high", "xhigh"]
     assert same_conversation, "思考の設定を変えたら会話が作り直された"
     assert sent[0]["chat_template_kwargs"]["reasoning_effort"] == "low"
-    assert sent[-1]["chat_template_kwargs"]["reasoning_effort"] == "medium"
+    assert sent[-1]["chat_template_kwargs"]["reasoning_effort"] == "high"
     assert "一つ目" in json.dumps(sent[-1]["messages"], ensure_ascii=False)
-    assert "error" in statuses[-1] and server._ai_thinking == "medium", "未知の設定で値が変わった"
+    assert "error" in statuses[-1] and server._ai_thinking == "high", "Qwen4 の template が拒否する設定で値が変わった"
 
 
 def test_the_thinking_cannot_change_while_the_ai_is_running(box_session: Session):

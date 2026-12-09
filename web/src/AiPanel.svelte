@@ -66,8 +66,8 @@
   const THINKING_LABEL: Record<AiThinking, string> = {
     off: '思考なし',
     low: '思考 low',
-    medium: '思考 medium',
-    server: 'サーバ任せ',
+    high: '思考 high',
+    xhigh: '思考 xhigh',
   }
 
   /** 送り先を選べるのは鍵を持たないプロバイダだけ(Claudeは固定。`Server._ai_configure` が拒否する)。 */

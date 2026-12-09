@@ -1635,6 +1635,20 @@ MCP の確定の配信をループの外へ(中〜高)、移動の undo/redo で
 - 捨てた: 中心用の別の verb(同じ図形を作るので道具と操作の種類が増えるだけ)、AI にだけ `center` を足す(原則に反する)、表に `x`,`y` と
   `cx`,`cy` を両方持つ(上の字数)。
 
+## アプリ内AIの思考の選択肢を Qwen4 の4値にする(本人の決定 2026-12-09)
+
+- 発端: 画面の「medium」を選ぶと、Qwen4-35B-A3B(b12973)の chat template が `Unexpected reasoning effort medium` の Jinja 例外を投げ、
+  llama-server が HTTP 500 を返した。template が `reasoning_effort` に受ける値は xhigh / high / low / off で、high と xhigh は画面から選べなかった。
+- 決めた: 製品が相手にするモデルは Qwen4-35B-A3B だけにし、Qwen3.8-27B は製品で使わない。選択肢は **思考なし / low / high / xhigh**。
+  medium と「サーバ任せ」を外した。既定は low のまま。実機(Qwen4、M1 Pro)で4つとも応答が返った。
+- 提示した案: (1) 接続したサーバに off / low / medium / high / xhigh を `/apply-template` で試し、500 にならない値だけ出す(出し分け)、
+  (2) 語彙を思考なし / low / high / xhigh に固定する、(3) 両モデルが受ける 思考なし / low / xhigh だけにする。
+  事実として、Qwen3.8 の template は xhigh / medium / low だけを受け high で例外になるので、(2) では 3.8 の high が 500 になる。
+- 捨てた: (1)(出し分けは 3.8 などを使うときの話で、今は要らない)、(3)(Qwen4 の既定の high が選べなくなる)。「サーバ任せ」
+  (template が思考の変数を知らない別モデルへの逃げ道。モデルを固定したので要らない)。
+- 覆る条件: Qwen4 以外のモデルを製品で使うとき。(1) は Qwen4 の実サーバで試作して確かめてある(off・low・high・xhigh が 200、medium が 500)。
+- 既定 low の根拠は Qwen3.8 での測定で、Qwen4 では low / high / xhigh を比べていない。
+
 ## 本人待ち
 
 ### ゴーストの計算を始めるまでの待ち(250 ms)を縮めるか(2026-11-04)

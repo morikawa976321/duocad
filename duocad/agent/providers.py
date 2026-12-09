@@ -41,16 +41,18 @@ from typing import Any, Callable, Iterator, Optional, Sequence
 #: llama-server の既定(`llama-server -c 16384 --port 8080` を想定)。
 DEFAULT_OPENAI_COMPAT_BASE_URL = "http://127.0.0.1:8080/v1"
 
-#: llama-server へ送る思考の設定(画面の選択肢)。`server` は何も送らず、サーバとチャットテンプレートの既定に任せる
-#: (Qwen3.8 のテンプレートの既定は「思考あり・xhigh」。他のモデルを載せたときの逃げ道)。
-THINKING_CHOICES = ("off", "low", "medium", "server")
-#: 既定は low(本人判断。根拠と、繰り返し測定をしなかった理由は docs/LOCAL_LLM_QWEN38.md「製品の思考の設定」)。
+#: llama-server へ送る思考の設定(画面の選択肢)。製品が相手にするモデルは Qwen4-35B-A3B だけで、値はその chat template が
+#: `reasoning_effort` に受ける xhigh / high / low / off と同じ。**template はこれ以外の値(medium など)で Jinja の例外を投げ、
+#: llama-server が HTTP 500 を返す**(b12973 の `/apply-template` で確認)。
+THINKING_CHOICES = ("off", "low", "high", "xhigh")
+#: 既定は low(本人判断。根拠は Qwen3.8-27B での測定で、Qwen4 では測っていない。docs/LOCAL_LLM_QWEN38.md「製品の思考の設定」)。
 DEFAULT_THINKING = "low"
-#: 思考の設定ごとに `chat/completions` へ足す欄。値は docs/LOCAL_LLM_QWEN38.md の測定で送ったものと同じ(Qwen の推奨サンプリング)。
+#: 思考の設定ごとに `chat/completions` へ足す欄。サンプリングは Qwen の推奨値(docs/LOCAL_LLM_QWEN38.md の測定で送ったものと同じ)。
 #: 測定の `seed=1` は送らない(固定すると同じ依頼の頼み直しが同じ答えになる)。
-#: テンプレートが `enable_thinking` / `reasoning_effort` を参照しなければ、その欄は使われないだけでエラーにはならない。
-#: **low はテンプレートがシステムプロンプトの先頭に1行足す**(medium と off は足さない)ので、low と他を切り替えた直後の1往復は
-#: プレフィックスキャッシュが外れて全部を読み直す(実測 約95秒)。
+#: off は `enable_thinking=false` だけを送る(template は `enable_thinking=true` と `reasoning_effort=off`、
+#: `enable_thinking=false` と off 以外の組も例外にする)。
+#: **template はどの設定でも、システムプロンプトの先頭に `Reasoning effort is set to <設定>.` の1行を足す**ので、設定を切り替えた
+#: 直後の1往復は、プレフィックスキャッシュが外れて system + ツール定義を全部読み直す。
 _SAMPLING_THINKING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
 THINKING_PAYLOAD: dict = {
     "off": {
@@ -62,8 +64,8 @@ THINKING_PAYLOAD: dict = {
         "presence_penalty": 1.5,
     },
     "low": {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "low"}, **_SAMPLING_THINKING},
-    "medium": {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "medium"}, **_SAMPLING_THINKING},
-    "server": {},
+    "high": {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "high"}, **_SAMPLING_THINKING},
+    "xhigh": {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "xhigh"}, **_SAMPLING_THINKING},
 }
 
 #: 既定のClaudeモデル。**日付サフィックスを付けない**(この綴りで完結している)。

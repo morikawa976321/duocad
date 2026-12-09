@@ -15,6 +15,8 @@ from duocad.agent import (
     ProviderTimeout,
 )
 from duocad.agent.providers import (
+    THINKING_CHOICES,
+    THINKING_PAYLOAD,
     AssistantTurn,
     ProviderReply,
     ToolCall,
@@ -185,30 +187,37 @@ def _sent_payload(thinking=None) -> dict:
 
 
 def test_llama_server_gets_the_thinking_setting_with_the_sampling_measured_for_it():
-    """落ちたら、Qwen3.8 がテンプレートの既定(思考あり・xhigh)で動く、または測定と違うサンプリングで動く(#135)。"""
+    """落ちたら、既定が思考あり・low にならない、または測定と違うサンプリングで動く(#135)。"""
     default = _sent_payload()
     assert default["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "low"}
     assert (default["temperature"], default["top_p"], default["top_k"], default["presence_penalty"]) == (1.0, 0.95, 20, 0.0)
     assert "seed" not in default
-
-    medium = _sent_payload("medium")
-    assert medium["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "medium"}
 
     off = _sent_payload("off")
     assert off["chat_template_kwargs"] == {"enable_thinking": False}
     assert (off["temperature"], off["top_p"], off["top_k"], off["presence_penalty"]) == (0.7, 0.8, 20, 1.5)
 
 
-def test_leaving_thinking_to_the_server_sends_nothing_extra():
-    """落ちたら、「サーバ任せ」を選んでも Qwen 向けの値が他のモデルへ届く。"""
-    payload = _sent_payload("server")
-    for key in ("chat_template_kwargs", "temperature", "top_p", "top_k", "min_p", "presence_penalty"):
-        assert key not in payload
+def test_every_thinking_choice_sends_what_the_qwen4_template_accepts():
+    """落ちたら、画面に出る選択肢のどれかが Qwen4 の template の例外(HTTP 500)になる送り方になっている。
+
+    template が受けるのは `reasoning_effort` の xhigh / high / low / off だけで、`enable_thinking=true` と off、
+    `enable_thinking=false` と off 以外の組も例外になる。
+    """
+    assert set(THINKING_PAYLOAD) == set(THINKING_CHOICES)
+    for choice in THINKING_CHOICES:
+        kwargs = _sent_payload(choice)["chat_template_kwargs"]
+        if choice == "off":
+            assert kwargs == {"enable_thinking": False}
+        else:
+            assert kwargs == {"enable_thinking": True, "reasoning_effort": choice}
 
 
-def test_an_unknown_thinking_setting_is_refused():
+@pytest.mark.parametrize("thinking", ["medium", "server", "none", ""])
+def test_a_setting_the_qwen4_template_rejects_is_refused_before_it_is_sent(thinking):
+    """落ちたら、`medium` のような template が例外にする値がそのままサーバへ届き、HTTP 500 になる。"""
     with pytest.raises(ValueError):
-        OpenAICompatProvider(transport=FakeTransport([]), thinking="xhigh")
+        OpenAICompatProvider(transport=FakeTransport([]), thinking=thinking)
 
 
 def test_openai_compat_reply_parsing_and_tool_result_messages():

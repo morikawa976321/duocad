@@ -975,7 +975,8 @@ class Server:
         """llama-server へ送る思考の設定を差し替える。**会話は作り直さない**(`_ai_configure` と違い、次の往復から効く)。
 
         実行中は受け付けない(走っている往復と次の往復で設定が混ざる)。ウォームアップはやり直さない: スロットを復元すると、
-        温まっている会話の続き(medium ↔ off ならキャッシュが保たれる)を system + tools だけの状態で上書きする。
+        温まっている会話の続きを system + tools だけの状態で上書きしうる。切り替えた直後の1往復は、システムプロンプト先頭の1行が
+        変わるので全部を読み直す(`providers.THINKING_PAYLOAD`)。
         """
         if self._ai_running:
             return {**self._ai_status(), "error": "AI応答中は思考の設定を変更できない(中断してから)"}

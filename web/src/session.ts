@@ -553,8 +553,8 @@ export interface MeasurePayload {
  */
 export type AiProviderKind = 'openai_compat' | 'anthropic'
 
-/** llama-server へ送る思考の設定(`duocad/agent/providers.py` の `THINKING_CHOICES`)。`server` は何も送らずサーバの既定に任せる。 */
-export type AiThinking = 'off' | 'low' | 'medium' | 'server'
+/** llama-server へ送る思考の設定(`duocad/agent/providers.py` の `THINKING_CHOICES`。Qwen4 の chat template が受ける値)。 */
+export type AiThinking = 'off' | 'low' | 'high' | 'xhigh'
 
 /** 画面に出してよい設定の全部。キーの値は載らない(置いてあるか・どこから読んだか・末尾4文字だけ)。 */
 export interface AiStatus {
@@ -1489,7 +1489,7 @@ export function createSession(hooks: SessionHooks): Session {
         apiKeyHint: message.api_key_hint ?? null,
         running: message.running ?? false,
         providers: message.providers ?? ['openai_compat'],
-        thinking: message.thinking ?? 'server',
+        thinking: message.thinking ?? 'low',
         thinkingChoices: message.thinking_choices ?? [],
         conversationReset: message.conversation_reset ?? false,
         error: message.error,
