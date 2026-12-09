@@ -27,6 +27,9 @@ const ENTITIES = {
   slanted: { kind: 'line', params: { x0: 0.3, y0: -0.2, x1: 10.1, y1: 3.4 } },
   cell: { kind: 'line', params: { x0: 0.2, y0: 0.3, x1: 0.7, y1: 0.4 } },
   stub: { kind: 'line', params: { x0: 0, y0: 0, x1: 10.4, y1: 0 } },
+  arcEnd: { kind: 'arc', params: { cx: -8, cy: -8, radius: 4, start_deg: 0, end_deg: 120 } },
+  arcQuarter: { kind: 'arc', params: { cx: 0, cy: 0, radius: 10, start_deg: 0, end_deg: 90 } },
+  arcOff: { kind: 'arc', params: { cx: 3, cy: -2, radius: 5, start_deg: 30, end_deg: 200 } },
   bezier: { kind: 'bezier', params: { x0: 0, y0: 0, cx1: 3.2, cy1: 5.1, cx2: 7.7, cy2: 5.3, x1: 10, y1: 0.3 } },
 }
 const entityOf = (id) => ENTITIES[id]
@@ -230,6 +233,42 @@ const circleCrossings = ({ cx, cy, diameter }) => {
     assert.ok(isGridCrossing(got), `格子の線の上でない: ${got}`)
     assert.ok(Math.abs(near(got, foot) - near(nearestOf(all, foot), foot)) < 1e-9, `最も近い交点でない: ${raw} → ${got}`)
   }
+}
+
+// 円弧: 両端の外までカーソルを振る(落とした点は端に丸められる)。端が格子線に載る弧(arcEnd の終端は u=-10、arcQuarter は両端)では、
+// 求根が端の交点を浮動小数の誤差で落とし、遠くの交点を返したことがある(composer レビュー 2026-12-09 の再現値 (-10.2, -4.4))
+{
+  const toRad = (deg) => (deg * Math.PI) / 180
+  for (const name of ['arcEnd', 'arcQuarter', 'arcOff']) {
+    const { cx, cy, radius, start_deg: start, end_deg: end } = ENTITIES[name].params
+    const sweep = end - start
+    const at = (deg) => [cx + radius * Math.cos(toRad(deg)), cy + radius * Math.sin(toRad(deg))]
+    const inArc = (point) => {
+      const deg = (Math.atan2(point[1] - cy, point[0] - cx) * 180) / Math.PI
+      const offset = (((deg - start) % 360) + 360) % 360
+      return offset <= sweep + 1e-9 || offset >= 360 - 1e-9
+    }
+    const onGrid = (value) => Math.abs(value - Math.round(value)) < 1e-9
+    // 輪郭と全格子線の交点(弧の外の交点は捨て、格子線に載る端は足す)
+    const all = circleCrossings({ cx, cy, diameter: radius * 2 }).filter(inArc)
+    for (const tip of [at(start), at(end)]) {
+      if (onGrid(tip[0])) all.push([Math.round(tip[0]), tip[1]])
+      if (onGrid(tip[1])) all.push([tip[0], Math.round(tip[1])])
+    }
+    for (let step = 0; step <= 40; step += 1) {
+      const deg = start - 6 + ((sweep + 12) * step) / 40
+      const clamped = Math.min(end, Math.max(start, deg))
+      const foot = at(clamped)
+      const side = step % 2 === 0 ? 0.3 : -0.3
+      const raw = [cx + (radius + side) * Math.cos(toRad(deg)), cy + (radius + side) * Math.sin(toRad(deg))]
+      const got = snap(raw[0], raw[1], hitOf(name))
+      assert.ok(Math.abs(Math.hypot(got[0] - cx, got[1] - cy) - radius) < 1e-9 && inArc(got), `${name}: 弧の上でない: ${raw} → ${got}`)
+      assert.ok(isGridCrossing(got), `${name}: 格子の線の上でない: ${raw} → ${got}`)
+      assert.ok(Math.abs(near(got, foot) - near(nearestOf(all, foot), foot)) < 1e-9, `${name}: 最も近い交点でない: ${raw} → ${got}`)
+    }
+  }
+  const [u, v] = snap(-10.2, -4.4, hitOf('arcEnd'))
+  assert.ok(u === -10 && Math.abs(v - (-8 + 4 * Math.sin(toRad(120)))) < 1e-9, `弧の終端(格子線に載る)へ寄らない: ${u}, ${v}`)
 }
 
 // 楕円と傾いた長方形: 輪郭の上のまま、格子の線の上へ

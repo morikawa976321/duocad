@@ -945,8 +945,11 @@ export function snapToEntity(
  * 輪郭の上のまま置ける場所が格子の目に載る(輪郭の上で丸めが消えると、線の上の格子点がマウスで置けない)。
  * 格子の線と交わらない図形(1目に収まる短い図形、`intersectables` を持たないベジエ)は落とした点そのもの。
  *
- * 候補は、落とした点の前後の格子線(u と v それぞれ切り捨て・切り上げの計4本)との交点だけ。輪郭が局所的に直線なら
- * 最も近い交点は必ずこの4本のどれかの上にある。交点の整数側の座標は格子線の値で置き直す(求根の誤差を残さない)。
+ * 候補は、落とした点の前後の格子線(u と v それぞれ切り捨て・切り上げの計4本)との交点と、格子線の上にある図形の端。
+ * 輪郭が局所的に直線なら最も近い交点は必ずこの4本のどれかの上にある。交点の整数側の座標は格子線の値で置き直す
+ * (求根の誤差を残さない)。
+ * 端を別に足すのは、求根では端の判定が浮動小数でぶれて、端に載る交点を落とすことがあるため(円弧の終端が格子線に載ると、
+ * 落とした点が終端に丸められて座標が整数になり、隣の格子線も見ないまま遠くの交点を返した)。
  * 刻みは `snapSketchPoint` の格子の丸めと同じ 1mm。
  */
 export function snapToEntityGrid(
@@ -977,7 +980,47 @@ export function snapToEntityGrid(
     const gridLine: IntersectableCurve = { kind: 'segment', a: [minU - 1, at], b: [maxU + 1, at] }
     for (const curve of curves) for (const hit of curveIntersections(curve, gridLine)) consider([hit[0], at])
   }
+  for (const curve of curves) {
+    for (const end of curveEnds(curve)) {
+      const [endU, endV] = end.at
+      if (!end.vertical && onGridLine(endU)) consider([Math.round(endU), endV])
+      if (!end.horizontal && onGridLine(endV)) consider([endU, Math.round(endV)])
+    }
+  }
   return best
+}
+
+/** 座標が 1mm 格子の線の上にあるとみなす誤差[mm](浮動小数の丸めだけ格子線から外れた値を、その線の上として扱う)。 */
+const GRID_LINE_TOLERANCE_MM = 1e-9
+
+function onGridLine(value: number): boolean {
+  return Math.abs(value - Math.round(value)) < GRID_LINE_TOLERANCE_MM
+}
+
+/**
+ * 線分と円弧の両端。円・楕円は端を持たない。`vertical` / `horizontal` は線分が u 一定 / v 一定の向きのとき真:
+ * 整数座標の線分は線全体が格子線の上にあり、端がその格子線の上にあっても交点ではない(線に沿った向きの端は足さない)。
+ * 円弧の端は、格子線に接していても触れる点なので常に足す(`segmentCircleIntersections` の接点と同じ扱い)。
+ */
+function curveEnds(curve: IntersectableCurve): Array<{ at: [number, number]; vertical: boolean; horizontal: boolean }> {
+  if (curve.kind === 'segment') {
+    const vertical = curve.a[0] === curve.b[0]
+    const horizontal = curve.a[1] === curve.b[1]
+    return [
+      { at: [curve.a[0], curve.a[1]], vertical, horizontal },
+      { at: [curve.b[0], curve.b[1]], vertical, horizontal },
+    ]
+  }
+  if (curve.kind !== 'arc') return []
+  const at = (deg: number): [number, number] => {
+    const radians = (deg * Math.PI) / 180
+    return [curve.center[0] + curve.radius * Math.cos(radians), curve.center[1] + curve.radius * Math.sin(radians)]
+  }
+  return [curve.startDeg, curve.startDeg + arcSweepDeg(curve.startDeg, curve.endDeg)].map((deg) => ({
+    at: at(deg),
+    vertical: false,
+    horizontal: false,
+  }))
 }
 
 /**
