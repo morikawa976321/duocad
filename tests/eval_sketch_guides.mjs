@@ -108,6 +108,11 @@ near(midpoint.hit.snapDirection, [1, 0], '中点のティックの向き')
 
 const line = layer.lineAt(...screen(14, 2), frame, { u: 14, v: 2 }, DEFAULT_RESOLUTION, project)
 near(line.hit.snapAt, [14, 0], '線の上へ落とす')
+near(
+  layer.lineAt(...screen(14.3, 2), frame, { u: 14.3, v: 2 }, DEFAULT_RESOLUTION, project).hit.snapAt,
+  [14, 0],
+  '線の上は格子の線との交点へ止まる(スケッチの図形の線と同じ)',
+)
 assert.equal(line.hit.kind, 'line')
 assert.equal(line.hit.entity, 0)
 assert.equal(layer.lineAt(...screen(14, -9), frame, { u: 14, v: -9 }, DEFAULT_RESOLUTION, project), null, '線の半径(6 px)の外')

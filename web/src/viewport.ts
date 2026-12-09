@@ -1564,7 +1564,9 @@ export function createViewport(container: HTMLElement): Viewport {
   /**
    * スケッチモードの吸着の当たり: 編集中のスケッチの図形(`sketchEntityAt`)と、点を待っている間だけボディ由来の吸着先
    * (`sketchGuides.ts`)。段(点 → 中点 → 線)は図形と同じで、同じ段の中は画面の距離で近い方(同着は図形。`nearerSide`)。
-   * 図形の距離は、その当たりで置く点(`snappedSketchUv`)までの画面の距離で測る。返す2つは同時に立たない。
+   * 図形の距離は、その当たりで置く点(`snappedSketchUv`)までの画面の距離で測る。ただし線は格子の線との交点へ寄せる前の点
+   * (線へ落とした点)まで測る: ボディ由来の線の距離は線そのものまでで、寄せた先まで測ると同着でも必ず図形が負ける。
+   * 返す2つは同時に立たない。
    */
   function sketchSnapAt(offsetX: number, offsetY: number): { entity: SketchEntityHit | null; guide: SketchGuideHit | null } {
     const sketchId = activeSketchId
@@ -1575,7 +1577,7 @@ export function createViewport(container: HTMLElement): Viewport {
     }
     const project = projector()
     const screenDistSq = (hit: SketchEntityHit): number => {
-      const [u, v] = snappedSketchUv(raw.u, raw.v, hit, target)
+      const [u, v] = snappedSketchUv(raw.u, raw.v, hit, target, false)
       if (!project.project(toWorld(target.frame, u, v), snapScreen)) return Infinity
       return distSq(offsetX, offsetY, snapScreen.x, snapScreen.y)
     }
@@ -1797,12 +1799,16 @@ export function createViewport(container: HTMLElement): Viewport {
     return toScreen(toWorld(target.frame, u, v))
   }
 
-  /** カーソル強調の位置。段の規則はクリックと同じ `snapSketchPoint`(図形は編集中スケッチの `handles` から引く)。 */
+  /**
+   * カーソル強調の位置。段の規則はクリックと同じ `snapSketchPoint`(図形は編集中スケッチの `handles` から引く)。
+   * `onGrid` を偽にすると、線の上では格子の線との交点へ寄せる前の(線へ落とした)点を返す。
+   */
   function snappedSketchUv(
     rawU: number,
     rawV: number,
     hit: SketchEntityHit | SketchGuideHit | null,
     sketch: SketchScene,
+    onGrid = true,
   ): [number, number] {
     return snapSketchPoint(
       rawU,
@@ -1810,7 +1816,7 @@ export function createViewport(container: HTMLElement): Viewport {
       hit,
       (entityId) => sketch.handles.find((item) => item.entityId === entityId),
       resolution.applied(),
-      true,
+      onGrid,
     )
   }
 

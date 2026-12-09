@@ -941,6 +941,89 @@ export function snapToEntity(
 }
 
 /**
+ * `snapToEntity` で輪郭へ落とした点から、輪郭が 1mm 格子の線(u か v が整数)と交わる点のうち、いちばん近いものへ寄せる。
+ * 輪郭の上のまま置ける場所が格子の目に載る(輪郭の上で丸めが消えると、線の上の格子点がマウスで置けない)。
+ * 格子の線と交わらない図形(1目に収まる短い図形、`intersectables` を持たないベジエ)は落とした点そのもの。
+ *
+ * 候補は、落とした点の前後の格子線(u と v それぞれ切り捨て・切り上げの計4本)との交点と、格子線の上にある図形の端。
+ * 輪郭が局所的に直線なら最も近い交点は必ずこの4本のどれかの上にある。交点の整数側の座標は格子線の値で置き直す
+ * (求根の誤差を残さない)。
+ * 端を別に足すのは、求根では端の判定が浮動小数でぶれて、端に載る交点を落とすことがあるため(円弧の終端が格子線に載ると、
+ * 落とした点が終端に丸められて座標が整数になり、隣の格子線も見ないまま遠くの交点を返した)。
+ * 刻みは `snapSketchPoint` の格子の丸めと同じ 1mm。
+ */
+export function snapToEntityGrid(
+  kind: string,
+  params: Record<string, number>,
+  u: number,
+  v: number,
+  resolution: ViewResolution = DEFAULT_RESOLUTION,
+): [number, number] {
+  const projected = snapToEntity(kind, params, u, v, resolution)
+  const curves = entityIntersectables(kind, params)
+  if (curves.length === 0) return projected
+  const [minU, minV, maxU, maxV] = curvesBox(curves)
+  let best = projected
+  let bestDistSq = Infinity
+  const consider = (point: [number, number]) => {
+    const distSq = (point[0] - projected[0]) ** 2 + (point[1] - projected[1]) ** 2
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq
+      best = point
+    }
+  }
+  for (const at of new Set([Math.floor(projected[0]), Math.ceil(projected[0])])) {
+    const gridLine: IntersectableCurve = { kind: 'segment', a: [at, minV - 1], b: [at, maxV + 1] }
+    for (const curve of curves) for (const hit of curveIntersections(curve, gridLine)) consider([at, hit[1]])
+  }
+  for (const at of new Set([Math.floor(projected[1]), Math.ceil(projected[1])])) {
+    const gridLine: IntersectableCurve = { kind: 'segment', a: [minU - 1, at], b: [maxU + 1, at] }
+    for (const curve of curves) for (const hit of curveIntersections(curve, gridLine)) consider([hit[0], at])
+  }
+  for (const curve of curves) {
+    for (const end of curveEnds(curve)) {
+      const [endU, endV] = end.at
+      if (!end.vertical && onGridLine(endU)) consider([Math.round(endU), endV])
+      if (!end.horizontal && onGridLine(endV)) consider([endU, Math.round(endV)])
+    }
+  }
+  return best
+}
+
+/** 座標が 1mm 格子の線の上にあるとみなす誤差[mm](浮動小数の丸めだけ格子線から外れた値を、その線の上として扱う)。 */
+const GRID_LINE_TOLERANCE_MM = 1e-9
+
+function onGridLine(value: number): boolean {
+  return Math.abs(value - Math.round(value)) < GRID_LINE_TOLERANCE_MM
+}
+
+/**
+ * 線分と円弧の両端。円・楕円は端を持たない。`vertical` / `horizontal` は線分が u 一定 / v 一定の向きのとき真:
+ * 整数座標の線分は線全体が格子線の上にあり、端がその格子線の上にあっても交点ではない(線に沿った向きの端は足さない)。
+ * 円弧の端は、格子線に接していても触れる点なので常に足す(`segmentCircleIntersections` の接点と同じ扱い)。
+ */
+function curveEnds(curve: IntersectableCurve): Array<{ at: [number, number]; vertical: boolean; horizontal: boolean }> {
+  if (curve.kind === 'segment') {
+    const vertical = curve.a[0] === curve.b[0]
+    const horizontal = curve.a[1] === curve.b[1]
+    return [
+      { at: [curve.a[0], curve.a[1]], vertical, horizontal },
+      { at: [curve.b[0], curve.b[1]], vertical, horizontal },
+    ]
+  }
+  if (curve.kind !== 'arc') return []
+  const at = (deg: number): [number, number] => {
+    const radians = (deg * Math.PI) / 180
+    return [curve.center[0] + curve.radius * Math.cos(radians), curve.center[1] + curve.radius * Math.sin(radians)]
+  }
+  return [curve.startDeg, curve.startDeg + arcSweepDeg(curve.startDeg, curve.endDeg)].map((deg) => ({
+    at: at(deg),
+    vertical: false,
+    horizontal: false,
+  }))
+}
+
+/**
  * スケッチの当たり判定(`SketchEntityHit`)が拾った図形へ (u,v) を落とす。
  *
  * **クリック(`addPoint`)と幽霊(`hoverPoint`)は必ずこの関数を通すこと**(App.svelte
@@ -951,6 +1034,9 @@ export function snapToEntity(
  * `resolution` は**当たり判定(`sketchEntityAt`)が使っている折れ線の粗さ**
  * (`viewport.viewResolution()`)をそのまま渡すこと —— bezierのように `toPoints` の
  * 近似で当たる種別は、ここがずれると「当たった線」と「落ちる座標」が別になる。
+ *
+ * 線に当たっているとき、`onGrid` なら輪郭が 1mm 格子の線と交わる点へ寄せ(`snapToEntityGrid`)、そうでなければ輪郭への
+ * 最近傍点をそのまま返す。
  */
 export function snapToSketchEntity(
   entity: { kind: string; params: Record<string, number> },
@@ -958,12 +1044,13 @@ export function snapToSketchEntity(
   u: number,
   v: number,
   resolution: ViewResolution = DEFAULT_RESOLUTION,
+  onGrid = false,
 ): [number, number] {
   if (point !== null) {
     const handle = entityHandles(entity.kind, entity.params).find((item) => item.key === point)
     if (handle) return [handle.u, handle.v]
   }
-  return snapToEntity(entity.kind, entity.params, u, v, resolution)
+  return (onGrid ? snapToEntityGrid : snapToEntity)(entity.kind, entity.params, u, v, resolution)
 }
 
 /**
@@ -973,11 +1060,13 @@ export function snapToSketchEntity(
  *
  * 1. `hit.snapAt` があれば**そのまま**(点マーカー・角・交点と、ボディ由来の吸着先 `SketchGuideHit` の全部)。`hit.entityId` の
  *    図形へ射影すると、交点は連続的な最近傍点になるだけでめったに交点そのものへ戻らない(`SketchEntityHit.snapAt`)。
- * 2. 当たった図形へ `snapToSketchEntity`(点マーカー上ならその点、線上なら射影)。
+ * 2. 当たった図形へ `snapToSketchEntity`(点マーカー上ならその点、線上なら射影。`roundGrid` のときは射影した点から、
+ *    線が 1mm 格子の線と交わる最も近い点へ寄せる)。
  * 3. 何にも当たっていなければ、`roundGrid` のときだけ (u,v) をそれぞれ 1mm へ丸める。
  *
- * 層をまたぐ契約: 3 の刻み(1mm)は `gridScale.ts` の `TIERS` の最小段と一致させること
- * (`sketchCursorOverlay.GRID_SNAP_TOLERANCE_MM` も同じ刻みを前提にする)。
+ * 層をまたぐ契約: 2 と 3 の刻み(1mm)は `gridScale.ts` の `TIERS` の最小段と一致させること
+ * (`sketchCursorOverlay.GRID_SNAP_TOLERANCE_MM` も同じ刻みを前提にする)。ボディ由来の線(`sketchGuides.ts` の `lineAt`)も
+ * 当たりの時点で同じ寄せ方(`snapToEntityGrid`)をして `snapAt` に入れる。
  *
  * `entityOf` は呼び出し側が引く —— App はサーバの `sketches[].entities`、viewport は編集中スケッチの
  * 描画用 `handles`(編集中のスケッチにしか無い)。`resolution` は当たり判定が使っている折れ線の粗さ
@@ -1001,7 +1090,7 @@ export function snapSketchPoint(
   if (!('entityId' in hit)) return fallback()
   const entity = entityOf(hit.entityId)
   if (!entity) return fallback()
-  return snapToSketchEntity(entity, hit.point, u, v, resolution)
+  return snapToSketchEntity(entity, hit.point, u, v, resolution, roundGrid)
 }
 
 /**
