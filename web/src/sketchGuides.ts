@@ -8,7 +8,7 @@
 import * as THREE from 'three'
 
 import { type ViewResolution } from './adaptiveResolution'
-import { entityPoints, snapToEntity } from './entityKinds'
+import { entityPoints, snapToEntityGrid } from './entityKinds'
 import { planePoint } from './planeMath'
 import { closestOnPolyline, type ProjectedPoint, type ScreenProjector } from './polylinePick'
 import { distSq } from './screenPick'
@@ -149,7 +149,7 @@ export function createSketchGuideLayer(): SketchGuideLayer {
       }
       if (bestEntity < 0) return null
       const item = guides.entities[bestEntity]
-      const snapAt = snapToEntity(item.kind, item.params, raw.u, raw.v, resolution)
+      const snapAt = snapToEntityGrid(item.kind, item.params, raw.u, raw.v, resolution)
       return { hit: { sketchId: guides.sketchId, snapAt, kind: 'line', entity: bestEntity }, distSq: bestDistSq }
     },
     setHover(hit, frame, resolution) {
