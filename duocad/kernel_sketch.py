@@ -1160,6 +1160,21 @@ def rectangle_corners(params: dict) -> List[Tuple[float, float]]:
     ]
 
 
+def rectangle_center(params: dict) -> Tuple[float, float]:
+    """長方形の中心(対角の2隅の中点)。"""
+    corners = rectangle_corners(params)
+    return ((corners[0][0] + corners[2][0]) / 2, (corners[0][1] + corners[2][1]) / 2)
+
+
+def rectangle_corner_from_center(
+    center: Tuple[float, float], width: float, height: float, angle: float
+) -> Tuple[float, float]:
+    """中心 `center`・傾き `angle`(度・中心まわり)の長方形の基準の角。`web/src/entityKinds.ts` の
+    `rectangleCornerFromCenter` と同じ規則でなければならない。"""
+    half = rectangle_center({"x": 0.0, "y": 0.0, "width": width, "height": height, "angle": angle})
+    return (center[0] - half[0], center[1] - half[1])
+
+
 def _edges_rectangle(ax3: "gp_Ax3", params: dict) -> List[Any]:
     corners = [_brep_planar._to_pnt(ax3, u, v) for u, v in rectangle_corners(params)]
     edges = []

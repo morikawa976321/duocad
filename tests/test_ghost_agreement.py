@@ -57,6 +57,15 @@ def _pattern_agrees(session: Session, sketch_id: str, source: str, verb: str, ar
     return len(ghosts)
 
 
+def test_a_centered_tilted_rectangle_ghost_is_where_the_core_puts_it(session: Session) -> None:
+    """落ちたら: 中心で指した長方形の下書きと、確定した形が別の場所に出る。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    args = {"anchor": "center", "center": [12.0, -3.0], "width": 14.0, "height": 6.0, "angle": 290.0}
+    ghost = _ghost(session, "add_rectangle", args, editing=sketch_id)["sketch"]
+    entity_id = session.add_rectangle(sketch_id, **args)["entity_id"]
+    assert _canonical(ghost) == _canonical([_entity(session, sketch_id, entity_id)])
+
+
 def test_a_rectangular_pattern_ghost_lands_where_the_copies_do(session: Session) -> None:
     sketch_id = session.sketch_create("XY")["sketch_id"]
     circle = session.add_circle(sketch_id, [0.0, 0.0], 4.0)["entity_id"]

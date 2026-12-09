@@ -224,8 +224,8 @@ def describe_ops() -> dict:
             },
             {
                 "op": "param_eq",
-                "args": {"name": "str (diameter / width など params のキー)", "value": "number"},
-                "doc": "図形の params[name] が value と等しい(差が 1e-6 以下)。そのキーを持たない図形は対象外。kind_is と併用したときはその種別のキーでなければ断る",
+                "args": {"name": "str (diameter / width / cx など、表の列名)", "value": "number"},
+                "doc": "図形の値 name が value と等しい(差が 1e-6 以下)。長方形の位置は中心 cx,cy(基準の角 x,y でも指せる)。そのキーを持たない図形は対象外。kind_is と併用したときはその種別のキーでなければ断る",
             },
             {
                 "op": "within",
@@ -289,7 +289,7 @@ def _normalize_condition(kind: str, condition: dict) -> dict:
         name = condition.get("name")
         if not isinstance(name, str):
             raise ValueError(f"param_eq needs 'name' as a str, got {type(name).__name__}")
-        known = sorted({key for entity_kind in _sketch.ENTITY_KINDS for key in _sketch.entity_param_keys(entity_kind)})
+        known = sorted({key for entity_kind in _sketch.ENTITY_KINDS for key in _sketch.entity_param_names(entity_kind)})
         if name not in known:
             raise ValueError(f"unknown param name: {name!r} (one of {known})")
         return {"op": op, "name": name, "value": _require_number(condition, "value")}
@@ -326,7 +326,7 @@ def _check_param_names(where: Sequence[dict]) -> None:
     if len(kinds) != 1:
         return
     (entity_kind,) = kinds
-    keys = _sketch.entity_param_keys(entity_kind)
+    keys = _sketch.entity_param_names(entity_kind)
     for condition in where:
         if condition["op"] == "param_eq" and condition["name"] not in keys:
             raise ValueError(f"{entity_kind} has no param {condition['name']!r} (one of {list(keys)})")
@@ -540,7 +540,7 @@ def _entity_matches(entity, condition: dict) -> bool:
     if op == "kind_is":
         return entity.kind == condition["value"]
     if op == "param_eq":
-        value = entity.params.get(condition["name"])
+        value = _sketch.entity_param_value(entity.kind, entity.params, condition["name"])
         return value is not None and abs(value - condition["value"]) <= PARAM_TOLERANCE
     if op == "within":
         u_min, u_max, v_min, v_max = _kernel_sketch.entities_extent_2d(

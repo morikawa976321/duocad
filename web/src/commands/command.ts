@@ -281,6 +281,8 @@ export interface ChoiceArgSpec extends ArgSpecCommon {
   options: Array<{ value: string; label: string; buttonId: string; sends?: unknown; impliedBy?: string; title?: string }>
   /** 何も押していない間に選ばれている扱いにする `value`(上の docstring の条件を満たすものだけ)。 */
   default?: string
+  /** 点の指し方を選ぶ選択肢の印(長方形の 角 / 中心)。`default` を持つ。how に数えない(`isHowInput`): 選ばなくても点だけで確定する。 */
+  beforePoints?: true
 }
 
 /** 選択肢がサーバへ出す値(`sends` が無ければ `value`)。`null` は「出さない」。 */
@@ -731,10 +733,11 @@ function takesManyTargets(spec: ArgSpec): boolean {
   return spec.kind === 'entities'
 }
 
-/** その引数は how(どうするか)の入力か —— `needsEnter` の条件(2)。数値・選択肢・文字列。新しい入力の種別を足すときは必ずここへ足すこと。`fromPoints` の数値だけは how に数えない(空欄でも点から値が決まる。打ちたい人はEnterで言える)。 */
+/** その引数は how(どうするか)の入力か —— `needsEnter` の条件(2)。数値・選択肢・文字列。新しい入力の種別を足すときは必ずここへ足すこと。`fromPoints` の数値と `beforePoints` の選択肢は how に数えない(何もしなくても値が決まる。変えたい人はクリックの前に言える)。 */
 function isHowInput(spec: ArgSpec): boolean {
   if (spec.kind === 'number') return spec.fromPoints !== true
-  return spec.kind === 'choice' || spec.kind === 'text'
+  if (spec.kind === 'choice') return spec.beforePoints !== true
+  return spec.kind === 'text'
 }
 
 /** 見えている幽霊をそのまま確定してよいコマンドか(`fromPoints` の寸法を持つか)。持つコマンドは点をあと1つ待つ状態でもマウス位置で形が決まっているので、そこでのEnterは画面に出ている形を確定する。持たないコマンド(`sketch_create`)は幽霊が無く、引数が揃うまで確定できない。 */

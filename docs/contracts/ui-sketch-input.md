@@ -11,7 +11,7 @@
   - **`when` は肯定形で書く**(`values.mode === 'rotate'`)。`values` は「いま集まっている値」で確定値ではなく、`!== 'translate'` と書くとモード選択前から回転側の引数を要求し始める。
   - **`ArgSpecCommon` に足した種別は必ず `argSatisfied` / `promptFor` / `liveArgs` の3箇所を通る**。呼び出し側で `spec.when?.(values)` を書き直さない(`argApplies` を使う)。
   - 省略できるピックは `firstMissingArg` が指さない。人が「指す」ボタンで構える(`armedPick`)のが唯一の入口で、外すボタンが既定へ戻す手。
-  - **`needsEnter` は `pick` を「即適用の側」に数える**(対象を1つだけ指すので終わりが機械に分かる)。ピックだけのコマンドは即適用になる。意図しないなら how(数値・選択肢)を足す。即適用になる顔ぶれは `tests/test_ui_command_wiring.py::test_which_commands_apply_without_enter` が固定。
+  - **`needsEnter` は `pick` を「即適用の側」に数える**(対象を1つだけ指すので終わりが機械に分かる)。ピックだけのコマンドは即適用になる。意図しないなら how(数値・選択肢)を足す。点の指し方を選ぶだけの選択肢は `beforePoints`(`default` を持つ)にすると how に数えず、即適用のまま。即適用になる顔ぶれは `tests/test_ui_command_wiring.py::test_which_commands_apply_without_enter` が固定。
   - `MOVE_BODY.args` の**並びが動線**(ピックを角度より前に置くのは「回転を選んだ瞬間に辺が指せる」ため。`firstMissingArg` の順序=何を先に問うか)。
 - `CommandHost` のチャンネル: `wantsPick(): PickTarget|null` / `setPick(ref): boolean` / prop `onWantsPick`、App 側 `wantedPick`(`__duocad.wantedPick` は検査用の穴)。`commands/moveMode.ts` の `MOVE_MODE_OPTIONS`/`isTranslateMode`/`isRotateMode`/`rejectAngle` は `features.ts` と `sketch.ts` の両方から使う(片方をもう片方から import しない)。`move_body`/`move_sketch_entities` は `catalog` の `ws="table"` で、回転の引数は `required=False` で表に開いている。
 - **ピックした参照を共有選択集合へ入れない。** コアの `require_bodies` は選択からボディを逆引きするので、軸に使った辺を入れると**その部品まで一緒に回る**。`onPick`/`onSketchPick` では `host.wantsPick()` の分岐を `event.edge`/`event.vertex`/`event.sketchEntity` の分岐より**前**に置く。
@@ -38,7 +38,7 @@
 ## スケッチ入力(クリック・打鍵の両立)(`commands/sketch.ts` / `sketchGeometry.ts`)
 
 - 描く5 verb(`add_line` / `add_rectangle` / `add_circle` / `add_ellipse` / `add_arc`)は**クリックだけでも打鍵だけでも**置ける。寸法欄は `NumberArgSpec.fromPoints?: true`(空欄なら集めた点から導く寸法。値は作らず `build` が点から計算する)で、`commitsGhost(command)`(`fromPoints` 寸法を1つ以上持つか)が「見えている幽霊をそのまま確定してよい」を決める。`CommandHost` は `commitSource`(`built ?? ghostBuilt`)/ `canCommit` を見て、Enter・ボタン押し直しは `ready` ではなく `canCommit` を見る。**サーバの verb 契約は変えない。**
-  - 対応: `add_line` = 点 `p0/p1`、寸法 `length`(`sketch-line-length`)/`angle_deg`(`sketch-line-angle`)。`add_rectangle` = `corner/opposite`、`width`/`height`。`add_circle` = `center/rim`、`diameter`(`sketch-diameter`)。`add_ellipse` = `center/axis_end/via`、`width`(`sketch-ellipse-width`)/`height`(`sketch-ellipse-height`)/`angle`(`sketch-ellipse-angle`)。`add_arc` = `p0/p1/via`、`radius`(`sketch-arc-radius`)。`#sketch-arc-start`/`#sketch-arc-end` は無い(角度は始点・終点のクリックで決まる)。
+  - 対応: `add_line` = 点 `p0/p1`、寸法 `length`(`sketch-line-length`)/`angle_deg`(`sketch-line-angle`)。`add_rectangle` = 指し方 `anchor`(`#sketch-rect-anchor-corner` / `-center`。既定は角)ごとに点 `corner/opposite` か `center/rim`、`width`/`height`/`angle`(`sketch-rect-angle`)。`add_circle` = `center/rim`、`diameter`(`sketch-diameter`)。`add_ellipse` = `center/axis_end/via`、`width`(`sketch-ellipse-width`)/`height`(`sketch-ellipse-height`)/`angle`(`sketch-ellipse-angle`)。`add_arc` = `p0/p1/via`、`radius`(`sketch-arc-radius`)。`#sketch-arc-start`/`#sketch-arc-end` は無い(角度は始点・終点のクリックで決まる)。
 - `add_point`(`#sketch-point`)は点 `point` の1クリックだけで置く(寸法を持たないので Enter も幽霊も無い)。点の図形は辺を持たず
   領域を割らない。描き方は線の端点の取っ手と同じ印で、編集中も編集していないスケッチでも常に描く(編集していないスケッチでは
   立体の裏に回ると隠れる。`sketchLayer.ts` の `sketchPointEntityMaterial`)。選択は常に点 `{sketch, entity, point: "cx"}`
@@ -50,7 +50,7 @@
 - **`fromPoints` の数値は `isHowInput` に数えない**(数えると5 verb が Enter 必須へ戻り `test_which_commands_apply_without_enter` が落ちる)。**`argSatisfied` は `fromPoints` の空欄を「揃っている」側に倒す**(判定は `command.ts` の1箇所。呼び出し側で `spec.fromPoints` を書き直さない)。**ただし、打ってあるのに読めない式(`50mm`・`1/0`)が残っている間は `canCommit` を偽にする**(`expression.ts` の `firstUnreadableExpression`。読めない式は値にならず空欄と見分けがつかないので、止めないと打ち間違いが黙って捨てられ、点から導いた別の寸法で確定される。理由は prompt に出る)。
 - **`hover`(`App.svelte` の `hoverPoint`)はポインタが canvas から出ても消えない**(`viewport.ts` の `onPointerLeave` は `planeMoveListener` を呼ばない)。「角をクリック→寸法を打つ→Enter」はこの性質に乗っている。`onPointerLeave` で `hoverPoint` を `null` にするとその経路が全部落ちる。
 - **楕円・線分・円の点は打った寸法で要らなくなる**(`when`)。`axis_end` は `width` と `angle` を両方打てば、`via` は `height` を打てば、線分の `p1` は `length` と `angle_deg` を両方打てば、円の `rim` は `diameter` を打てば待たない(残りの点のクリックで確定する)。待ちの1行は `PointArgSpec.typedInstead` でその打ち方を添える。**長方形の `opposite` は省かない**(対角の点は幅・高さのほかに、1つ目の角からどちらへ描くかも決める)。2点目を待つ間は幽霊が出ない(幽霊は待っている点が最後の1つのときだけ組む。円弧と同じ)。
-- **長方形の入力に角度欄は無い**(マウスで置く長方形は軸平行。コアは `angle` を持つが WS/画面は送らない `ws=False`)。
+- **長方形の傾きは欄に打つ**(空欄は0。2点目は傾けた軸の向きに読むので、幅と高さも傾けた向きに測る。幾何は `sketchGeometry.ts` の `rectFromPoints` / `centerRectFromPoints`)。
 - **線分の長さ・角度欄のマウス追従薄字**: `NumberArgSpec.live?(args): number | null`(名前で `build` の結果を引けない寸法だけが持つ。`ADD_LINE` の `length`/`angle_deg`、`args.p0/p1`=`ghostBuilt.args` から作る)。`placeholderFor` の優先順位は「`spec.name` で `build` の結果を引く→引けなければ `spec.live`」。**`live` は表示だけに使い、サーバへ送る引数を増やさない**(`add_line` の `build` 出力は `{p0, p1}` のまま)。`live` が受けるのは `ghostBuilt.args`(打った寸法を織り込んだ点)で生の入力値ではない(打った側の欄は `numberText[spec.name] !== ''` のガードで実入力になる)。`live` は `fromPoints` を持つ数値 spec にしか意味がない(`placeholderFor` が `spec.fromPoints !== true` を先に弾く)。
 - 罠: puppeteer の `page.evaluate` から `window.__duocad.sketches` の要素を素のオブジェクトで返すと Svelte 5 の `$state` プロキシで `{}` に潰れる。ブラウザ側で `JSON.stringify` するか数値を向こうで計算して返す。
 
@@ -69,11 +69,11 @@
 
 ## 長方形の角度(`duocad/kernel_sketch.py` / `sketch.py` / `entityKinds.ts`)
 
-- `rectangle_corners(params) -> [P0=基準の角, P1=P0+width方向, P2=対角, P3=P0+height方向]`(反時計回り)と `rectangle_angle(params)=params.get("angle",0.0)`(実体は `duocad/kernel_sketch.py`)。**長方形の形を読む処理は全部これを通す**(自分で `x+width` を書かない)。`Entity.params["rectangle"]` は `x, y, width, height, angle` の5個で **`angle` は必ず最後**(度・反時計・基準の角まわり)。`EntityKindOps.rotate`/`.mirror` は `Dict[str,float]` を1つ返す(種別は変わらない)。`add_rectangle(doc, sketch_id, corner, width, height, angle=0.0)`。
+- `rectangle_corners(params) -> [P0=基準の角, P1=P0+width方向, P2=対角, P3=P0+height方向]`(反時計回り)と `rectangle_angle(params)=params.get("angle",0.0)`(実体は `duocad/kernel_sketch.py`)。**長方形の形を読む処理は全部これを通す**(自分で `x+width` を書かない)。`Entity.params["rectangle"]` は `x, y, width, height, angle` の5個で **`angle` は必ず最後**(度・反時計・基準の角まわり)。`EntityKindOps.rotate`/`.mirror` は `Dict[str,float]` を1つ返す(種別は変わらない)。`add_rectangle(doc, sketch_id, corner, width, height, angle=0.0, *, anchor="corner", center=None)`。
 - **4隅の規則はコア(`kernel_sketch.rectangle_corners`)と TS(`entityKinds.ts` の `rectangleCorners`)の2箇所にある。片方だけ変えない**(幽霊と確定結果が別の向きになる)。
 - **`rectangle.snap()` は `rectangleCorners` の4辺へ射影するので回転に追随する**。スナップ計算は `entityKinds.ts` の `snap()` 1箇所。
 - **`angle` の値そのものを期待値にしない**(同じ4隅を張る `angle` と基準の角の組は複数ある。鏡映は基準の角を `P3` の像へ移すので軸平行の鏡映でも `angle=180` が出る)。検算は**4隅の集合**で行う。
-- `catalog.py` の `add_rectangle` の `Param("angle", ..., required=False, ws=False)`: WebSocket は `angle` を受けない（届いても渡さない）。画面の長方形は軸平行で、`angle` を持つのは MCP と、回転・鏡映の結果の長方形だけ。
+- `add_rectangle` の位置は `anchor` で指し方を選ぶ(`"corner"` は `corner`、`"center"` は `center`。合わない組は ValueError)。受け付けた時点で基準の角に直すので、図形と操作ログの形は変わらない。中心から角への変換は `kernel_sketch.rectangle_corner_from_center` と `entityKinds.ts` の `rectangleCornerFromCenter` で揃える。
 - **旧文書(`angle` を持たない時代のログ)の長方形は `params` が4個のまま。** `angle` の追加では `FORMAT_VERSION` を上げていない(版 3 は円の直径化)。`params["angle"]` を直接添字で読まず、必ず `kernel.rectangle_angle` / TS `rectangleAngle`(`params.angle ?? 0`)を通す。旧長方形をまるごと回す(`move_sketch_entities` の `mode="rotate"`)と `_write_params` が `angle` を足し、その undo は `previous` に `angle` が無いことから足した `angle` を外す(外さないと undo した文書と再生した文書のキーが食い違う)。
 - **罠(例外もログも出さずに壊れる形)**: 旧長方形はキーが少ない。`move_sketch._write_params` は `KeyError('angle')`(書き戻す側で足す。`tests/test_move_verbs.py::test_rotating_a_rectangle_from_a_log_without_angle`)、`mirror_sketch._mirrored_plan` の「元と完全に重なる複製」検査はキー数の違いで常に不一致になり重なった複製を素通しした(元が持つキーだけで比べる。`tests/test_mirror_verbs.py::test_a_rectangle_from_a_log_without_angle_still_refuses_a_self_overlapping_copy`)。旧文書を触る変更では「旧 entity はキーが少ない」を毎回疑う。
 

@@ -119,7 +119,7 @@ export const COMMAND_PARAMS: Record<CommandName, readonly string[]> = {
   add_line: ['sketch_id', 'p0', 'p1'],
   add_circle: ['sketch_id', 'center', 'diameter'],
   add_ellipse: ['sketch_id', 'center', 'width', 'height', 'angle'],
-  add_rectangle: ['sketch_id', 'corner', 'width', 'height', 'angle'],
+  add_rectangle: ['sketch_id', 'corner', 'width', 'height', 'angle', 'anchor', 'center'],
   add_arc: ['sketch_id', 'center', 'radius', 'start_deg', 'end_deg'],
   extrude: ['distance', 'taper', 'mode', 'body_id'],
   revolve: ['axis', 'axis_line', 'angle', 'mode', 'symmetric', 'body_id'],
@@ -217,7 +217,7 @@ export interface CommandArguments {
   add_line: { sketch_id: string; p0: unknown[]; p1: unknown[] }
   add_circle: { sketch_id: string; center: unknown[]; diameter: number }
   add_ellipse: { sketch_id: string; center: unknown[]; width: number; height: number; angle: number }
-  add_rectangle: { sketch_id: string; corner: unknown[]; width: number; height: number }
+  add_rectangle: { sketch_id: string; corner?: unknown[]; width: number; height: number; angle?: number; anchor?: string; center?: unknown[] }
   add_arc: { sketch_id: string; center: unknown[]; radius: number; start_deg: number; end_deg: number }
   extrude: { distance: number; taper?: number; mode: string }
   revolve: { axis?: string; axis_line?: object; angle?: number; mode: string; symmetric?: boolean }

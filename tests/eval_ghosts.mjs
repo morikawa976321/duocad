@@ -21,7 +21,7 @@
 import './ts_resolve_hook.mjs'
 
 const source = new URL('../web/src/', import.meta.url)
-const { ghostCopies } = await import(new URL('entityKinds.ts', source).href)
+const { ghostCopies, ghostEntity } = await import(new URL('entityKinds.ts', source).href)
 const { bodyGhostRotation, ghostSources, resolvePicksForGhost } = await import(new URL('ghostArgs.ts', source).href)
 const { bodyGhostMatrix } = await import(new URL('viewportTypes.ts', source).href)
 
@@ -49,6 +49,9 @@ const results = cases.map((item) => {
       m[2] * x + m[6] * y + m[10] * z + m[14],
     ])
     return { sketch: [], rotation, probe }
+  }
+  if (item.verb === 'add_rectangle') {
+    return { sketch: [ghostEntity(item.verb, args)], rotation: null, probe: null }
   }
   return {
     sketch: ghostCopies(item.verb, args, ghostSources(context, item.verb, args)),

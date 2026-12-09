@@ -437,8 +437,33 @@ def entity_kind_ops(kind: str) -> EntityKindOps:
 
 
 def entity_param_keys(kind: str) -> Tuple[str, ...]:
-    """その種別の `params` のキー。表に無い種別は ValueError。"""
+    """その種別の `params` のキー(文書に保存する名前)。表に無い種別は ValueError。"""
     return entity_kind_ops(kind).params
+
+
+def entity_ai_params(kind: str, params: Dict[str, float]) -> Dict[str, float]:
+    """AI に見せる名前の値(`describe_document` の表の列と、述語 `param_eq` の名前)。保存した `params` と違うのは
+    長方形だけで、基準の角 `x`,`y` の代わりに中心 `cx`,`cy` を持つ(円・楕円と同じ表し方)。角は表に出さない。"""
+    if kind != "rectangle":
+        return params
+    cx, cy = kernel_sketch.rectangle_center(params)
+    return {"cx": cx, "cy": cy, **{key: value for key, value in params.items() if key not in ("x", "y")}}
+
+
+def entity_param_names(kind: str) -> Tuple[str, ...]:
+    """述語 `param_eq` に書ける名前。AI に見せる名前(`entity_ai_params`)の後に、保存した `params` のキーを足したもの
+    (`x`,`y` で長方形を指す既存の述語を断らない)。表に無い種別は ValueError。"""
+    keys = entity_param_keys(kind)
+    if kind != "rectangle":
+        return keys
+    return ("cx", "cy", *(key for key in keys if key not in ("x", "y")), "x", "y")
+
+
+def entity_param_value(kind: str, params: Dict[str, float], name: str) -> Optional[float]:
+    """述語 `param_eq` が読む値。保存した `params` のキーでも、AI に見せる名前でも引ける。その名前を持たなければ None。"""
+    if name in params:
+        return params[name]
+    return entity_ai_params(kind, params).get(name)
 
 
 def entity_point_keys(kind: str) -> Tuple[Tuple[str, str], ...]:
@@ -703,11 +728,28 @@ def add_rectangle(
     width: float,
     height: float,
     angle: float = 0.0,
+    *,
+    anchor: str = "corner",
+    center: Any = None,
 ) -> EntityId:
-    """`corner` を基準の角とする幅 `width`・高さ `height` の長方形を足して EntityId を返す。
-    `angle`(度・反時計回り)は基準の角まわりの傾き。
+    """幅 `width`・高さ `height` の長方形を足して EntityId を返す。位置は `anchor` で指定の仕方を選ぶ:
+    "corner" は基準の角 `corner`(`angle` はその角まわり)、"center" は中心 `center`(`angle` は中心まわり)。
+    選んでいない方の点を渡すと ValueError。図形とログに持つのは、どちらでも基準の角。
     """
-    x, y = point_2d(corner, "corner")
+    if anchor == "corner":
+        if corner is None or center is not None:
+            raise ValueError(
+                'anchor "corner"(省略時)は corner を渡し、center は渡さない。中心で指定するなら anchor="center" と center を渡す'
+            )
+        x, y = point_2d(corner, "corner")
+    elif anchor == "center":
+        if center is None or corner is not None:
+            raise ValueError('anchor "center" は center を渡し、corner は渡さない')
+        x, y = kernel_sketch.rectangle_corner_from_center(
+            point_2d(center, "center"), float(width), float(height), float(angle)
+        )
+    else:
+        raise ValueError(f'anchor は "corner" か "center": {anchor!r}')
     params = {
         "x": x,
         "y": y,
@@ -1016,9 +1058,22 @@ def _enter_add_ellipse(
 
 @entry(VERB_ADD_RECTANGLE)
 def _enter_add_rectangle(
-    document: Document, sketch_id: str, corner: Any, width: float, height: float, angle: float = 0.0
+    document: Document,
+    sketch_id: str,
+    *,
+    width: float,
+    height: float,
+    corner: Any = None,
+    angle: float = 0.0,
+    anchor: str = "corner",
+    center: Any = None,
 ) -> dict:
-    return {"entity_id": add_rectangle(document, _drawable(document, sketch_id), corner, width, height, angle)}
+    sketch = _drawable(document, sketch_id)
+    return {"entity_id": add_rectangle(document, sketch, corner, width, height, angle, anchor=anchor, center=center)}
+
+
+# `corner` は省略できるのに `width`・`height` より前に渡すので、`Session.add_rectangle` の位置引数の並びを宣言する
+_enter_add_rectangle.positional = ("sketch_id", "corner", "width", "height", "angle")
 
 
 @entry(VERB_ADD_ARC)
