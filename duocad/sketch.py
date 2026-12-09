@@ -437,8 +437,33 @@ def entity_kind_ops(kind: str) -> EntityKindOps:
 
 
 def entity_param_keys(kind: str) -> Tuple[str, ...]:
-    """その種別の `params` のキー。表に無い種別は ValueError。"""
+    """その種別の `params` のキー(文書に保存する名前)。表に無い種別は ValueError。"""
     return entity_kind_ops(kind).params
+
+
+def entity_ai_params(kind: str, params: Dict[str, float]) -> Dict[str, float]:
+    """AI に見せる名前の値(`describe_document` の表の列と、述語 `param_eq` の名前)。保存した `params` と違うのは
+    長方形だけで、基準の角 `x`,`y` の代わりに中心 `cx`,`cy` を持つ(円・楕円と同じ表し方)。角は表に出さない。"""
+    if kind != "rectangle":
+        return params
+    cx, cy = kernel_sketch.rectangle_center(params)
+    return {"cx": cx, "cy": cy, **{key: value for key, value in params.items() if key not in ("x", "y")}}
+
+
+def entity_param_names(kind: str) -> Tuple[str, ...]:
+    """述語 `param_eq` に書ける名前。AI に見せる名前(`entity_ai_params`)の後に、保存した `params` のキーを足したもの
+    (`x`,`y` で長方形を指す既存の述語を断らない)。表に無い種別は ValueError。"""
+    keys = entity_param_keys(kind)
+    if kind != "rectangle":
+        return keys
+    return ("cx", "cy", *(key for key in keys if key not in ("x", "y")), "x", "y")
+
+
+def entity_param_value(kind: str, params: Dict[str, float], name: str) -> Optional[float]:
+    """述語 `param_eq` が読む値。保存した `params` のキーでも、AI に見せる名前でも引ける。その名前を持たなければ None。"""
+    if name in params:
+        return params[name]
+    return entity_ai_params(kind, params).get(name)
 
 
 def entity_point_keys(kind: str) -> Tuple[Tuple[str, str], ...]:

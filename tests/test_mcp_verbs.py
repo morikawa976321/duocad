@@ -850,22 +850,45 @@ def test_entity_table_keeps_values_under_their_columns_when_old_rectangles_lack_
 
     assert described["by_kind"] == {"rectangle": 2, "line": 1}
     rectangles = described["entities"]["rectangle"]
-    assert rectangles["cols"] == ["entity_id", "x", "y", "width", "height", "angle", "cx", "cy"]
-    assert rectangles["rows"][0] == ["entity-legacy-rect", 1, 2, 10, 4, None, 6, 4]
-    assert rectangles["rows"][1] == [current, 3, 4, 6, 7, 30, 3.848076211, 8.531088913]
+    assert rectangles["cols"] == ["entity_id", "cx", "cy", "width", "height", "angle"]
+    assert rectangles["rows"][0] == ["entity-legacy-rect", 6, 4, 10, 4, None]
+    assert rectangles["rows"][1] == [current, 3.848076211, 8.531088913, 6, 7, 30]
     assert described["entities"]["line"]["rows"] == [[line, 0, 0, 5, 0]]
 
 
 def test_add_rectangle_by_center_lands_on_the_center(empty_session: Session):
-    """落ちたら: 中心で指した長方形が中心からずれる、または表の中心が違う。"""
+    """落ちたら: 中心で指した長方形が中心からずれる、または表の中心が違う。表に基準の角は出ない(文書には保存される)。"""
     server = McpServer(DocumentTools(empty_session))
     sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
     call(server, "add_rectangle",
          {"sketch_id": sketch_id, "anchor": "center", "center": [10, 20], "width": 6, "height": 4, "angle": 90})
 
-    row = call(server, "describe_document", {"sketch_id": sketch_id})["entities"]["rectangle"]["rows"][0]
+    table = call(server, "describe_document", {"sketch_id": sketch_id})["entities"]["rectangle"]
+    stored = empty_session.document.sketches[0].entities[0].params
 
-    assert row[1:] == [12, 17, 6, 4, 90, 10, 20]  # x, y(基準の角), width, height, angle, cx, cy
+    assert table["cols"][1:] == ["cx", "cy", "width", "height", "angle"]
+    assert table["rows"][0][1:] == [10, 20, 6, 4, 90]
+    assert (stored["x"], stored["y"]) == (12, 17)
+
+
+def test_a_rectangle_is_found_by_the_center_copied_from_the_table(empty_session: Session):
+    """落ちたら: 表の `cx`,`cy`(小数9桁に丸めた値)を述語に写しても、傾いた長方形を指せない。"""
+    server = McpServer(DocumentTools(empty_session))
+    sketch_id = call(server, "sketch_create", {"base_plane": "XY"})["sketch_id"]
+    tilted = call(
+        server, "add_rectangle", {"sketch_id": sketch_id, "corner": [3, 4], "width": 6, "height": 7, "angle": 30}
+    )["entity_id"]
+    call(server, "add_rectangle", {"sketch_id": sketch_id, "corner": [20, 0], "width": 10, "height": 4})
+    table = call(server, "describe_document", {"sketch_id": sketch_id})["entities"]["rectangle"]
+    _id, cx, cy, *_rest = next(row for row in table["rows"] if row[0] == tilted)
+
+    selected = call(server, "set_selection", {"predicate": {"kind": "entity", "sketch": sketch_id, "where": [
+        {"op": "kind_is", "value": "rectangle"},
+        {"op": "param_eq", "name": "cx", "value": cx},
+        {"op": "param_eq", "name": "cy", "value": cy},
+    ]}})
+
+    assert [item["entity"] for item in selected["selection"]["items"]] == [tilted]
 
 
 @pytest.mark.parametrize(

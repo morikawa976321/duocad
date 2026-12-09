@@ -293,6 +293,9 @@ def test_a_zero_match_proposal_still_replaces_the_previous_selection(doc: Docume
         ({"kind": "entity", "where": [{"op": "kind_is", "value": "circle"},
                                       {"op": "param_eq", "name": "radius", "value": 1}]},
          "円に radius は無い(diameter)。黙って0件にしない"),
+        ({"kind": "entity", "where": [{"op": "kind_is", "value": "rectangle"},
+                                      {"op": "param_eq", "name": "diameter", "value": 1}]},
+         "長方形に diameter は無い。cx,cy を受けても、無い名前は断る"),
     ],
 )
 def test_invalid_predicates_are_rejected(doc: Document, bad: dict, why: str):
@@ -504,6 +507,28 @@ def test_sketch_entities_are_selected_by_kind_and_parameter_and_added_by_predica
         ]},
     )
     assert [item["entity"] for item in selection.get_selection(document).items] == holes + squares
+
+
+def test_a_rectangle_is_selected_by_its_center_and_still_by_its_corner():
+    """長方形の `cx`,`cy` は中心(傾いていても。表の値=小数9桁に丸めた値を写しても一致する)で、`kind_is` と併せても断られない。
+    保存した基準の角 `x`,`y` で指す述語も通る。落ちたら、AI が表で見た長方形を述語で指せない。"""
+    document = Document()
+    sketch_id = sketch_create(document, base_plane("XY"))
+    tilted = add_rectangle(document, sketch_id, (3.0, 4.0), 6.0, 7.0, 30.0)  # 中心 (3.848076211, 8.531088913)
+    flat = add_rectangle(document, sketch_id, (20.0, 0.0), 10.0, 4.0)  # 中心 (25, 2)
+    circle = add_circle(document, sketch_id, (25.0, 50.0), 3.0)
+
+    def select(*conditions: dict) -> list:
+        where = [{"op": "param_eq", "name": name, "value": value} for name, value in conditions]
+        found = predicates.evaluate(document, {"kind": "entity", "where": [{"op": "kind_is", "value": "rectangle"}, *where]})
+        return [item["entity"] for item in found]
+
+    assert select(("cx", 3.848076211), ("cy", 8.531088913)) == [tilted]
+    assert select(("cx", 25.0), ("cy", 2.0), ("angle", 0.0)) == [flat]
+    assert select(("x", 3.0), ("y", 4.0)) == [tilted]
+    assert select(("cx", 3.0)) == [], "cx は基準の角の x ではない"
+    everything = predicates.evaluate(document, {"kind": "entity", "where": [{"op": "param_eq", "name": "cx", "value": 25.0}]})
+    assert [item["entity"] for item in everything] == [flat, circle], "種別を絞らなければ円の中心にも効く"
 
 
 def test_entity_within_uses_the_sketch_coordinates_and_refers_to_a_point_as_a_click_does():

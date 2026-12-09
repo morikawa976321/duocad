@@ -140,26 +140,24 @@ def _entity_tables(entities: list) -> tuple[dict, dict]:
     種類は最初に現れた順、行はスケッチの中の並び(作成順)。"""
     groups: dict[str, tuple[list, list]] = {}
     for entity in entities:
-        keys, members = groups.setdefault(entity.kind, ([], []))
+        keys, rows = groups.setdefault(entity.kind, ([], []))
+        # 値は AI に見せる名前で持つ。長方形は基準の角 `x`,`y` でなく中心 `cx`,`cy`(傾いた長方形の中心を AI に
+        # 三角関数で計算させず、列も増やさない。`sketch.entity_ai_params`)。
+        values = sketch.entity_ai_params(entity.kind, entity.params)
         # 列は先頭の図形でなく、その種類に現れたキーすべてで決める。`angle` を持たない時代に保存された長方形が
         # 混ざる(`kernel_sketch.rectangle_angle`)。無い値は null にして、列と値をずらさない。
-        for key in entity.params:
+        for key in values:
             if key not in keys:
                 keys.append(key)
-        members.append(entity)
-    by_kind = {kind: len(members) for kind, (_keys, members) in groups.items()}
+        rows.append((entity.id, values))
+    by_kind = {kind: len(rows) for kind, (_keys, rows) in groups.items()}
     tables = {
         kind: {
             "cols": ["entity_id", *keys],
-            "rows": [[entity.id, *(entity.params.get(key) for key in keys)] for entity in members],
+            "rows": [[entity_id, *(values.get(key) for key in keys)] for entity_id, values in rows],
         }
-        for kind, (keys, members) in groups.items()
+        for kind, (keys, rows) in groups.items()
     }
-    if "rectangle" in tables:
-        # `x`,`y` は基準の角。傾いた長方形の中心を AI に三角関数で計算させないため、中心の列を足す
-        tables["rectangle"]["cols"] += ["cx", "cy"]
-        for row, entity in zip(tables["rectangle"]["rows"], groups["rectangle"][1]):
-            row += kernel_sketch.rectangle_center(entity.params)
     return by_kind, tables
 
 

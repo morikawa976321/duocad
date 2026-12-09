@@ -384,7 +384,7 @@ PREDICATE_HELP = (
     '{"op": "length_lt", "value": 数} / {"op": "kind_is", "value": "line"|"circle"|"other"} / '
     '{"op": "on_boundary_of_face", "face": 面の番号}(その面の外周の辺。body が要る)。'
     '図形の条件: {"op": "kind_is", "value": "point"|"line"|"circle"|"ellipse"|"rectangle"|"arc"|"bezier"} / '
-    '{"op": "param_eq", "name": "diameter" など params のキー, "value": 数}(差が 1e-6 以下なら等しい)。'
+    '{"op": "param_eq", "name": "diameter" や "cx" など表の列名, "value": 数}(差が 1e-6 以下なら等しい。長方形の位置は中心 cx,cy)。'
     "refs とは同時に渡せない"
 )
 
@@ -399,7 +399,7 @@ COMMANDS: tuple[Command, ...] = (
             "図形の値が要るときだけ sketch_id(と kinds)を渡して、そのスケッチの図形を"
             "種類ごとの表 entities.<種類> = {cols, rows} で取る。"
             "rows の1行が図形1つ(先頭が entity_id、続く値は cols の順。値の無い所は null)。"
-            "長方形の x,y は基準の角、cx,cy は中心。"
+            "長方形の位置は中心 cx,cy(円・楕円と同じ。基準の角は表に無く、cx,cy,width,height,angle から計算できる)。"
             "set_visible や describe_shape、pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
             "存在するかを知るために使う。"
             "document_open が false なら人が文書を開いていない(トップ画面)ので、"
