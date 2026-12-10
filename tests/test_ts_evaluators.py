@@ -15,6 +15,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 EVALUATORS = [
     "eval_ai_result.mjs",
     "eval_arc_sweep.mjs",
+    "eval_body_mesh.mjs",
     "eval_choice_sync.mjs",
     "eval_degenerate_edge_pick.mjs",
     "eval_edge_segments.mjs",
