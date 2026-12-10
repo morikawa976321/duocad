@@ -45,8 +45,12 @@ export interface BodyMesh {
   dispose(): void
 }
 
-/** 面の境界線を `EdgesGeometry` と同じ規則(閾値角 20 度)で、面ごとに求める(面をまたいだ辺はどれも境界)。 */
-const EDGE_THRESHOLD_DEGREES = 20
+/**
+ * 面の境界線は面ごとに求め(面をまたいだ辺はどれも境界)、面の縁だけを描く。閾値は `EdgesGeometry` の上限の 180 度で、
+ * 同じ面の内側の折れ目は描かない。OCCT は R0.5 の縁の丸めのような細いトーラス面を扇形の細長い三角形に分け、隣り合う
+ * 三角形が最大 79° 折れる(Ø94 mm の蓋で実測)。20 度で拾うと、その三角形の辺が帯に線として出る(docs/WEB_PITFALLS.md)。
+ */
+const FACE_EDGE_THRESHOLD_DEGREES = 180
 
 /**
  * 面ごとの外接球と境界線を、面の頂点の配列(`positions`)ごとに覚える。カメラで測り直した面だけが新しい配列で届き、
@@ -80,7 +84,7 @@ function faceSphere(face: FaceGeometry): THREE.Sphere {
 function faceEdges(face: FaceGeometry): Float32Array {
   const known = perFace.get(face.positions) as { sphere: THREE.Sphere; edges: Float32Array | null }
   if (known.edges !== null) return known.edges
-  known.edges = edgeSegments(float32(face.positions), face.indices, EDGE_THRESHOLD_DEGREES)
+  known.edges = edgeSegments(float32(face.positions), face.indices, FACE_EDGE_THRESHOLD_DEGREES)
   return known.edges
 }
 

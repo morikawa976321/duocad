@@ -35,7 +35,7 @@ function random() {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
-const THRESHOLDS = [0, 1, 20, 45, 90, 179]
+const THRESHOLDS = [0, 1, 20, 45, 90, 179, 180] // 180 は面の境界線の閾値(`bodyMesh.ts`)
 
 // three の形(角で頂点が分かれた箱、継ぎ目と極で頂点が重なる球・円柱・円錐)
 const shapes = {
