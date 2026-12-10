@@ -286,6 +286,7 @@ def test_a_passed_face_that_occt_cannot_mesh_is_still_reported_untriangulated():
                                      BRepPrimAPI_MakeBox(5.0, 5.0, 5.0).Shape()])
     payload = kernel.tessellate(compound, 0.01)
     assert payload['untriangulated'] == [1]
+    assert payload['collapsed'] == [], '幅のある面を潰れた面と見誤ると、STL が欠けた面のまま書く'
     assert payload['boundary']['unresolved'] == [] and [e['face'] for e in payload['boundary']['near_vertex']] == [1]
 
 

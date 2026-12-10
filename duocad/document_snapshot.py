@@ -414,6 +414,7 @@ def _warm_records(bodies: List[Body], warm: Optional[list], memo: Memo) -> tuple
                     "recipe": tuple(held["recipe"]),
                     "closed": held["closed"],
                     "failed": list(held["failed"]),
+                    "collapsed": list(held.get("collapsed") or ()),
                     "count": len(held["faces"]),
                     "box": held.get("box"),
                     "blob": FaceBlob(data),
@@ -447,6 +448,7 @@ def _restored_warm(records: Any, body_count: int) -> List[Optional[dict]]:
                 record["faces"] = {
                     "recipe": (float(held["recipe"][0]), float(held["recipe"][1])), "closed": held["closed"],
                     "failed": [int(index) for index in held["failed"]], "box": held.get("box"),
+                    "collapsed": [int(index) for index in held.get("collapsed") or ()],
                     "faces": unpack_faces(held["blob"]), "blob": held["blob"],
                 }
             except Exception:  # noqa: BLE001
