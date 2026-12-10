@@ -600,6 +600,7 @@ def tessellate(
           "faces": [{"index": int, "kind": str, "area": float, "centroid": [..],
                      "normal": [..], "positions": [x,y,z, ...], "indices": [i,j,k, ...]}],
           "untriangulated": [int, ...],   # 三角形が取れなかった面の添字(通常は空)
+          "collapsed": [int, ...],        # untriangulated のうち三角形が要らない潰れた面(`kernel_meshing.collapsed_faces`)
           "boundary": {...},              # 境界折れ線の交差検査と共有辺再分割の診断(`kernel_meshing.mesh_shape`)
         }
 
@@ -644,6 +645,7 @@ def tessellate(
         "bbox": _brep_geometry._bounding_box(faces),
         "faces": faces,
         "untriangulated": untriangulated,
+        "collapsed": kernel_meshing.collapsed_faces(shape_map, untriangulated, boundary["unresolved"]),
         "boundary": boundary,
     }
 
@@ -737,7 +739,7 @@ def tessellate_reusing(shape: "TopoDS_Shape", deviation: float, angular_deflecti
     missing = [index for index in range(1, total + 1) if index not in reuse]
     measured = (
         tessellate_faces(shape, {(float(deviation), float(angular_deflection)): missing}, closed=False) if missing
-        else {"faces": {}, "untriangulated": [], "boundary": kernel_meshing.merge_diagnostics([])}
+        else {"faces": {}, "untriangulated": [], "collapsed": [], "boundary": kernel_meshing.merge_diagnostics([])}
     )
     faces = [dict(reuse[index], index=index) if index in reuse else measured["faces"][index] for index in range(1, total + 1)]
     untriangulated = list(measured["untriangulated"])
@@ -749,6 +751,7 @@ def tessellate_reusing(shape: "TopoDS_Shape", deviation: float, angular_deflecti
         "bbox": _brep_geometry._bounding_box(faces),
         "faces": faces,
         "untriangulated": untriangulated,
+        "collapsed": list(measured["collapsed"]),
         "boundary": measured["boundary"],
     }
 
@@ -756,7 +759,7 @@ def tessellate_reusing(shape: "TopoDS_Shape", deviation: float, angular_deflecti
 def tessellate_faces(shape: "TopoDS_Shape", groups: Dict[Tuple[float, float], Iterable[int]], *, closed: bool = True) -> dict:
     """指定した面だけを、`(偏差, 角度偏差)` の組ごとに三角形分割する(面単位のキャッシュ `view.DocumentView` の口)。
 
-    戻り値: `{"faces": {面の添字: tessellate() の faces[i] と同じ形}, "untriangulated": [...], "boundary": {...},
+    戻り値: `{"faces": {面の添字: tessellate() の faces[i] と同じ形}, "untriangulated": [...], "collapsed": [...], "boundary": {...},
     "closed": bool}`(`closed=False` で頼んだら `"closed"` は None。形ごとに1回で足りる)。組ごとに compound にして測る。組が全面なら形状そのものを測る(`tessellate()` と同じ結果)。
     組の間で共有する辺の分割は伝わらず、曲線の共有辺には粗い側の偏差ぶんの隙間が開きうる。
     """
@@ -785,10 +788,12 @@ def tessellate_faces(shape: "TopoDS_Shape", groups: Dict[Tuple[float, float], It
                 described[index] = payload
     finally:
         BRepTools.Clean_s(shape)  # 形に残さない(`tessellate` の外部の罠)
+    boundary = kernel_meshing.merge_diagnostics(passes)
     return {
         "faces": described,
         "untriangulated": sorted(untriangulated),
-        "boundary": kernel_meshing.merge_diagnostics(passes),
+        "collapsed": kernel_meshing.collapsed_faces(shape_map, sorted(untriangulated), boundary["unresolved"]),
+        "boundary": boundary,
         "closed": is_closed_shell(shape) if closed else None,
     }
 

@@ -28,7 +28,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Union
 
-from . import kernel, meshbody
+from . import kernel, mesh_repair, meshbody
 from .document import Body, BodyId, Document
 
 PathLike = Union[str, Path]
@@ -110,16 +110,26 @@ def _triangles_of(body: Body):
 
     **面積が float64 の時点で0の三角形は除く**(球の極・円錐の頂点・角のフィレット球面片。OCCT が標準で出す)。
     残すと `meshbody.write_stl` の float32 検査が必ず断り、これらの形が書き出せない。
+
+    三角形が要らない潰れた面(`collapsed`)は分割の失敗に数えない。閉じた形(`kernel.is_closed_shell`)は継ぎ目の割れを
+    閉じ、閉じなければ断る(`mesh_repair.close_cracks`。割れが無ければ三角形は画面と同じまま)。開いた形は確かめない。
     """
     if body.mesh is not None:
         return meshbody.triangles(body.mesh)
     payload = kernel.tessellate(body.shape, STL_DEVIATION, kernel.DEFAULT_ANGULAR_DEFLECTION)
-    missing = payload.get('untriangulated') or []
+    collapsed = set(payload.get('collapsed') or [])
+    missing = [index for index in payload.get('untriangulated') or [] if index not in collapsed]
     unresolved = (payload.get('boundary') or {}).get('unresolved') or []
     if missing or unresolved:
         raise ValueError(f'cannot write STL: {body.name} に分割できない面がある: '
                          f'untriangulated={missing[:20]}, unresolved={unresolved[:5]}')
-    return meshbody.triangles_with_area(meshbody.from_tessellation(payload))
+    corners = meshbody.corners_with_area(meshbody.from_tessellation(payload))
+    if kernel.is_closed_shell(body.shape):
+        try:
+            corners, _repaired = mesh_repair.close_cracks(corners, STL_DEVIATION)
+        except ValueError as error:
+            raise ValueError(f'cannot write STL: {body.name} の三角形が閉じない: {error}') from None
+    return corners.tolist()
 
 
 def export_body_ids(doc: Document) -> list[BodyId]:

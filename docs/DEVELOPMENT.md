@@ -341,6 +341,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 - **選択の粒度はボディ単位だけ**（メッシュには面の指紋が無い）。メッシュボディを含むドラッグ一括選択は丸ごと落ちる
   （範囲外の添字と同じ挙動に揃えてある）。
 - **STLは混在した文書でも1本に両方書く**（メッシュはそのまま、B-repはその場で `kernel.tessellate`。画面の三角形とビット単位で同じ。ただし球の極・円錐の頂点・角のフィレットに OCCT が出す面積0の三角形だけは除く。メッシュボディの縮退は断る）。
+  閉じた B-rep は継ぎ目の割れ（潰れた面の両隣の T 字・0 付近の最後の桁のずれ・float32 で潰れる三角形）を閉じてから書き、閉じなければ断る（`mesh_repair.close_cracks`。割れの無い形はビット単位で同じまま）。
+  三角形が要らない潰れた面（幅が辺の許容差以下の2辺の面。`kernel_meshing.collapsed_faces`）は分割の失敗に数えず、画面にも警告を出さない。
   **STEPはメッシュを含む文書を断る**（ファイルも作らない）。
 - **undo / redo に載る。** メッシュボディの追加は操作ログ1行（verb `add_mesh_body`）で三角形は `args` に入る。
   元になったB-repは持たない（持つと再生時に別の形が復元される）。代償は数万三角形でJSONが数MBになること。
@@ -407,6 +409,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 | `duocad/interference_worker.py` | 干渉チェックの子プロセス（`worker_process` に形の `load` を載せた親側の `WorkerProcess` と、`python -m` で起こす子の本体） | ✗ | ✗ |
 | `duocad/kernel_meshing.py` | OCCTの面分割の段階制御と境界折れ線の交差検査（`tessellate` の実体） | **○** | ✗ |
 | `duocad/boundary_check.py` | 境界折れ線の交差・接触・重なりの判定（固定εを使わない） | ✗ | ✗ |
+| `duocad/mesh_repair.py` | 閉じた形の三角形の継ぎ目の割れを閉じ、閉じたことを確かめる（STL 書き出しの直前） | ✗ | ✗ |
 | `duocad/mesh_intersections.py` | 三角形メッシュの自己交差 | ✗ | ✗ |
 | `duocad/session.py` | `Session`（1つの文書を持つサーバ側の状態。verbを掛ける唯一の口 `apply`。配りものは `view`、自動保存の進行は `autosaver`、最適化の実行と記録は `optimization`、結果配送の控えは `optimization_results` へ委譲） | ✗ | ✗ |
 | `duocad/autosave.py` | `Autosave`（書き込みの排他・順序・古い要求の省略・完了と失敗の回収、未保存状態） | ✗ | ✗ |

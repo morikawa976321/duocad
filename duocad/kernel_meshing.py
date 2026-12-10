@@ -592,3 +592,39 @@ def merge_diagnostics(passes: List[dict]) -> dict:
         amplifications=int(sum(diag['amplifications'] for diag in passes)),
         passes=passes,
     )
+
+
+def collapsed_faces(shape_map, indices, unresolved) -> List[int]:
+    """三角形が取れなかった面 `indices`(`shape_map` の1始まり)のうち、三角形が要らない潰れた面。
+
+    潰れた面 = 輪郭が辺2本の1周だけで、平均の幅(面積 / 周長)が辺の許容差(最小のもの。`Precision::Confusion` 未満は切り上げ)以下。
+    フィレットの端が平面に触れた所に幅 3e-9 mm の2辺の面ができ、OCCT の面分割は偏差・角度・方式(Delabella/Watson)を
+    どう変えても三角形を出さない(実測 2026-12-07)。隣の面とは許容差の内側で接しているので欠けではなく、辺の点列が
+    隣の面と揃わないぶんの継ぎ目は STL 書き出しが閉じる(`mesh_repair.close_cracks`)。
+    辺2本に限るのは、自己交差した輪郭(蝶ネクタイ形)の面積が打ち消し合って0になるのを潰れた面と見誤らないため。
+    境界の交差を解消できなかった面(`unresolved`)は含めない。
+    """
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    skip = {entry['face'] for entry in unresolved}
+    collapsed = []
+    for index in indices:
+        if index in skip:
+            continue
+        face = TopoDS.Face_s(shape_map.FindKey(index))
+        wires = _brep_topology.subshapes(face, TopAbs_ShapeEnum.TopAbs_WIRE)
+        edges = _brep_topology.subshapes(face, TopAbs_ShapeEnum.TopAbs_EDGE)
+        if len(wires) != 1 or len(edges) != 2:
+            continue
+        perimeter = 0.0
+        for edge in edges:
+            props = GProp_GProps()
+            BRepGProp.LinearProperties_s(edge, props)
+            perimeter += props.Mass()
+        tolerance = max(min(BRep_Tool.Tolerance_s(TopoDS.Edge_s(edge)) for edge in edges), Precision.Confusion_s())
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props)
+        if abs(props.Mass()) <= perimeter * tolerance:
+            collapsed.append(index)
+    return collapsed

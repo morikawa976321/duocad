@@ -125,6 +125,8 @@ class _FaceTessellations:
         self._bare_index_of: dict = {}  # 位置を外した鍵 -> 添字
         self.by_recipe: "OrderedDict[tuple, dict]" = OrderedDict()  # (偏差, 角度偏差) -> {面の添字: 面の三角形}
         self.untriangulated: "OrderedDict[tuple, set]" = OrderedDict()
+        #: 取れなかった面のうち潰れた面(`kernel_meshing.collapsed_faces`。測り方に依らない)。スナップショットの控えへ載せる
+        self.collapsed: set = set()
         #: (偏差, 角度偏差) -> {面の添字: 測った回の番号}(`one_batch`)
         self.batch_of: "OrderedDict[tuple, dict]" = OrderedDict()
         self._batches = 0
@@ -176,6 +178,7 @@ class _FaceTessellations:
         """測った結果を覚える。`groups` の測り方1つが1回の測定(`kernel.tessellate_faces` は組ごとに測る)。
         `serial` を持って来た面(プレビューが元の形から借りた面)はそれを引き継ぐ(同じ三角形なので、画面は送り直しを要らない)。"""
         newly_failed = set(measured["untriangulated"])
+        self.collapsed |= set(measured.get("collapsed") or ())
         for recipe, indices in groups.items():
             self._batches += 1
             faces = self.by_recipe.setdefault(recipe, {})
@@ -260,6 +263,11 @@ class _FaceTessellations:
 
     def failed(self, wanted: dict) -> list:
         return sorted(index for index, recipe in wanted.items() if index in self.untriangulated.get(recipe, set()))
+
+
+def _failed_to_warn(measured: dict) -> set:
+    """取れなかった面のうち警告する面。三角形が要らない潰れた面(`kernel_meshing.collapsed_faces`)は画面で欠けないので除く。"""
+    return set(measured["untriangulated"]) - set(measured.get("collapsed") or ())
 
 
 def _remap_focus(shape: Any, basis: Any, fine: frozenset) -> frozenset:
@@ -694,7 +702,8 @@ class DocumentView:
             faces = self._stored_faces(store, recipe)
             if faces or failed:
                 record["faces"] = {
-                    "recipe": recipe, "faces": faces, "failed": sorted(failed), "closed": store.closed,
+                    "recipe": recipe, "faces": faces, "failed": sorted(failed), "collapsed": sorted(failed & store.collapsed),
+                    "closed": store.closed,
                     "box": store.peek_box(faces),  # 配ったことがある面の並びのときだけ(測らない)
                 }
         return record or None
@@ -727,11 +736,10 @@ class DocumentView:
             faces = held["faces"]
             failed = [int(index) for index in held["failed"]]
             store = self._face_store(body.id, shape)
-            store.remember(
-                {recipe: [face["index"] for face in faces] + failed},
-                {"faces": {face["index"]: face for face in faces}, "untriangulated": failed, "closed": held["closed"]},
-            )
-            store.unwarned_failed |= set(failed)  # 配るとき1回だけ警告を出す(`seed_faces` と同じ)
+            measured = {"faces": {face["index"]: face for face in faces}, "untriangulated": failed,
+                        "collapsed": [int(index) for index in held.get("collapsed") or ()], "closed": held["closed"]}
+            store.remember({recipe: [face["index"] for face in faces] + failed}, measured)
+            store.unwarned_failed |= _failed_to_warn(measured)  # 配るとき1回だけ警告を出す(`seed_faces` と同じ)
             stored = self._stored_faces(store, recipe)
             if held.get("box") is not None:
                 store.seed_box(stored, held["box"])
@@ -1097,7 +1105,7 @@ class DocumentView:
         store = self._face_store(body_id, shape)
         store.remember({recipe: indices}, measured)
         # プレビューは警告を積まない。確定後に配るとき1回だけ出す(`_tessellate_body`)
-        store.unwarned_failed |= set(measured["untriangulated"])
+        store.unwarned_failed |= _failed_to_warn(geometry)
         store.unwarned_boundary.extend((geometry.get("boundary") or {}).get("unresolved") or [])
 
     def return_kept_faces(self, body_id: str, source: Any, shape: Any, recipe: tuple, pairs: dict) -> None:
@@ -1171,7 +1179,7 @@ class DocumentView:
             return False
         store = self._face_store(body_id, shape)
         store.remember(groups, measured)
-        store.unwarned_failed |= set(measured["untriangulated"])
+        store.unwarned_failed |= _failed_to_warn(measured)
         store.unwarned_boundary.extend((measured.get("boundary") or {}).get("unresolved") or [])
         return True
 
@@ -1208,7 +1216,7 @@ class DocumentView:
             "boundary": measured["boundary"] if measured is not None else {},
         }
         # 警告は測ったとき(と、プレビューで測って覚えさせた形を初めて配るとき)だけ出す
-        fresh_failed = set(measured["untriangulated"]) if measured is not None else set()
+        fresh_failed = _failed_to_warn(measured) if measured is not None else set()
         newly_failed = sorted(set(untriangulated) & (fresh_failed | store.unwarned_failed))
         store.unwarned_failed -= set(untriangulated)
         if newly_failed:
