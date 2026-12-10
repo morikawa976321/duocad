@@ -258,7 +258,7 @@ Claude Code の会話ログ（`~/.claude/projects/<cwd>/*.jsonl`。往復ごと�
 
 計算と反映を1回の呼び出しにまとめる道具（Python の一部を受けて、verb を関数として呼ばせる `run_script`）を入れるかの測定（2026-12-10〜11）。
 **入れるかどうかの決定は未（本人）。** 測定からの提案は、アプリ内AI（ローカルLLM）向けに入れる（口は1本・子プロセスで隔離・寸法のガードを内側の
-呼び出しへ掛ける。下の「実装案」）。Claude Code 側の効果は測っていない。決まったら [decisions.md](decisions.md) に書き、仕様は別の issue にする。
+呼び出しへ掛ける。下の「実装案」）。Claude 側は Haiku を1条件だけ測った（下の「Claude（Haiku）での追測」）。決まったら [decisions.md](decisions.md) に書き、仕様は別の issue にする。
 
 ### Claude Code の会話ログから（実ログの割合）
 
@@ -328,6 +328,20 @@ Claude Code の会話ログ（`~/.claude/projects/<cwd>/*.jsonl`。往復ごと�
   （標準ライブラリだけ・duocad を import しない・verb の呼び出しはパイプで親へ・期限で kill・Windows は Job Object でメモリ上限）は、1 回あたり 約 75〜110 ms で、
   無限ループ・巨大な冪・メモリを食う書き方を止めた。
 
+### Claude（Haiku）での追測（2026-12-11）
+
+- 条件: `claude-haiku-5-5` を Claude Code CLI（`claude -p`・`--effort high`・組み込みツール無し・サブスクの枠）で動かし、製品の `McpServer` を使い捨ての HTTP で
+  公開して Qwen の測定と同じ `Ext`（base・script・script_n）を繋いだ。システムプロンプトは `agent_instructions()` に差し替えた。課題は Qwen と同じ 11 件の S を各 1 回。
+  **アプリ内AIの Claude の経路（`AnthropicProvider`・APIキー）は、キー未設定のため通していない**（`first_look` と寸法のガードも通らない）。
+- 結果: **3 アームとも 11/11**（天井で、合否の差は見えない）。往復の平均 base 15.8 → script 4.6 → script_n 4.1、出力トークン 3,515 → 1,795 → 1,489、
+  所要の平均 15.2 → 10.2 → 9.5 秒（API 時間は 14.3 → 9.2 → 8.6 秒。CLI の起動を含む）、CLI が出す費用の概算は base に対し ×0.64・×0.62。
+  同じ課題での幾何平均は script_n 対 base が往復 ×0.33・出力 ×0.48・所要 ×0.68、script_n 対 script が往復 ×0.90・所要 ×0.99。
+- 縮んだのは図形を多く足す課題（keyboard_frames 36 → 4 往復、sine_polyline 35 → 2、stagger_holes 33 → 3、ergo_layout 18 → 4）。数個を足す課題
+  （tangent_line・equidistant_point・pcd_bolts）は変わらない（Qwen と同じ型）。
+- `run_script` の呼び出しエラーは 17 回中 0（Qwen は 135 回中 25）。使った回数は script が 7/11、script_n が 9/11。
+- 読み方: 各セルが 1 回・天井なので、**script_n の一文の効果は Haiku では見えない**（暗算の誤りが起きなかった）。Bash を無効にした条件で、Claude Code が Bash を
+  使える状態との比較ではない。
+
 ### 実装案（作るなら）
 
 1. **口は `run_script(code)` の1本。** 受け口は MCP とアプリ内AIの両方。説明文は測った 707 字に「暗算せず式のまま書く」を足し、`math.` 付きの呼び出しを許す。
@@ -341,9 +355,9 @@ Claude Code の会話ログ（`~/.claude/projects/<cwd>/*.jsonl`。往復ごと�
    スクリプト全体を取り消して失敗にする（測定: 掛けないと 12 件中 5 件が素通し）。MCP にこのガードは元々無いので、MCP の `run_script` は今の MCP と同じ扱いになる。
 5. **確認はスクリプト全体で1回。** Claude Code の許可はツール名単位なので、`run_script` を許すと任意の verb の列が通る（今の duocad のツールに `readOnlyHint` は付いていない）。
    アプリ内AIは取り消しで戻す設計なので同じ。
-6. **公開は、アプリ内AI（ローカルLLM）から。** Claude Code は Bash で同じことができるので、Claude 側の効果は別に測ってから（Haiku・Sonnet・Opus は測っていない）。
+6. **公開は、アプリ内AI（ローカルLLM）から。** Claude Code は Bash で同じことができるので、MCP へ出すかは Bash ありの比較を測ってから（Haiku の Bash なしは上の追測。Sonnet・Opus は測っていない）。
 7. **目録**: ツール名 = verb 名の規則から外れる。`catalog.py` に「verb でない道具」の区分を足し、`MCP.md` の表と `tools/list` の一致検査（`tests/test_doc_code_agreement.py`）に反映する。
-8. **作らない**: calc、式の引数。**未測定**: Claude での効果、numpy・shapely を要する型（A2・A3）、スクリプトが長いとき（100 行超）、`fit_holes` のような暗算の誤りを機械で止める方法
+8. **作らない**: calc、式の引数。**未測定**: Claude の Bash ありでの効果・Sonnet・Opus、numpy・shapely を要する型（A2・A3）、スクリプトが長いとき（100 行超）、`fit_holes` のような暗算の誤りを機械で止める方法
    （結果の検算を返しても、傾いた長方形の隅は直らなかった）。
 
 ## 「止まる」規律はプロンプトではなく実装で守る
