@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from duocad import failure_log  # noqa: E402
 
-#: 再生の結果の最終行の頭。終了コード 1 は Python の異常終了とも重なるので、無人の修正(`tools/autofix.py`)はこの行で判定する。
+#: 再生の結果の最終行の頭。終了コード 1 は Python の異常終了とも重なるので、再生の結果はこの行で判定する。
 REPLAY_RESULT = "REPLAY_RESULT: "
 
 #: 印の置き場の既定。記録の置き場(安定版の data\ は書かない)と分け、開発用チェックアウトの git の外に置く。
