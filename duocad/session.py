@@ -900,6 +900,31 @@ class Session:
         return self._emit({"verb": "undo", "seq": operation.seq, "undone": operation.verb, **_dropped_args(dropped)})
 
     @_edits_document
+    def roll_back(self, length: int) -> dict:
+        """操作ログを `length` 本の位置まで戻し、やり直しの尾も捨てる(`run_script` が失敗したときの全部取り消し)。
+
+        配信と自動保存は最後に1回だけ(`undo` を繰り返すと1回ごとに書く)。取り消しが途中で落ちたときも、そこまでの変化は配って
+        から例外を上げる(画面が古いまま残らない)。何も取り消さなかったら配らない。
+        """
+        log = self.document.log
+        before = log.entries
+        staged = self._staged_shapes()
+        failure: Optional[Exception] = None
+        try:
+            log.rollback_to(self.document, length)
+        except Exception as error:  # noqa: BLE001 —— 履歴が動いた分だけ配ってから上げ直す
+            failure = error
+        undone = len(before) - len(log.entries)
+        if undone:
+            self._reset_selection_if_needed("undo")
+            dropped = self._settle_workspace(None, None, staged)
+            last = before[len(log.entries)]
+            self._emit({"verb": "undo", "seq": last.seq, "undone": last.verb, "rolled_back": undone, **_dropped_args(dropped)})
+        if failure is not None:
+            raise failure
+        return {"rolled_back": undone}
+
+    @_edits_document
     def redo(self) -> dict:
         staged = self._staged_shapes()
         operation = self.document.log.redo(self.document)

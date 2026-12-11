@@ -159,6 +159,23 @@ class OpLog:
         self._cursor += 1
         return operation
 
+    def rollback_to(self, document: "Document", length: int) -> list[Operation]:
+        """有効な操作が `length` 本になるまで取り消し、**やり直しの尾も捨てる**。取り消した操作を新しい順で返す。
+
+        `undo` の繰り返しとの違いは尾の扱いだけ(`run_script` の全部取り消し用)。`undo` で戻すと、失敗した途中の操作が
+        `redo` で戻せてしまう。**途中で取り消しが落ちたら尾は捨てずに例外を上げる**(履歴は落ちた所で止まり、`redo` で元へ戻せる)。
+        `length` が今の本数より大きい・負なら `ValueError`。
+        """
+        if not 0 <= length <= self._cursor:
+            raise ValueError(f"rollback_to: 位置 {length} は 0〜{self._cursor} の外")
+        undone: list[Operation] = []
+        while self._cursor > length:
+            operation = self.undo(document)
+            assert operation is not None  # cursor > 0 の間は必ず返る
+            undone.append(operation)
+        del self._entries[self._cursor :]
+        return undone
+
     # ------------------------------------------------------------------ 名前の通し番号
     def allocate_number(self, kind: str) -> int:
         """`kind` の次の番号を振る(振った時点で使用済み)。"""
