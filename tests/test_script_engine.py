@@ -98,6 +98,12 @@ def test_a_loop_beyond_the_tick_limit_stops_and_a_script_cannot_swallow_the_stop
     assert "繰り返しが多すぎる" in str(error) and error.line is not None
 
 
+def test_a_bare_except_does_not_swallow_the_stop_either():
+    """落ちたら、裸の `except:` が目盛りの上限の停止を受けて、上限を越えたスクリプトが成功として終わる。"""
+    error = refused("try:\n    while True:\n        pass\nexcept:\n    pass\nprint('survived')")
+    assert "繰り返しが多すぎる" in str(error)
+
+
 def test_a_comprehension_counts_toward_the_tick_limit():
     assert "繰り返しが多すぎる" in str(refused("[0 for a in range(100000) for b in range(100000)]"))
 

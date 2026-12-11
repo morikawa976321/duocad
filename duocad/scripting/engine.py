@@ -154,6 +154,13 @@ class Engine:
 
             visit_ImportFrom = visit_Import
 
+            def visit_ExceptHandler(self, node):  # noqa: N802
+                # 裸の `except:` は BaseException 系の ScriptError(目盛り・期限の停止)まで受けてしまうので、`except Exception:` に書き換える。
+                self.generic_visit(node)
+                if node.type is None:
+                    node.type = ast.copy_location(ast.Name("Exception", ast.Load()), node)
+                return node
+
             def visit_For(self, node):  # noqa: N802
                 self.generic_visit(node)
                 node.iter = hook("__iter", [node.iter])
