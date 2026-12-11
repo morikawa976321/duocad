@@ -23,6 +23,7 @@
 | 形状最適化 | `set_preserve_bodies` / `set_exclude_bodies` / `set_fixtures` / `set_loads` / `clear_loads` / `enter_optimize` / `leave_optimize` —— 保持/除外ソリッド・拘束面・荷重面の条件を置く（ボディと拘束は集合代入。荷重は大きさ・向きを面ごとに持つので上書き代入で、外すのは `clear_loads`）。**安定版には出さない**（凍結中。docs/STABLE.md「安定版で出さない機能」） |
 | 入出力 | `import_step` / `export_step` / `export_stl` / `add_mesh_body` —— `export_*` の書き出し先は拡張子が形式（`.step`/`.stp`・`.stl`）と一致するものに限り、保存済みの文書（`models` の `*.json`）は上書きしない。最後の1つは**計算で作った三角形メッシュ**をボディとして足す（表示とSTL書き出しだけ。編集verbは断られる） |
 | 履歴 | `undo` / `redo` |
+| スクリプト | `run_script` —— **verb ではない唯一の道具**（操作ログの verb 名と一致する規則の外）。Python の一部（代入・if・for・while・def・内包表記・f文字列・try/except。import・ファイル・ネットワークは無し）で書いた `code` を子プロセスで走らせ、**他のツールを同名・同キーワード引数の関数として呼ぶ**（`run_script`・`undo`・`redo` は呼べない）。返すのは `print` した文字（4,000 字まで）と最後の式の値だけ。計算と反映を1回にまとめる用。呼んだ verb は1件ずつ操作ログに載り、成功した変更は `undo` で1操作ずつ戻す。**途中で失敗したら、そのスクリプトが足した変更は全部取り消して**（`redo` の尾も残さない）失敗した行とエラーを返す |
 
 > **ツール名は操作ログのverb名と同じ綴りである**（例外なし。WebSocketのコマンド名とUIのコマンドIDも同じ）。ログに出ている名前を
 > そのまま呼べる。**1つのツールを引数で複数のverbに打ち分けない。** 一致は
@@ -184,9 +185,11 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
   3桁の最大の約5倍に置いた（置いた値）。丸めの粗い STEP の平行な辺は外れうる。
 - ツールの実行時エラーは JSON-RPC エラーではなく `isError: true` の構造化封筒
   （`not_found` / `invalid_argument` / `selection_empty` /
-  `selection_kind_mismatch` / `invalid_predicate` / `busy` / `document_changed` / `no_command` / `internal` / `dimension_not_given`）。
+  `selection_kind_mismatch` / `invalid_predicate` / `busy` / `document_changed` / `no_command` / `internal` / `dimension_not_given` / `script_error`）。
   `dimension_not_given` は**アプリ内AIの経路だけ**の語（`duocad/agent/loop.py` が、人が量を言っていないのにモデルが埋めた寸法を実行前に
-  止めるときに返す。MCP にはこのガードが無い）。`busy` は形状最適化の実行中に文書を変えるツールを呼んだとき（選択・表示の切り替え・
+  止めるときに返す。MCP にはこのガードが無い。`run_script` の中の呼び出しにも同じ検査が掛かり、止まったらスクリプト全体を取り消す）。
+  `script_error` は `run_script` の失敗（構文・許可リスト外の文法・ツールの失敗・期限・メモリ・繰り返しの上限。`message` に失敗した行、
+  `rolled_back` に取り消した件数）。`busy` は形状最適化の実行中に文書を変えるツールを呼んだとき（選択・表示の切り替え・
   書き出しは通る）。`selection_empty` は選択が**丸ごと空**のとき、`selection_kind_mismatch` は**空ではないが要求した種別が無い**とき
   （例: フィレットを呼んだが面3枚が選ばれている）で、実際に選ばれている種別と件数を `present_kinds` で返す。
 - **人は画面で文書を切り替えられ、AIには知らせない**（issue #102）。`describe_document` は今のファイル名 `current_name` と世代
@@ -194,4 +197,10 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
   目次以外のツールを `document_changed` で止める（スケッチの取り出しも止める。解くのは目次だけ。まだ一度も見ていなければ照合しない）。
   **覚える場所はトランスポートごとに1つ**で、HTTP に2クライアントを繋ぐと片方の確認でもう片方も通る（`Mcp-Session-Id` 未実装。
   2本目を繋ぐときに要る）。アプリ内AIは別の仕組みで、実行中の切り替えで中断する（`docs/AI_INTEGRATION.md`）。
-- 契約は `tests/test_mcp.py` / `tests/test_mcp_verbs.py` / `tests/test_mcp_selection.py`。
+- **`run_script` の上限と作り**（実体は `duocad/scripting/`、測定と決定は [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)「サーバ側スクリプト実行ツール」）:
+  1回ごとに標準ライブラリだけの子プロセス（`python -I`）を起こし、ツールの呼び出しだけを親へ返す。実行の期限 60 秒（**実行だけ**に掛け、
+  失敗時の取り消しは期限の外）・メモリ 128 MB（Windows はジョブオブジェクト、それ以外は `RLIMIT_AS`）・繰り返し 40 万回・`range` 10 万・
+  `print` 4,000 字。ツールの呼び出し回数とコードの長さには上限を置かない。**実行中はイベントループが塞がる**（他のツールと同じく同期で走る。
+  文書を触る他の操作も画面への配信も待つ）。呼び出しは `DocumentTools.call` の門を通るので、引数の検査・自動保存・配信はツール1件ごとに効く。
+  失敗の取り消しは `Session.roll_back`（`OpLog.rollback_to`）で、**選択・可視性・作業空間は戻らない**（`undo` と同じ）。
+- 契約は `tests/test_mcp.py` / `tests/test_mcp_verbs.py` / `tests/test_mcp_selection.py` / `tests/test_run_script.py`。

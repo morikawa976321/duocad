@@ -55,7 +55,7 @@ import os
 import sys
 import webbrowser
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from websockets.asyncio.server import serve
 
@@ -77,6 +77,7 @@ from .agent.loop import VersionChanged
 from .document import unknown_id_message
 from .entry import entry_for
 from .paths import REPO_ROOT
+from .scripting import host as script_host
 from .session import DocumentBusy
 from .snapshot_prebuild import Prebuilder
 from .workspace import NoCommand
@@ -177,6 +178,17 @@ def _check_predicate(predicate: Optional[dict]) -> None:
         ) from error
 
 
+#: スクリプトの中から呼べないツール。`run_script` は入れ子にしない。`undo` / `redo` は、失敗時に「このスクリプトが足した分」を
+#: 数えて戻す位置を狂わせる。
+_NOT_IN_SCRIPT = frozenset({"run_script", "undo", "redo"})
+
+#: verb の成功封筒のうち、スクリプトへ返さないキー(スクリプトが読むのは `sketch_id` などの作ったものの ID で、版や本数ではない)。
+_SCRIPT_DROPPED_ENVELOPE_KEYS = ("verb", "seq", "changed_bodies", "bodies", "can_undo", "can_redo")
+
+#: スクリプトの失敗で、AI へ返す `print` の出力の長さ(末尾から)。
+_SCRIPT_FAILURE_OUTPUT_CHARS = 1500
+
+
 class ToolError(Exception):
     """ツール実行の構造化失敗(`isError` の封筒へ畳む)。プロトコル層の誤りには使わない。"""
 
@@ -202,6 +214,12 @@ class DocumentTools:
         self._descriptors = self._build_descriptors()
         self._descriptor_by_name = {d["name"]: d for d in self._descriptors}
         self._handlers = self._build_handlers()
+        #: スクリプトから呼べるツール -> 引数名の順(位置引数で呼んだときの対応)。
+        self._script_tools = {
+            name: list(self._descriptor_by_name[name]["inputSchema"].get("properties", {}))
+            for name in self._handlers
+            if name not in _NOT_IN_SCRIPT
+        }
 
     def descriptors(self) -> list[dict]:
         """`tools/list` が返すツール定義。`__init__` で1度だけ組んだ**同じリストを返す**ので、
@@ -232,7 +250,13 @@ class DocumentTools:
             handlers[name] = own
         return handlers
 
-    def call(self, name: str, arguments: dict, expected_generation: Optional[int] = None) -> dict:
+    def call(
+        self,
+        name: str,
+        arguments: dict,
+        expected_generation: Optional[int] = None,
+        inner_check: Optional[Callable[[str, dict], Optional[str]]] = None,
+    ) -> dict:
         """ツールを実行して結果の辞書を返す。未知の名前は KeyError。
 
         **引数はスキーマと突き合わせてから渡す**(必須・未知キー・型)。MCP は `McpServer._call_tool`
@@ -242,6 +266,8 @@ class DocumentTools:
 
         `expected_generation` を渡すと、文書の世代が違えば実行せず `document_changed` で返す。照合をここ(実行と
         同じ1手)で行うのは、`ToolsOnLoop` で照合と実行を別の投げ返しにすると、その間に人の切り替えが入るため。
+
+        `inner_check` は `run_script` だけが受ける(アプリ内AIの寸法のガード。`run_script` の docstring)。
         """
         try:
             handler = self._handlers[name]
@@ -260,6 +286,9 @@ class DocumentTools:
         problem = catalog.check_arguments(self._descriptor_by_name[name]["inputSchema"], arguments)
         if problem is not None:
             raise ToolError("invalid_argument", problem)
+        if inner_check is not None and name == "run_script":
+            # 公開する引数に載らないので、ハンドラ(`run_script`)の署名には入れず実体を直に呼ぶ(署名と公開の引数の一致は `tests/test_mcp_verbs.py` が見る)。
+            return self._run_script(**arguments, inner_check=inner_check)
         return handler(**arguments)
 
     def _document_label(self) -> str:
@@ -267,7 +296,13 @@ class DocumentTools:
             return "文書が閉じられている"
         return self.session.current_name or "保存前の新規文書"
 
-    def call_and_seq(self, name: str, arguments: dict, expected_seq: Any = None) -> tuple:
+    def call_and_seq(
+        self,
+        name: str,
+        arguments: dict,
+        expected_seq: Any = None,
+        inner_check: Optional[Callable[[str, dict], Optional[str]]] = None,
+    ) -> tuple:
         """`call` と**直後の** `current_seq` を返す: `(結果, 例外, 版)`。例外は上げずに返す。
         `ToolsOnLoop` はこれを1回の投げ返しで走らせる —— 2回に分けると、間に入った人の操作が
         版に吸われて検出できない(issue #48)。
@@ -280,7 +315,8 @@ class DocumentTools:
             if seq != expected_seq:
                 return None, VersionChanged(seq), seq
         try:
-            return self.call(name, arguments), None, self.current_seq()
+            extra = {} if inner_check is None else {"inner_check": inner_check}
+            return self.call(name, arguments, **extra), None, self.current_seq()
         except Exception as error:  # noqa: BLE001 — 封筒にするのは呼び手(`error_envelope`)
             return None, error, self.current_seq()
 
@@ -858,6 +894,70 @@ class DocumentTools:
         envelope = self._verb_envelope("redo", int(applied["seq"]), before)
         envelope["redone"] = applied["redone"]
         return envelope
+
+    # ------------------------------------------------------------------ スクリプト
+    def run_script(self, code: str) -> dict:
+        """`catalog` の `run_script` の実体(MCP からの呼び出し。アプリ内AIは `call` が `inner_check` つきで `_run_script` へ直に渡す)。"""
+        return self._run_script(code)
+
+    def _run_script(self, code: str, *, inner_check: Optional[Callable[[str, dict], Optional[str]]] = None) -> dict:
+        """Python のスクリプトを子プロセスで走らせ、**全部成功か全部取り消し**で返す(説明文は `catalog` の `run_script`)。
+
+        スクリプトの中のツール呼び出しはこの門(`call`)をそのまま通るので、引数の検査・文書が開いているかの断り・自動保存・配信は
+        1回ずつ別に効く。呼んだ verb は1件ずつ操作ログに載り、成功した変更は `undo` で1操作ずつ戻す。失敗(期限・メモリ・構文・
+        ツールの失敗・`inner_check` の拒否)なら、このスクリプトが足した変更を `Session.roll_back` で全部取り消し、やり直しの尾も捨てる。
+        **選択・可視性・作業空間は戻らない**(`undo` と同じ)。
+
+        `inner_check(ツール名, 引数)` は内側の呼び出しの**前**に呼ばれ、文字列を返すとスクリプト全体を止めて `dimension_not_given` で
+        返す(アプリ内AIの寸法のガード。MCP には渡らない)。実行は呼び出し元のスレッドで同期に走る(他のツールと同じ。実行中は
+        文書を触る他の操作も、画面への配信も待つ)。
+        """
+        log = self.session.document.log
+        start = len(log.entries)
+        outcome = script_host.run(code, self._script_tools, self._script_call, check=inner_check)
+        if outcome.kind == "done":
+            result: dict[str, Any] = {"ok": True, "calls": outcome.calls}
+            if outcome.output:
+                result["output"] = outcome.output
+            if outcome.value is not None:
+                result["value"] = outcome.value
+            return result
+        undone = self._roll_back_script(start)
+        note = f"このスクリプトが足した {undone} 件の変更は全部取り消した" if undone else "このスクリプトは文書を変えていない"
+        extra: dict[str, Any] = {"calls_before_stop": sum(outcome.calls.values()), "rolled_back": undone}
+        if outcome.output:
+            extra["output"] = outcome.output[-_SCRIPT_FAILURE_OUTPUT_CHARS:]
+        if outcome.kind == "guard":
+            raise ToolError("dimension_not_given", f"{outcome.guard}{note}。", **extra)
+        where = f"(スクリプトの {outcome.line} 行目)" if outcome.line else ""
+        raise ToolError("script_error", f"{outcome.message}{where}。{note}。", **extra)
+
+    def _roll_back_script(self, start: int) -> int:
+        """スクリプトが足した操作(ログの `start` 以降)を全部取り消す。取り消した件数を返す。"""
+        added = len(self.session.document.log.entries) - start
+        if added <= 0:
+            return 0
+        try:
+            self.session.roll_back(start)
+        except Exception as error:  # noqa: BLE001 —— 取り消せなかったことを隠さない(文書は途中で止まっている)
+            raise ToolError(
+                "internal",
+                f"スクリプトが失敗し、足した変更を取り消す途中でも失敗した({_exception_message(error)})。"
+                "undo で戻すこと。",
+            ) from error
+        return added
+
+    def _script_call(self, name: str, arguments: dict) -> Any:
+        """スクリプトの中からのツール呼び出し。失敗は `script_host.CallFailed`(文言は `コード: メッセージ`)で返す。"""
+        try:
+            result = self.call(name, arguments)
+        except Exception as error:  # noqa: BLE001 —— 受けるかどうかはスクリプトが決める
+            envelope = self.error_envelope(name, error)
+            hint = f"({envelope['hint']})" if envelope.get("hint") else ""
+            raise script_host.CallFailed(f"{envelope['code']}: {envelope['message']}{hint}") from error
+        if isinstance(result, dict) and "verb" in result and "seq" in result:
+            return {key: value for key, value in result.items() if key not in _SCRIPT_DROPPED_ENVELOPE_KEYS}
+        return result
 
 
 # --------------------------------------------------------------------------------------

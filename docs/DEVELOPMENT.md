@@ -428,6 +428,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 | `duocad/server.py` | **入口**（再輸出。`mcp_server.py` とテストはここから名前を取る） | ✗ | ✗ |
 | `duocad/mcp_server.py` | MCPサーバ。アプリ層ではなくコアのもう一人のクライアント | ✗ | ✗ |
 | `duocad/agent/` | アプリ内AIエージェント（プロバイダのアダプタ＋tool-useループ。UIは持たない） | ✗ | ✗ |
+| `duocad/scripting/` | `run_script`（AI が書いた Python のスクリプトで計算と反映を1回にまとめる道具）の実行系。`engine.py` は子プロセスの中身（AST の許可リスト。標準ライブラリだけ・duocad を import しない）、`host.py` は親側（子の起動・期限・メモリの上限・ツール呼び出しの往復）。ツールとしての結線は `mcp_server.py` の `DocumentTools.run_script`（[docs/AI_INTEGRATION.md](AI_INTEGRATION.md)「サーバ側スクリプト実行ツール」） | ✗ | ✗ |
 
 **`duocad/net/` → `duocad/session.py` → `duocad/view.py` / `duocad/optimization.py` / `duocad/autosave.py` / `duocad/document_store.py` の一方向。**
 `OptimizationResults` は `Autosave` と `DocumentStore` の口で書き、`Autosave` は `DocumentStore` の口で書く。

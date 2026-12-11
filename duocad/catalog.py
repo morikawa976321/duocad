@@ -44,7 +44,9 @@ from typing import Any, Optional
 #: - `protocol`  … WebSocketだけの口(verbではない。状態の要求・プレビュー・辺の折れ線・アプリ内AIと計算の設定)。
 #:                 **ソケットが受け取る名前はこの宣言で全部**(`net/ws.py` の `_dispatch` は宣言に無い名前を断る)
 #: - `workspace` … 作業空間(起動中のコマンド・モード。`duocad/workspace.py`)。選択と同じ共有の短命状態で、人も AI も同じ操作で触る
-CATEGORIES = ("query", "selection", "sketch", "feature", "file", "history", "protocol", "workspace")
+#: - `script`    … **verb でない道具**(`run_script`)。ツール名が操作ログの verb 名と一致する規則の外にある唯一の区分で、
+#:                 中で他のツールを呼ぶ(呼んだ verb が個別にログへ載る)
+CATEGORIES = ("query", "selection", "sketch", "feature", "file", "history", "protocol", "workspace", "script")
 
 #: 形(面・辺・領域の添字)を変えうる verb のカテゴリ。ここに属し文書を変える宣言は、
 #: `resets_selection` を**明示しないと import 時点で落ちる**(既定に頼ると付け忘れが
@@ -2731,6 +2733,32 @@ COMMANDS: tuple[Command, ...] = (
         session="leave_optimize",
         ws="special",
         mcp=True,
+    ),
+    Command(
+        name="run_script",
+        category="script",
+        description=(
+            "計算と反映を1回の呼び出しにまとめるときに、Python のスクリプトを実行する。"
+            "座標を三角関数で計算してから図形を足す・同じ操作を何十回も繰り返す・表を読んで条件に合う図形ごとに足す、といった作業を1回で済ませる。"
+            "書ける文法は Python の一部(代入・if・for・while・関数定義 def・内包表記・f文字列・try/except)。import は要らない"
+            "(math の関数は最初から使えて、度で書く sind/cosd/tand/atan2d もある)。ファイル・ネットワークは使えない。"
+            "このアプリのツール(add_circle・add_rectangle・pattern_circular・describe_document など。run_script と undo/redo 以外)を、"
+            "同じ名前・同じキーワード引数の関数として呼べる(例: `add_circle(sketch_id=sid, center=[x, y], diameter=4)`)。"
+            "戻り値はそのツールの結果の辞書(sketch_create は {'sketch_id': ...}、add_* は {'entity_id': ...} などを含む)。"
+            "describe_document(sketch_id=...) の表は {'cols', 'rows'} のまま戻る。"
+            "返るのは print() した文字と、最後の式の値だけ。読んだ結果は print しなければ返らないので、大きな表を全部読んでも会話には載らない。"
+            "途中でツールが失敗するとそこで止め、このスクリプトが足した変更は全部取り消して、失敗した行とエラーを返す。"
+            "座標・間隔・角度などの数値は暗算で書かず、式のままコードに書く(例: `pitch = (right - left) / 6`、`x = r * cosd(30)`)。"
+            "長方形などの寸法は、先に describe_document で読んだ値を変数に入れて使う。"
+        ),
+        params=(Param("code", "string", "実行する Python のコード"),),
+        ws="none",
+        changes_document=False,
+        note=(
+            "**説明文は測った文**(docs/AI_INTEGRATION.md「サーバ側スクリプト実行ツール」)の末尾に数値の式の一文を足したもの。"
+            "実体は `DocumentTools.run_script`(子プロセスの実行は `duocad/scripting/`)。**verb ではない**: 呼んだ verb が1件ずつ"
+            "ログに載り、成功したスクリプトの変更は1操作ずつ undo で戻す。アプリ内AIは `AgentLoop` が寸法のガードを内側の呼び出しに渡す"
+        ),
     ),
 )
 
