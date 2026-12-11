@@ -105,13 +105,14 @@ class ToolSurface(Protocol):
     `call_and_seq` は実行と直後の版を `(結果, 例外, 版)` で返す(例外は上げない)。本番の覆い(`ToolsOnLoop`)はこれを
     イベントループへの1回の投げ返しで走らせるので、実行の完了と版の読み取りの間に人の操作が挟まらない。
     `expected_seq` を渡すと、同じ1手の中で実行の直前に版を照合し、違えば走らせずに例外の位置へ `VersionChanged` を返す。
+    `inner_check` は `run_script` を呼ぶときだけ渡す(スクリプトの中の呼び出しの前に呼ばれる寸法のガード。文字列を返すとスクリプト全体が止まる)。
     """
 
     def descriptors(self) -> list: ...
 
     def call(self, name: str, arguments: dict) -> dict: ...
 
-    def call_and_seq(self, name: str, arguments: dict, expected_seq: Any = None) -> tuple: ...
+    def call_and_seq(self, name: str, arguments: dict, expected_seq: Any = None, inner_check: Any = None) -> tuple: ...
 
     def error_envelope(self, tool: str, error: Exception) -> dict: ...
 
@@ -533,8 +534,13 @@ class AgentLoop:
         return bool(n_ctx) and used[0] + used[1] + room > n_ctx
 
     # ------------------------------------------------------------------ ツール
-    def _dimensions_nobody_asked_for(self, call: ToolCall) -> tuple[str, ...]:
+    def _dimensions_nobody_asked_for(
+        self, call: ToolCall, document_names: Optional[Callable[[], tuple[str, ...]]] = None
+    ) -> tuple[str, ...]:
         """人が量を言っていないのにモデルが埋めた寸法引数の名前(空なら問題なし)。
+
+        `document_names` は文書の名前の取り方(既定は呼ぶたびに読む)。`run_script` の内側の呼び出しは何百回も通るので、
+        1回読んだものを使い回す形を渡す。
 
         見るのは今回の発話と直前の1発話だけ(「上面をR3で丸めて」のあとの「反対側も同じように」を通すため直前は要る。全発話だと、一度量を言えば以後ずっと素通りする)。
         印が無いverb(`catalog.dimension_params` が空)は素通しする。`set_visible` の `visible` や `extrude` の `mode` のような
@@ -561,7 +567,8 @@ class AgentLoop:
             return filled
         # 数字が見つかったときだけ文書の名前(「ボディ2」「治具2」)を除いて数え直す。名前の数字は量ではない。
         values = [number for name in filled for number in _numbers_in(arguments[name])]
-        return () if _mentions_a_quantity(said, self._document_names(), values) else filled
+        names = document_names() if document_names is not None else self._document_names()
+        return () if _mentions_a_quantity(said, names, values) else filled
 
     def _document_names(self) -> tuple[str, ...]:
         """文書のボディ・スケッチの名前(読めなければ空)。`describe_document` を読むだけ(文書を変えない)。"""
@@ -615,21 +622,14 @@ class AgentLoop:
             # 失敗として返す(例外にしない): モデルはこの封筒を読んで対象を選ぶところまでにして人に尋ねる側へ回れる。
             # `dimension_not_given` はアプリ内AIの経路だけの語(MCP にはこのガードが無い。語彙の一覧は `MCP.md`「実装のメモ」、一致は `tests/test_doc_code_agreement.py`)。
             return (
-                _failure(
-                    call.name,
-                    "dimension_not_given",
-                    (
-                        f"{', '.join(invented)} の値を人が指示していない。"
-                        "寸法を自分で決めて形を変えてはいけない。"
-                        "set_selection で対象だけ選び、"
-                        "何を選んだかと、どの寸法が要るかを述べて尋ねること。"
-                    ),
-                    "DimensionNotGiven",
-                ),
+                _failure(call.name, "dimension_not_given", _dimension_refusal(invented), "DimensionNotGiven"),
                 False,
                 seq_before,
             )
-        payload, error, seq_after = self.tools.call_and_seq(call.name, call.arguments, seq_before)
+        # `run_script` の中の呼び出しも同じ検査を通す(通さないと、寸法を言わない依頼がスクリプトの中で素通しになる。
+        # 実測: 穴を何個も並べる依頼で、ガードが止めた割合が 12/12 から 6/12 に落ちた)。
+        extra = {"inner_check": self._inner_check()} if call.name == "run_script" else {}
+        payload, error, seq_after = self.tools.call_and_seq(call.name, call.arguments, seq_before, **extra)
         if isinstance(error, VersionChanged):
             raise error
         if error is None:
@@ -639,6 +639,22 @@ class AgentLoop:
             # `internal` に落とすとモデルが諦めるので「直せる誤り」として返す。
             return _failure(call.name, "invalid_argument", str(error), type(error).__name__), False, seq_after
         return {"error": self.tools.error_envelope(call.name, error)}, False, seq_after
+
+    def _inner_check(self) -> Callable[[str, dict], Optional[str]]:
+        """`run_script` の内側の呼び出しの前に呼ぶ寸法のガード。止めるなら理由の文を返す。
+        文書の名前の読み取りはスクリプト1本につき1回だけにする(内側の呼び出しは何百回も通る)。"""
+        names: list[tuple[str, ...]] = []
+
+        def document_names() -> tuple[str, ...]:
+            if not names:
+                names.append(self._document_names())
+            return names[0]
+
+        def check(name: str, arguments: dict) -> Optional[str]:
+            invented = self._dimensions_nobody_asked_for(ToolCall(id="", name=name, arguments=arguments), document_names)
+            return _dimension_refusal(invented) if invented else None
+
+        return check
 
     def _notify(self, name: str, arguments: dict, result: Any, ok: bool) -> None:
         """進捗を購読者へ渡す。購読者の失敗でループを落とさない(モジュールdocstring規律3)。例外は外へ伝播させず、型・メッセージ・トレースバックが追える警告ログを1件残す。"""
@@ -723,6 +739,16 @@ def _failure(tool: str, code: str, message: str, exception: str) -> dict:
     `code` の語彙は `MCP.md`「実装のメモ」が正(`dimension_not_given` だけがアプリ内AIの経路の語)。
     """
     return {"error": {"code": code, "message": message, "tool": tool, "exception": exception}}
+
+
+def _dimension_refusal(invented: Sequence[str]) -> str:
+    """寸法のガードが止めたときにモデルへ返す文(ツール1件の直接の呼び出しも、`run_script` の内側の呼び出しも同じ)。"""
+    return (
+        f"{', '.join(invented)} の値を人が指示していない。"
+        "寸法を自分で決めて形を変えてはいけない。"
+        "set_selection で対象だけ選び、"
+        "何を選んだかと、どの寸法が要るかを述べて尋ねること。"
+    )
 
 
 #: 寸法のガードが量を探すユーザー発話の数(今回 + 直前)。置いた値で、実測ではない。
