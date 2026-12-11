@@ -737,6 +737,11 @@ class DocumentTools:
         event = self.session.clear_selection()
         return self._as_selection_payload(event["selection"])
 
+    def select_sharp_edges(self, angle: float = 180.0) -> dict:
+        """見えているソリッドの、二面角が angle 度より鋭い辺を全部選ぶ(画面の「鋭い辺を選択」と同じ操作)。"""
+        event = self.session.select_sharp_edges(angle)
+        return self._as_selection_payload(event["selection"])
+
     # ---------------------------------------------------------------- 作業空間(起動中のコマンド・モード。issue #153)
     # 選択と同じく **コアを経由する**(`Session.begin_command` 等)ので、人の画面が追随する。応答は `{"command", "mode"}`。
     def _workspace_payload(self) -> dict:

@@ -36,7 +36,7 @@ import json
 import math
 import numbers
 from dataclasses import dataclass, field
-from typing import Any, Iterable, List, NoReturn, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, NoReturn, Optional, Sequence
 
 from . import datum, meshbody
 from .document import BodyId, Document
@@ -363,6 +363,45 @@ def clear_selection(doc: Document) -> Selection:
     selection = get_selection(doc)
     selection.items = []
     return selection
+
+
+#: `select_sharp_edges` で、二面角と指定の角度を比べるときに境から外れてよい幅[度]。STEP は点と方向を小数3桁に丸めるので、
+#: 90° の辺も数値の上では 90° から揺れる(`predicates.PARALLEL_TOLERANCE` の実測 2.1e-7 は角度にして 0.037°)。
+#: 境の上の辺が選ばれたり選ばれなかったりしないよう、境の上は「鋭くない」に倒す。0.05 は置いた値。
+SHARP_ANGLE_TOLERANCE = 0.05
+
+
+def select_sharp_edges(doc: Document, angle: Any, angles_of: Callable[[BodyId], Dict[int, float]]) -> Selection:
+    """見えているソリッド全部から、二面角が `angle` 度より鋭い辺を選ぶ(選択は置き換える)。
+
+    二面角は2つの面のなす角で、凸でも凹でも箱の角は 90°、滑らかな継ぎ目は 180°(`kernel_dihedral`)。辺の上で
+    いちばん鋭い点で比べる(辺のどこかに `angle` より鋭い所があれば選ぶ)。滑らかな辺は `angle` が 180 でも選ばない。
+    `angles_of(body_id)` は鋭い辺の添字 → 二面角(`DocumentView.sharp_edge_angles`)。メッシュのボディは黙って外す
+    (述語の既定と同じ。辺という概念が無く、断ると最適化結果のメッシュが1つあるだけで使えなくなる)。
+    **一致0件はエラーではなく、選択は空になる**(`set_selection` と同じ)。不正な `angle` は選択を変えずに ValueError。
+    """
+    limit = _sharp_angle(angle)
+    refs: List[dict] = []
+    for body_id in selectable_bodies(doc):
+        body = doc.get_body(body_id)
+        if body.mesh is not None or body.shape is None:
+            continue
+        edges = sorted(index for index, found in angles_of(body_id).items() if found < limit - SHARP_ANGLE_TOLERANCE)
+        if edges:
+            refs.append({"body": body_id, "edges": edges})
+    return set_selection(doc, refs=refs)
+
+
+def _sharp_angle(angle: Any) -> float:
+    """`select_sharp_edges` の角度[度]。0 を超え 180 以下の有限の数だけを通す(真偽値・文字列は数として通さない)。"""
+    if isinstance(angle, bool) or not isinstance(angle, (int, float)):
+        raise ValueError(f"angle must be a number (degrees), got {type(angle).__name__}")
+    if not math.isfinite(angle) or not 0 < angle <= 180:
+        raise ValueError(
+            f"angle must be greater than 0 and at most 180 degrees, got {angle!r} "
+            "(箱の角は 90、滑らかな継ぎ目は 180。この角度より鋭い辺を選ぶ)"
+        )
+    return float(angle)
 
 
 def selected_items(doc: Document, kind: Optional[str] = None) -> List[dict]:

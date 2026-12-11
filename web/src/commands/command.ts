@@ -469,6 +469,7 @@ export type BuildResult<Args = Record<string, unknown>> =
  * - `sketch`  … スケッチのverb(`sketch_id` を足して送る。スケッチモードでなければ送らない)
  * - `feature` … ソリッドのverb(失敗しても打った値を戻して打ち直せるようにする)
  * - `query`   … 読み取り専用(文書もログも変えない。応答は状態配信ではなく専用の返事 —— 測定。`App.svelte` の `handleMeasure`)
+ * - `selection` … 選択を置き換えるだけ(文書もログも変えない。応答は選択の変更イベント —— 鋭い辺の選択。`App.svelte` の `handleState`)
  * - `ui`      … サーバへ何も送らない道具(スケッチモードの「選ぶ」だけ)
  *
  * ファイル操作の多くはこの分類を経由しない(`documentFiles.svelte.ts` が `session.sendCommand` へ直接送る)が、`file` は現役:
@@ -476,7 +477,7 @@ export type BuildResult<Args = Record<string, unknown>> =
  * `ui` 以外はコアの宣言(`duocad/catalog.py`)の `category` そのもので、生成物(`generated/protocol.ts` の `COMMAND_CATEGORY`)から
  * `categoryOf`(`category.ts`)が引く。
  */
-export type CommandCategory = 'sketch' | 'feature' | 'file' | 'query' | 'ui'
+export type CommandCategory = 'sketch' | 'feature' | 'file' | 'query' | 'selection' | 'ui'
 
 export type HostCommandName = {
   [N in CommandName]: (typeof COMMAND_CATEGORY)[N] extends CommandCategory ? N : never

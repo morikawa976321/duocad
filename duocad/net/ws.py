@@ -42,7 +42,7 @@
 verbコマンドは対象集合(面・辺・領域)を引数で受けない。数値・名前・パスだけを送り、押す面も丸める辺も押し出す領域も
 verbの入口(`duocad/entry.py`)がコアの選択から取る(`selection.require_selected` / `require_edges`)。
 `body_id` が残っているのは対象集合ではないものだけ(`set_visible` / `get_edges` の対象、`extrude` の行き先)。
-選択の口は `modify_selection` / `toggle_selection` / `clear_selection` の3つ。`set_selection`(述語を取る置き換え)は開けていない。
+選択の口は `modify_selection` / `toggle_selection` / `clear_selection` / `select_face_boundaries` / `select_sharp_edges` の5つ。`set_selection`(述語を取る置き換え)は開けていない。
 
 `preview` だけは状態を配信しない。verbを投機的に実行して形だけ測り、文書は `duocad.speculative` が元へ戻す。
 応答は要求した接続にだけ返り、他のクライアントには何も起きない。
@@ -567,6 +567,10 @@ class Server:
                 await self._push(connection, applied=applied)
             elif command == "select_face_boundaries":
                 applied = self._apply(self.session.select_face_boundaries, message.get("client_op"))
+                await self._push(connection, applied=applied)
+            elif command == "select_sharp_edges":
+                arguments = catalog.BY_NAME[command].ws_arguments(message)
+                applied = self._apply(self.session.select_sharp_edges, arguments["angle"], message.get("client_op"))
                 await self._push(connection, applied=applied)
             # -------------------------------------------------- B2: 作業空間(起動中のコマンド・モード。issue #153)。選択と同じ `change` 系
             elif command == "begin_command":
