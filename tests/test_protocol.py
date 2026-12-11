@@ -514,6 +514,12 @@ def _run_select_face_boundaries(session: Session, tmp_path: Path) -> dict:
     return session.select_face_boundaries()
 
 
+@_runner("select_sharp_edges")
+def _run_select_sharp_edges(session: Session, tmp_path: Path) -> dict:
+    _box(session)
+    return session.select_sharp_edges(180.0)
+
+
 @_runner("begin_command")
 def _run_begin_command(session: Session, tmp_path: Path) -> dict:
     _box(session)

@@ -141,6 +141,28 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
   下回ると「radius / distance must be at least 1e-06 mm, got …」で断り、ログは変わらない。**新しい操作の入口だけ**で呼ぶ: 再生・やり直しに掛けると、
   下限未満で確定済みの保存済みの文書が開けなくなる。
 
+## select_sharp_edges(鋭い辺の選択。#316)
+
+- 呼ぶ面は `select_sharp_edges(angle)`(MCP・WebSocket)と、画面の「鋭い辺を選択」(`#select-sharp-edges`。角度欄 `#select-sharp-edges-angle` に打って Enter)。
+  **verb ではなく選択の編集**(category `selection`。操作ログに載らず undo でも戻らない)。見えているソリッド全部から、二面角が `angle` 度より鋭い辺を選び、**選択を置き換える**。
+  そのまま `fillet` / `chamfer` に渡せる。実装は `selection.select_sharp_edges`(規則)・`kernel_dihedral`(幾何)・`DocumentView.sharp_edge_angles`(形ごとの表の控え)。
+- **仕様(2026-12-11 本人決定)**: 辺を調べて返す verb にはせず、選ぶ操作にする。角度を引数に取り、確定でその角度より鋭い辺を選ぶ。
+- **二面角は2つの面のなす角**(凸でも凹でも箱の角は 90°、接線連続は 180°。2面の外向き法線のなす角を折れ `φ` として `180° − φ`)。
+  辺の上の5点(平らな面どうしは角度が一定なので1点)で測り、**いちばん鋭い値**で比べる(辺のどこかに `angle` より鋭い所があれば選ぶ)。
+- **「より鋭い」は厳密な不等号**: 90 を渡すと箱の角(ちょうど 90°)は選ばれない。選ぶなら 91 以上。境の上は選ばない側に倒す(`selection.SHARP_ANGLE_TOLERANCE` = 0.05°。
+  STEP は点と方向を小数3桁に丸めるので、90° の辺も 0.037° 程度揺れる。`predicates.PARALLEL_TOLERANCE` の実測から置いた値)。範囲は 0 を超え 180 以下。画面は空欄を 180 として扱う。
+- **滑らかな辺は `angle` が 180 でも選ばない。** 折れが 0.1 rad(5.73°)未満の辺は表に入れない(`kernel_dihedral.SMOOTH_BEND_DEGREES`)。OCCT のフィレットが辺を鋭いとみなす境
+  (`ChFi3d::IsTangentFaces` の G1 の許容)に揃えた置いた値で、滑らかな辺はフィレットがそこから始められない。実測(27部品の PC ケース、2面で成る 7,590辺): この表に入るかどうかと
+  `IsTangentFaces` が偽かどうかは全辺で一致した。`IsTangentFaces` が真の辺の折れは最大 1.40°(STEP の B-spline の取り合い。解析的なフィレットは 1e-6° 未満、半径を変えた B-spline のフィレットで 3e-5°)、
+  偽の辺は最小 9.07° で、境はその間に入る。数値の揺れの幅だけでは滑らかな辺を分けられない(滑らかな辺の折れが 1.40° まで実在する)。
+- **選ばれるもの・選ばれないもの**: 面取りの切り口(135°)、穴の縁、円柱の端など、わざと鋭い辺も入る(幾何ではフィレット前と区別できない)。面が2枚でない辺・縮退辺・継ぎ目の辺・
+  法線が決まらない辺は選ばない。メッシュと隠したボディは黙って外す(述語の既定と同じ)。
+- **複数ボディが見えていれば選択はボディをまたぐ**。`fillet` / `chamfer` は1ボディの辺しか受けない(`selection.require_edges`)ので、そのまま渡すと断られる。絞るのは `set_visible`。
+- **0件はエラーではなく選択が空になる**(`set_selection` と同じ)。不正な `angle` は ValueError で、選択を変えない。
+- **速度**: 27部品・7,775辺で 1.4 秒(初回。以後は形が同じなら控えから)。標本を9点にして平面どうしも測ると 6.4 秒だった。
+- 画面は `commands/selectSharpEdges.ts`(`CommandCategory` に `'selection'` を足してある)。数値欄は `default: 180` で Enter が要る(how の入力があるため。`needsEnter`)。
+  確定が通ると(`App.svelte` の `handleState` が自分の応答を見て)無起動へ戻り、**選択は残す**(`onCommandEnd` の例外。残さないと結果が消える)。断られたら入力欄を残す。
+
 ## shell_body(シェル・中空化)
 
 - 呼ぶ面は `shell_body(thickness)`。抜く面(開口)は確定選択の面から `selection.require_faces` で取る(選択順・1ボディ限定。複数ボディにまたがれば ValueError)。verb は `duocad/verbs/shell_body.py`、幾何は `duocad/kernel_shell.py` の `shell_solid`(依存は kernel_shell → kernel の一方向)。

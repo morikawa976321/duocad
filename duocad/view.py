@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 
 from . import (
     kernel,
+    kernel_dihedral,
     kernel_face_edit,
     kernel_project,
     meshbody,
@@ -402,11 +403,12 @@ class DocumentView:
         #: 番号は文書をまたいで単調に増やす(`reset()` で数え直すと、別の文書の同じ id・同じ番号のスケッチを描き直さない)。
         self._sketch_revisions: dict = {}
         self._sketch_revision_seq = _REVISION_BASE
-        # 6つとも body_id -> (source, key, result)(`_memo`)。source は shape か mesh、key は
+        # 7つとも body_id -> (source, key, result)(`_memo`)。source は shape か mesh、key は
         # geometry が `body_recipe`、edges が (偏差, 角度偏差)、guides が平面、他は None
         self._geometry_cache: dict = {}    # tessellate結果
         self._edge_cache: dict = {}        # tessellate_edges結果(D)
         self._chain_cache: dict = {}       # 辺の連なりの器(`kernel.edge_chain_finder`)。粗さに依らない
+        self._sharp_cache: dict = {}       # 辺の添字 -> 二面角(`kernel_dihedral.sharp_edge_angles`)。粗さに依らない
         self._vertex_cache: dict = {}      # vertex_positions結果
         self._volume_cache: dict = {}      # query.volume結果
         self._guide_cache: dict = {}       # 平面との交わり(`sketch_guides`)。直近の1平面だけ覚える
@@ -632,6 +634,7 @@ class DocumentView:
         self._retired_faces.clear()
         self._edge_cache.clear()
         self._chain_cache.clear()
+        self._sharp_cache.clear()
         self._vertex_cache.clear()
         self._volume_cache.clear()
         self._guide_cache.clear()
@@ -1376,6 +1379,15 @@ class DocumentView:
             "boundary_edges": edges,
         }
 
+    def sharp_edge_angles(self, body_id: str) -> dict:
+        """鋭い辺の添字 -> 二面角[度](`kernel_dihedral.sharp_edge_angles`。滑らかな辺・測れない辺は入らない)。
+
+        `Session.select_sharp_edges` が角度を変えて何度も選び直すので、形ごとに覚える(PC ケースの27部品で 1.4 秒)。
+        角度の表は形にだけ依存し、粗さにも向きにも依らない。
+        """
+        body = self._visible_brep(body_id, "辺")
+        return _memo(self._sharp_cache, body_id, body.shape, None, lambda: kernel_dihedral.sharp_edge_angles(body.shape))
+
     def vertices(self, body_id: str) -> dict:
         """1Bodyの頂点を1始まりの添字つきの3D座標で返す(キャッシュ付き)。
 
@@ -1441,7 +1453,7 @@ class DocumentView:
         return body
 
     def _prune_body_caches(self, previewing: bool) -> None:
-        """undoで消えたBodyのキャッシュを6つのdictから落とす。
+        """undoで消えたBodyのキャッシュを7つのdictから落とす。
 
         **`_revision_counter` は絶対に剪定しない**(版が1へ戻ると前の文書の形を描き続ける。`reset()`)。
         **プレビュー中(`previewing`)は何も落とさない** —— `Session.preview()` は文書を投機的に書き換えて
@@ -1457,8 +1469,8 @@ class DocumentView:
         while len(self._retired_faces) > RETIRED_FACE_STORES:
             self._retired_faces.popitem(last=False)
         for cache in (
-            self._geometry_cache, self._edge_cache, self._chain_cache, self._vertex_cache, self._volume_cache,
-            self._guide_cache, self._face_count_cache, self._face_cache, self._focus_remapped,
+            self._geometry_cache, self._edge_cache, self._chain_cache, self._sharp_cache, self._vertex_cache,
+            self._volume_cache, self._guide_cache, self._face_count_cache, self._face_cache, self._focus_remapped,
         ):
             for body_id in [key for key in cache if key not in alive]:
                 cache.pop(body_id, None)

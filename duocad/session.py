@@ -499,6 +499,15 @@ class Session:
         selection.modify_selection(self.document, add=add, remove=faces)
         return self._emit(self._selection_event(client_op))
 
+    def select_sharp_edges(self, angle: Any = 180.0, client_op: Optional[int] = None) -> dict:
+        """見えているソリッド全部から、二面角が `angle` 度より鋭い辺を選び、選択を置き換える(`selection.select_sharp_edges`)。
+        変更イベントを返す。
+
+        verb ではない(操作ログに載らず undo でも戻らない。選択の編集と同じ)。人も AI も同じこの入口を通る。
+        """
+        selection.select_sharp_edges(self.document, angle, self.view.sharp_edge_angles)
+        return self._emit(self._selection_event(client_op))
+
     def toggle_selection(self, refs: list, client_op: Optional[int] = None) -> dict:
         """参照ごとにあれば外し無ければ足す。変更イベントを発火して**そのイベント**を返す。"""
         selection.toggle_selection(self.document, refs)

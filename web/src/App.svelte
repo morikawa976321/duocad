@@ -48,6 +48,7 @@
   import { isImeKey, isTextEntry, ownsEscapeKey } from './keys'
   import { INTERFERENCE } from './commands/interference'
   import { MEASURE } from './commands/measure'
+  import { SELECT_SHARP_EDGES } from './commands/selectSharpEdges'
   import type { MeasureItem, MeasurePayload } from './session'
   import {
     OPTIMIZE_EMPTY_START_VERBS,
@@ -146,6 +147,8 @@
     MEASURE,
     // 干渉チェックも `query`。引数なしでその場で走り、結果は右のパネル(`InterferencePanel`)とビューポートの層に出る。
     INTERFERENCE,
+    // 鋭い辺の選択は `selection`(選択を置き換えるだけ)。通常モードだけ(`commands/selectSharpEdges.ts`)。
+    SELECT_SHARP_EDGES,
   ]
   const SKETCH_MODE_COMMANDS = [...SKETCH_COMMANDS, ...SKETCH_FEATURE_COMMANDS]
 
@@ -1009,7 +1012,8 @@
         selfSelections += 1
       }
       settleSelectionOp(applied.client_op)
-      releasePending(applied.client_op)
+      // 鋭い辺の選択は成否を待つ入力欄が無いので、自分の応答が届いた時点で無起動へ戻す(選択は残す。`onCommandEnd`)。断られたら入力欄を残す。
+      if (releasePending(applied.client_op) && activeVerb === SELECT_SHARP_EDGES.id) host?.commandSucceeded()
       return
     }
     if (applied && applied.change === 'visibility') {
@@ -1936,6 +1940,8 @@
     }
     // 干渉チェックは選択が対象を決める。走らせた後も選択を残す(続けて隙間を変えて再検査できる)。
     if (verb === INTERFERENCE.id) return
+    // 鋭い辺の選択は結果が選択そのもの。終えても残す(続けてフィレット・面取りへ渡す)。
+    if (verb === SELECT_SHARP_EDGES.id) return
     if (staged) clearSelectionAsOfCommandEnd()
     else clearSelectionIfAny()
   }
@@ -2510,6 +2516,12 @@
       case 'file': {
         // `FilesPanel` と同じ口(`files.run`)へ流す(二重化すると応答待ちの解き方に差が生まれる)。
         files.run(...commandRequest(request))
+        return
+      }
+      // -------------------------------------------------------------- 選択の編集(鋭い辺の選択)
+      case 'selection': {
+        // 返事は選択の変更イベント。確定が通ったときの無起動への戻しは `handleState`。
+        sendTracked(...commandRequest(request))
         return
       }
       // -------------------------------------------------------------- 測定(読み取り専用)

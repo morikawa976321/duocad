@@ -674,6 +674,35 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        name="select_sharp_edges",
+        category="selection",
+        description=(
+            "見えているソリッドの辺のうち、隣り合う2つの面のなす角(二面角)が angle 度より鋭い辺をすべて選び、"
+            "選択を置き換えるときに呼ぶ(画面の「鋭い辺を選択」と同じ。そのまま fillet / chamfer に渡せる)。"
+            "二面角は凸でも凹でも箱の角が 90°、滑らかな継ぎ目が 180°。辺の上のどこかに angle より鋭い所があれば選ぶ。"
+            "「より鋭い」なので 90 を渡しても箱の角(ちょうど 90°)は選ばれない(選ぶなら 91 以上)。"
+            "折れが約 5.7° 未満の辺は滑らかとして、angle が 180 でも選ばない(フィレットがそこから始められない辺)。"
+            "angle を省くと 180(滑らかでない辺すべて)。フィレットで丸めたあとの角の残りを探すのにも使える。"
+            "メッシュのボディは外す。該当が0件でも失敗ではなく、選択は空になる。"
+            "fillet / chamfer は1つのボディの辺しか受けないので、見えているボディが複数あるときは set_visible で絞ってから呼ぶ。"
+        ),
+        params=(
+            Param(
+                "angle",
+                "number",
+                "この角度(度。0 を超え 180 以下)より鋭い二面角の辺を選ぶ。省略は 180。箱の角は 90、面取りの切り口は 135",
+                required=False,
+                ws="required",
+            ),
+        ),
+        session="select_sharp_edges",
+        ws="special",
+        note=(
+            "画面の「鋭い辺を選択」の実体。選択を置き換えるだけで、操作ログに載らず undo でも戻らない(`select_face_boundaries` と同じ)。"
+            "角度の範囲検査はコア(`selection.select_sharp_edges`)。幾何は `kernel_dihedral`"
+        ),
+    ),
+    Command(
         name="sketch_create",
         returns=(Result("sketch_id", "string"), _SKETCH_FRAME),
         resets_selection=False,
