@@ -1,0 +1,48 @@
+[
+  {
+    "model": "topopt_idle_dilution_small.json",
+    "params": {
+      "element_size_mm": 2.0,
+      "min_width_mm": 4.0,
+      "load_scale": 1.0
+    },
+    "runs": {
+      "origin_0.0": {
+        "volume_mm3": 22497.60106001142,
+        "official_final_sf": 3.118466353539619,
+        "worst_tilted_sf": 2.2598676855151347,
+        "neck_suspect_count": 0
+      },
+      "origin_0.5h": {
+        "volume_mm3": 24128.037082947874,
+        "official_final_sf": 1.5684992518482246,
+        "worst_tilted_sf": 1.1977221333949968,
+        "neck_suspect_count": 0
+      }
+    },
+    "volume_change_pct": 7.25
+  },
+  {
+    "model": "topopt_idle_path_small.json",
+    "params": {
+      "element_size_mm": 2.0,
+      "min_width_mm": 6.0,
+      "load_scale": 1.0
+    },
+    "runs": {
+      "origin_0.0": {
+        "volume_mm3": 32671.798364659626,
+        "official_final_sf": 4.127403931564266,
+        "worst_tilted_sf": 2.595124342289908,
+        "neck_suspect_count": 0
+      },
+      "origin_0.5h": {
+        "volume_mm3": 31404.65968280689,
+        "official_final_sf": 3.9051101110088537,
+        "worst_tilted_sf": 2.449841220525892,
+        "neck_suspect_count": 0
+      }
+    },
+    "volume_change_pct": -3.88
+  }
+]

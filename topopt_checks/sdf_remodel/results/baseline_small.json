@@ -1,0 +1,508 @@
+[
+  {
+    "method": "frozen_baseline",
+    "model": "topopt_idle_dilution_small.json",
+    "load_scale": 0.4,
+    "state": "done",
+    "termination": "converged",
+    "evaluations": 515,
+    "wall_seconds": 204.74,
+    "material_mm3_voxel": 12544.0,
+    "search_sf": 4.803528328935832,
+    "final_sf_reported": 2.749765518771,
+    "backtrack": null,
+    "warning": null,
+    "volume_mm3": 12921.048702544032,
+    "triangles": 4614,
+    "official_final_sf": 2.749765518771,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 2.717969688115773,
+        "tilt_15deg_+e1": 1.0400278247442776,
+        "tilt_15deg_-e1": 1.0058564755463488,
+        "tilt_15deg_+e2": 2.225939325435688,
+        "tilt_15deg_-e2": 2.047246669081366
+      },
+      "nominal_sf": 2.717969688115773,
+      "worst_tilted_sf": 1.0058564755463488
+    },
+    "specific_strength_nom_per_cm3": 0.2128128747188761,
+    "specific_strength_robust_per_cm3": 0.07784634968122248,
+    "neck_suspect_count": 0
+  },
+  {
+    "method": "frozen_baseline",
+    "model": "topopt_idle_dilution_small.json",
+    "load_scale": 1.0,
+    "state": "done",
+    "termination": "converged",
+    "evaluations": 756,
+    "wall_seconds": 554.62,
+    "material_mm3_voxel": 25712.0,
+    "search_sf": 6.618244749715758,
+    "final_sf_reported": 4.800827803144364,
+    "backtrack": {
+      "reason": "passed",
+      "steps_back": 110,
+      "checks": [
+        {
+          "index": 120,
+          "steps_back": 1,
+          "search_safety_factor": 4.802628429623813,
+          "material_mm3": 17344.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 119,
+          "steps_back": 2,
+          "search_safety_factor": 4.803019761825089,
+          "material_mm3": 17352.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 117,
+          "steps_back": 4,
+          "search_safety_factor": 4.800788283685032,
+          "material_mm3": 17376.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 113,
+          "steps_back": 8,
+          "search_safety_factor": 4.80066973482687,
+          "material_mm3": 17408.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 105,
+          "steps_back": 16,
+          "search_safety_factor": 4.802737618018388,
+          "material_mm3": 17496.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 104,
+          "steps_back": 17,
+          "search_safety_factor": 4.800430966312246,
+          "material_mm3": 17504.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 103,
+          "steps_back": 18,
+          "search_safety_factor": 4.809154186805848,
+          "material_mm3": 17512.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 102,
+          "steps_back": 19,
+          "search_safety_factor": 4.808281369013771,
+          "material_mm3": 17520.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 101,
+          "steps_back": 20,
+          "search_safety_factor": 4.805131672074384,
+          "material_mm3": 17528.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 100,
+          "steps_back": 21,
+          "search_safety_factor": 4.8045301454085125,
+          "material_mm3": 17536.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 99,
+          "steps_back": 22,
+          "search_safety_factor": 4.803099343685492,
+          "material_mm3": 17544.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 112,
+          "steps_back": 9,
+          "search_safety_factor": 4.80175924416186,
+          "material_mm3": 17416.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 111,
+          "steps_back": 10,
+          "search_safety_factor": 4.800063287727691,
+          "material_mm3": 17424.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 110,
+          "steps_back": 11,
+          "search_safety_factor": 4.8011739310091714,
+          "material_mm3": 17440.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 109,
+          "steps_back": 12,
+          "search_safety_factor": 4.800385431231909,
+          "material_mm3": 17456.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 108,
+          "steps_back": 13,
+          "search_safety_factor": 4.802632322009276,
+          "material_mm3": 17472.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 107,
+          "steps_back": 14,
+          "search_safety_factor": 4.80041572228103,
+          "material_mm3": 17480.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 106,
+          "steps_back": 15,
+          "search_safety_factor": 4.80587345076109,
+          "material_mm3": 17488.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 116,
+          "steps_back": 5,
+          "search_safety_factor": 4.800538514181246,
+          "material_mm3": 17384.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 118,
+          "steps_back": 3,
+          "search_safety_factor": 4.801085814428677,
+          "material_mm3": 17360.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 115,
+          "steps_back": 6,
+          "search_safety_factor": 4.80157560107119,
+          "material_mm3": 17424.0,
+          "final_safety_factor": 1.6762764613141714,
+          "verdict": "fail",
+          "stage": "full"
+        },
+        {
+          "index": 11,
+          "steps_back": 110,
+          "search_safety_factor": 6.6202951366769405,
+          "material_mm3": 25712.0,
+          "final_safety_factor": 4.800827803144364,
+          "verdict": "pass",
+          "stage": "full"
+        },
+        {
+          "index": 63,
+          "steps_back": 58,
+          "search_safety_factor": 4.804158106228361,
+          "material_mm3": 17952.0,
+          "final_safety_factor": 1.8659198697389525,
+          "verdict": "fail",
+          "stage": "full"
+        },
+        {
+          "index": 37,
+          "steps_back": 84,
+          "search_safety_factor": 4.904056621448313,
+          "material_mm3": 18328.0,
+          "final_safety_factor": 1.883838111428852,
+          "verdict": "fail",
+          "stage": "full"
+        },
+        {
+          "index": 24,
+          "steps_back": 97,
+          "search_safety_factor": 4.92320126643253,
+          "material_mm3": 19352.0,
+          "final_safety_factor": 1.861852259183491,
+          "verdict": "fail",
+          "stage": "full"
+        }
+      ],
+      "first_final_safety_factor": null,
+      "first_material_mm3": 17336.0
+    },
+    "warning": "探索の最終形は空隙を埋めた形が6条件に落ちたので、探索を 110 手戻した形を足した(材料 +48.3%、完成形の安全率 4.801)",
+    "volume_mm3": 26135.55424950077,
+    "triangles": 5668,
+    "official_final_sf": 4.800827803144364,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 4.381256776873482,
+        "tilt_15deg_+e1": 2.328125398748414,
+        "tilt_15deg_-e1": 2.454179812947047,
+        "tilt_15deg_+e2": 4.283266331273848,
+        "tilt_15deg_-e2": 4.484447513327834
+      },
+      "nominal_sf": 4.381256776873482,
+      "worst_tilted_sf": 2.328125398748414
+    },
+    "specific_strength_nom_per_cm3": 0.18368953485025358,
+    "specific_strength_robust_per_cm3": 0.08907886079335336,
+    "neck_suspect_count": 0
+  },
+  {
+    "method": "frozen_baseline",
+    "model": "topopt_idle_path_small.json",
+    "load_scale": 0.2,
+    "state": "done",
+    "termination": "converged",
+    "evaluations": 82,
+    "wall_seconds": 59.6,
+    "material_mm3_voxel": 10440.0,
+    "search_sf": 4.805161776344803,
+    "final_sf_reported": 3.060921136980588,
+    "backtrack": null,
+    "warning": null,
+    "volume_mm3": 10922.798571858433,
+    "triangles": 3628,
+    "official_final_sf": 3.060921136980588,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 2.6870446744537104,
+        "tilt_15deg_+e1": 1.1676339024816023,
+        "tilt_15deg_-e1": 0.8925563853201766,
+        "tilt_15deg_+e2": 2.2200659115280037,
+        "tilt_15deg_-e2": 2.027604884247367
+      },
+      "nominal_sf": 2.6870446744537104,
+      "worst_tilted_sf": 0.8925563853201766
+    },
+    "specific_strength_nom_per_cm3": 0.2802323156326223,
+    "specific_strength_robust_per_cm3": 0.08171499084673817,
+    "neck_suspect_count": 0
+  },
+  {
+    "method": "frozen_baseline",
+    "model": "topopt_idle_path_small.json",
+    "load_scale": 1.0,
+    "state": "done",
+    "termination": "evaluation_limit",
+    "evaluations": 1000,
+    "wall_seconds": 738.15,
+    "material_mm3_voxel": 60376.0,
+    "search_sf": 4.8006517622272105,
+    "final_sf_reported": 10.472422685277289,
+    "backtrack": {
+      "reason": "passed",
+      "steps_back": 15,
+      "checks": [
+        {
+          "index": 328,
+          "steps_back": 1,
+          "search_safety_factor": 4.800054851084691,
+          "material_mm3": 60208.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 327,
+          "steps_back": 2,
+          "search_safety_factor": 4.800113892050153,
+          "material_mm3": 60216.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 325,
+          "steps_back": 4,
+          "search_safety_factor": 4.800031967697361,
+          "material_mm3": 60232.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 321,
+          "steps_back": 8,
+          "search_safety_factor": 4.800033742413673,
+          "material_mm3": 60280.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 320,
+          "steps_back": 9,
+          "search_safety_factor": 4.80002316925285,
+          "material_mm3": 60288.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 319,
+          "steps_back": 10,
+          "search_safety_factor": 4.800075255978048,
+          "material_mm3": 60296.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 318,
+          "steps_back": 11,
+          "search_safety_factor": 4.800238098277534,
+          "material_mm3": 60304.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 317,
+          "steps_back": 12,
+          "search_safety_factor": 4.800300912195315,
+          "material_mm3": 60312.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 316,
+          "steps_back": 13,
+          "search_safety_factor": 4.800017311473464,
+          "material_mm3": 60328.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 315,
+          "steps_back": 14,
+          "search_safety_factor": 4.80003112921568,
+          "material_mm3": 60336.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 324,
+          "steps_back": 5,
+          "search_safety_factor": 4.800296659272388,
+          "material_mm3": 60256.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 323,
+          "steps_back": 6,
+          "search_safety_factor": 4.800048137749545,
+          "material_mm3": 60264.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 322,
+          "steps_back": 7,
+          "search_safety_factor": 4.800192598462062,
+          "material_mm3": 60272.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 326,
+          "steps_back": 3,
+          "search_safety_factor": 4.800049494082775,
+          "material_mm3": 60224.0,
+          "final_safety_factor": null,
+          "verdict": "fill_infeasible",
+          "stage": "screen"
+        },
+        {
+          "index": 314,
+          "steps_back": 15,
+          "search_safety_factor": 4.801203344534758,
+          "material_mm3": 60376.0,
+          "final_safety_factor": 10.472422685277289,
+          "verdict": "pass",
+          "stage": "full"
+        }
+      ],
+      "first_final_safety_factor": null,
+      "first_material_mm3": 60200.0
+    },
+    "warning": "探索の最終形は空隙を埋めた形が6条件に落ちたので、探索を 15 手戻した形を足した(材料 +0.3%、完成形の安全率 10.47)",
+    "volume_mm3": 60638.99965423945,
+    "triangles": 6870,
+    "official_final_sf": 10.472422685277289,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 8.756211731685783,
+        "tilt_15deg_+e1": 5.624163138362859,
+        "tilt_15deg_-e1": 4.652046106975842,
+        "tilt_15deg_+e2": 5.074509368284628,
+        "tilt_15deg_-e2": 8.877203629012683
+      },
+      "nominal_sf": 8.756211731685783,
+      "worst_tilted_sf": 4.652046106975842
+    },
+    "specific_strength_nom_per_cm3": 0.17270111223784232,
+    "specific_strength_robust_per_cm3": 0.07671706547768889,
+    "neck_suspect_count": 0
+  }
+]
