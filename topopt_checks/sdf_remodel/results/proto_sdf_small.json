@@ -1,0 +1,186 @@
+[
+  {
+    "method": "proto_sdf_remodel",
+    "model": "topopt_idle_dilution_small.json",
+    "params": {
+      "element_size_mm": 2.0,
+      "min_width_mm": 4.0,
+      "load_scale": 0.4
+    },
+    "selection_mode": "target_sf_met",
+    "fem_solves": 22,
+    "search_seconds": 26.59,
+    "chosen_step": 12,
+    "chosen_core_frac": 0.053,
+    "est_nom_sf": 2.362,
+    "est_rob_sf": 2.225,
+    "final_mesh_failed": [],
+    "volume_mm3": 18514.10502567852,
+    "triangles": 4534,
+    "official_final_sf": 2.7313339744117404,
+    "official_top_area_mpa": 14.64485865688211,
+    "official_peak_mpa": 25.986198467946277,
+    "official_keep_peak_mpa": 5.611616983877304,
+    "official_refine": 3,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 2.2822996154492112,
+        "tilt_15deg_+e1": 2.089477348009766,
+        "tilt_15deg_-e1": 1.880360421521089,
+        "tilt_15deg_+e2": 2.685666369008946,
+        "tilt_15deg_-e2": 2.1084959035863755
+      },
+      "nominal_sf": 2.2822996154492112,
+      "worst_tilted_sf": 1.880360421521089
+    },
+    "specific_strength_nom_per_cm3": 0.1475271945699487,
+    "specific_strength_robust_per_cm3": 0.10156366829037018,
+    "neck_suspect_count": 0,
+    "neck_suspects": [],
+    "referee_seconds": {
+      "finalize": 0.23,
+      "final_check": 19.23,
+      "off_axis": 8.74
+    }
+  },
+  {
+    "method": "proto_sdf_remodel",
+    "model": "topopt_idle_dilution_small.json",
+    "params": {
+      "element_size_mm": 2.0,
+      "min_width_mm": 4.0,
+      "load_scale": 1.0
+    },
+    "selection_mode": "target_sf_met",
+    "fem_solves": 22,
+    "search_seconds": 29.72,
+    "chosen_step": 21,
+    "chosen_core_frac": 0.0728,
+    "est_nom_sf": 2.78,
+    "est_rob_sf": 2.363,
+    "final_mesh_failed": [],
+    "volume_mm3": 22497.60106001142,
+    "triangles": 5036,
+    "official_final_sf": 3.118466353539619,
+    "official_top_area_mpa": 12.826817885848905,
+    "official_peak_mpa": 15.304367364121031,
+    "official_keep_peak_mpa": 5.909607081652391,
+    "official_refine": 3,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 3.0261627570771643,
+        "tilt_15deg_+e1": 2.271637032823113,
+        "tilt_15deg_-e1": 2.2598676855151347,
+        "tilt_15deg_+e2": 2.993722368088037,
+        "tilt_15deg_-e2": 3.2079984061590276
+      },
+      "nominal_sf": 3.0261627570771643,
+      "worst_tilted_sf": 2.2598676855151347
+    },
+    "specific_strength_nom_per_cm3": 0.13861328348837013,
+    "specific_strength_robust_per_cm3": 0.10044927365753492,
+    "neck_suspect_count": 0,
+    "neck_suspects": [],
+    "referee_seconds": {
+      "finalize": 0.21,
+      "final_check": 20.37,
+      "off_axis": 9.8
+    }
+  },
+  {
+    "method": "proto_sdf_remodel",
+    "model": "topopt_idle_path_small.json",
+    "params": {
+      "element_size_mm": 2.0,
+      "min_width_mm": 6.0,
+      "load_scale": 0.2
+    },
+    "selection_mode": "target_sf_met",
+    "fem_solves": 22,
+    "search_seconds": 18.07,
+    "chosen_step": 20,
+    "chosen_core_frac": 0.0163,
+    "est_nom_sf": 3.141,
+    "est_rob_sf": 2.381,
+    "final_mesh_failed": [],
+    "volume_mm3": 12110.174671908164,
+    "triangles": 3574,
+    "official_final_sf": 3.2686981647690376,
+    "official_top_area_mpa": 12.237287746886949,
+    "official_peak_mpa": 14.697391635676675,
+    "official_keep_peak_mpa": 9.219084427802363,
+    "official_refine": 3,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 2.7440912527522006,
+        "tilt_15deg_+e1": 2.149527346701572,
+        "tilt_15deg_-e1": 2.8841361357585926,
+        "tilt_15deg_+e2": 1.8522638488058145,
+        "tilt_15deg_-e2": 4.843064894550834
+      },
+      "nominal_sf": 2.7440912527522006,
+      "worst_tilted_sf": 1.8522638488058145
+    },
+    "specific_strength_nom_per_cm3": 0.26991337890042166,
+    "specific_strength_robust_per_cm3": 0.1529510431507227,
+    "neck_suspect_count": 0,
+    "neck_suspects": [],
+    "referee_seconds": {
+      "finalize": 0.14,
+      "final_check": 8.99,
+      "off_axis": 4.07
+    }
+  },
+  {
+    "method": "proto_sdf_remodel",
+    "model": "topopt_idle_path_small.json",
+    "params": {
+      "element_size_mm": 2.0,
+      "min_width_mm": 6.0,
+      "load_scale": 1.0
+    },
+    "selection_mode": "target_sf_met",
+    "fem_solves": 22,
+    "search_seconds": 27.78,
+    "chosen_step": 21,
+    "chosen_core_frac": 0.1192,
+    "est_nom_sf": 3.14,
+    "est_rob_sf": 2.413,
+    "final_mesh_failed": [],
+    "volume_mm3": 32671.798364659626,
+    "triangles": 5592,
+    "official_final_sf": 4.127403931564266,
+    "official_top_area_mpa": 9.691321872836468,
+    "official_peak_mpa": 11.38037534227374,
+    "official_keep_peak_mpa": 14.03671457586925,
+    "official_refine": 3,
+    "off_axis_15deg": {
+      "eval_spacing_mm": 1.0,
+      "factor": 2,
+      "cases_sf": {
+        "nominal": 3.8676969379952655,
+        "tilt_15deg_+e1": 2.675214719950555,
+        "tilt_15deg_-e1": 2.9747057777978867,
+        "tilt_15deg_+e2": 2.595124342289908,
+        "tilt_15deg_-e2": 4.8706436832164055
+      },
+      "nominal_sf": 3.8676969379952655,
+      "worst_tilted_sf": 2.595124342289908
+    },
+    "specific_strength_nom_per_cm3": 0.1263292545300717,
+    "specific_strength_robust_per_cm3": 0.07943010400973208,
+    "neck_suspect_count": 0,
+    "neck_suspects": [],
+    "referee_seconds": {
+      "finalize": 0.25,
+      "final_check": 19.37,
+      "off_axis": 8.94
+    }
+  }
+]

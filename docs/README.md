@@ -40,6 +40,7 @@
 | [TOPOPT_RANKING.md](TOPOPT_RANKING.md) | 削る順位の改良の検討（一口単位の順位・完成形検査との食い違い・本人へ出した選択肢） |
 | [TOPOPT_STOPPING.md](TOPOPT_STOPPING.md) | 段階4の終了条件の見直し（V=1セルでの帯・忍耐・枯渇・材料の減り方の当てはめ、納品の材料、歩幅の実験、3者の相談） |
 | [TOPOPT_CONVERGENCE.md](TOPOPT_CONVERGENCE.md) | 段階4を予算の内で尽きさせる傷の毒（実測・終端の確かめ直し・3者の相談）と、hanger の新条件の警告・低応力の部材・くびれの穴の調査 |
+| [TOPOPT_SDF_REMODEL.md](TOPOPT_SDF_REMODEL.md) | 凍結中の形状最適化に対する代替方式（芯骨格付き連続SDF＋双方向H8I9多方向荷重リモデリング）の設計提案とプロトタイプ実測（試作は `topopt_checks/sdf_remodel/`） |
 | [TOPOPT_RECORDING.md](TOPOPT_RECORDING.md) | 最適化の途中記録（毎回自動で作る診断記録の中身） |
 | [THREAD.md](THREAD.md) | ねじ verb の設計（3Dプリント前提、実装済み）: 範囲・3Dプリント前提の4つの決め・引数・形の作り方の実測（螺旋の歯の和が壊れる・面から直接組む）・門と検査。試作は `tools/thread_prototype.py` |
 | [THREAD_SIM.md](THREAD_SIM.md) | 3Dプリントねじの山形を計算機の中で評価する方法: 印刷・嵌合・強さの模擬と、試し刷り TP1〜TP5 との突き合わせ |
