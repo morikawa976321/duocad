@@ -142,7 +142,7 @@ flowchart LR
 
 ## 7. 追試（2026-12-13）：4節の値はコミットされた試作コードで再現しない
 
-4.1 の提案方式を、同じ条件（[test_proto_sdf.py](../topopt_checks/sdf_remodel/test_proto_sdf.py) の4ケース）でコミット済みのコードのまま回し直した。現行凍結版は回し直していない。
+4.1 の提案方式を、同じ条件（[test_proto_sdf.py](../topopt_checks/sdf_remodel/test_proto_sdf.py) の4ケース）でコミット済みのコードのまま回し直した。現行凍結版は別に回し直し、4条件とも [baseline_small.json](../topopt_checks/sdf_remodel/results/baseline_small.json) と同じ体積・安全率になった（現行の値は再現する）。
 
 | 条件 | 体積 mm³（4.1 → 追試） | 公称安全率 | 15°最悪安全率 |
 | :--- | :---: | :---: | :---: |
@@ -151,6 +151,7 @@ flowchart LR
 | path 600N | 12,110 → 10,186 | 3.27 → 3.07 | 1.85 → 2.01 |
 | path 3000N | 32,672 → 23,397 | 4.13 → 3.37 | 2.60 → 1.92 |
 
+- 現行凍結版の完成形を `final_width.measure` で測ると、中軸上の最小の太さは `dilution 120N` 1.4 mm・`dilution 300N` 3.1 mm（要求 4 mm）、`path 600N` 2.5 mm・`path 3000N` 18.9 mm（要求 6 mm）。要求を下回る3条件が本当に細い部材か、鋭い稜を拾っただけかは未確認。
 - `dilution 120N` を2回回すと同じ値になる（実行ごとの揺れではない）。
 - `results/*.json` の更新時刻（2026-12-12 14:06〜18:37）より後（18:58）に `proto_sdf_remodel.py` が変更されている。4節は古い版の値と推定する（旧版は git に無く、確定できない）。
 - 追試の値で現行凍結版と比べると、`dilution 120N` は体積がほぼ同じ（+0.6%）で15°安全率 1.01 → 1.26、`dilution 300N` は体積 -31% で 15°安全率は現行より低い（2.33 → 1.62）。
