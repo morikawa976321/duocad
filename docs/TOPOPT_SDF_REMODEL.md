@@ -156,4 +156,4 @@ flowchart LR
 - 追試の値で現行凍結版と比べると、`dilution 120N` は体積がほぼ同じ（+0.6%）で15°安全率 1.01 → 1.26、`dilution 300N` は体積 -31% で 15°安全率は現行より低い（2.33 → 1.62）。
 - 原点半セル移動（追試）：`dilution 300N` は体積 +11.4%・公称 2.92 → 3.18、`path 3000N` は体積 +1.3%・公称 3.37 → 2.93。4.2 の元データ（[origin_shift_stability.json](../topopt_checks/sdf_remodel/results/origin_shift_stability.json)）では `dilution 300N` の公称安全率が 3.12 → 1.57 と目標を割っている。
 - 3節に無いが、試作は `safety_margin=1.15` を持ち、内部では目標安全率の 1.15 倍を狙う。
-- `run_deep_experiments.py` が書く `results/hanger_comparison.json` はコミットされておらず、4.3 の安全率は探索内の推定値。
+- 4.3 の `hanger 90N` は再現する：体積 106,061 mm³（4.3 比 +0.1%）で全幾何検査を通り、`final_check` の公称安全率は 3.28（4.3 の 3.14 は探索内の推定値）、15°最悪は 1.85。`final_check` は他の実行と並べて 645 秒。生データ `results/hanger_comparison.json` はコミットされていない。
