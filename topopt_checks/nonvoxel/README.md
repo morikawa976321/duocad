@@ -70,7 +70,7 @@ $env:PYTHONPATH = "$PWD;$PWD\topopt_checks\sdf_remodel"
 python topopt_checks\nonvoxel\lanes\levelset\ls\run2.py dilution120 --out <形.npz>
 ```
 
-1回目の `dilution 120N`（10,624 mm³）は `lanes\levelset\ls_round1\lsopt.py dilution120` で作り直せる（約6分。形は `lanes\levelset\ls_out\` に出る）。
+1回目の `dilution 120N`（10,624 mm³）は `lanes\levelset\ls_round1\lsopt.py dilution120` で作り直せる（約7分。形は `lanes\levelset\ls_out\` に出る）。
 
 ## 残していないもの・作り直せないもの
 
