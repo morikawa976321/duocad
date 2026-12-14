@@ -1,0 +1,2 @@
+# Windows の autocrlf で CRLF になると bash が読めない
+*.sh text eol=lf
