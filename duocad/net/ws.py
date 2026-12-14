@@ -84,12 +84,13 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Optional  # Any: listeners / 接続
 
 from websockets.exceptions import ConnectionClosed
 
 from .. import catalog, local_settings, optimize_run
-from ..agent import AgentLoop, Cancellation, Limits, ProviderError
+from ..agent import AgentLoop, Cancellation, Limits, ProviderError, request_log
 from ..agent.loop import FIRST_LOOK
 from ..agent.providers import (
     ANTHROPIC_MAX_TOKENS,
@@ -313,8 +314,12 @@ class Server:
     同時編集を仕様にするなら、まずここへ排他を入れる。
     """
 
-    def __init__(self, session: Session, *, hidden_features: frozenset = frozenset()) -> None:
+    def __init__(
+        self, session: Session, *, hidden_features: frozenset = frozenset(), ai_log_dir: Optional[Path] = None
+    ) -> None:
         self.session = session
+        #: アプリ内AIの依頼の記録の置き場(`agent/request_log.py`)。None なら残さない。
+        self.ai_log_dir = ai_log_dir
         #: この版で隠す機能(`channel.hidden_features`)。属する口は `_dispatch` が断り、アプリ内AIの説明文の道具数からも除く。
         self.hidden_features = frozenset(hidden_features)
         self._hidden_commands = catalog.feature_command_names(self.hidden_features)
@@ -1197,6 +1202,11 @@ class Server:
         try:
             loop_obj = self._ensure_ai_loop()
         except ProviderError as error:
+            kind = self._ai_provider_kind
+            request_log.record(
+                self.ai_log_dir, started=time.time(), seconds=0.0, status="not_started",
+                provider=kind, model=self._ai_model or default_model(kind),
+            )
             await _send(connection, {"type": "ai_error", "message": str(error)})
             return
 
@@ -1209,10 +1219,23 @@ class Server:
         # ウォームアップが走っていれば終わってから始める(並べて投げても相手の側で後ろに並び、その待ちが `run()` の合計時間の予算を食って時間切れになる)。
         warming = self._ai_prepare_done if loop_obj is self._ai_prepared_loop else None
 
+        about = {"provider": self._ai_provider_kind, "model": str(getattr(loop_obj.provider, "model", ""))}
+
         def work():
             if warming is not None:
                 warming.wait()
-            return loop_obj.run(prompt)
+            # 記録はこのスレッドで書く(`finished` はサーバを止める途中だと呼ばれない)。
+            started, clock = time.time(), time.monotonic()
+            try:
+                run = loop_obj.run(prompt)
+            except BaseException as error:
+                request_log.record(
+                    self.ai_log_dir, started=started, seconds=time.monotonic() - clock,
+                    status="crashed", error_type=type(error).__name__, **about,
+                )
+                raise
+            request_log.record(self.ai_log_dir, started=started, seconds=time.monotonic() - clock, run=run, **about)
+            return run
 
         running_loop = asyncio.get_running_loop()
         future = running_loop.run_in_executor(None, work)

@@ -1247,7 +1247,7 @@ def allowed_origins(http_port: int) -> list:
 
 async def _run(session: Session, args: argparse.Namespace) -> None:
     hidden = hidden_features(args.channel)
-    server = Server(session, hidden_features=hidden)
+    server = Server(session, hidden_features=hidden, ai_log_dir=args.ai_log_dir)
     server.bind_loop(asyncio.get_running_loop())
     # **同じ `DocumentTools`(= 同じ `Session`)をMCPとアプリ内AIの両方へ渡す**。
     # 状態を持たない薄いラッパなので共有して問題なく、別々に作る理由が無い。
@@ -1440,6 +1440,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             args.failures_dir = args.models_dir.parent / "failures"
         else:
             args.failures_dir = REPO_ROOT / "failures"
+    # アプリ内AIの依頼の記録(`agent/request_log.py`)も同じ考えで、制作データの隣の logs/ に置く。
+    data_root = args.data_dir or (args.models_dir.parent if args.models_dir is not None else REPO_ROOT)
+    args.ai_log_dir = data_root / "logs"
     return args
 
 

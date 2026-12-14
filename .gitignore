@@ -43,3 +43,6 @@ dist/
 
 # verb の失敗の記録(duocad/failure_log.py。本人の作品データを含むので公開リポジトリに載せない)。
 /failures/
+
+# アプリ内AIの依頼の記録(duocad/agent/request_log.py)。
+/logs/
