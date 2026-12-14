@@ -14,13 +14,13 @@ def tools() -> DocumentTools:
     return DocumentTools(Session(0.2))
 
 
-def run_script(surface: DocumentTools, code: str, **options) -> dict:
-    return surface.call("run_script", {"code": code}, **options)
+def run_script(surface: DocumentTools, code: str) -> dict:
+    return surface.call("run_script", {"code": code})
 
 
-def failure(surface: DocumentTools, code: str, **options) -> ToolError:
+def failure(surface: DocumentTools, code: str) -> ToolError:
     with pytest.raises(ToolError) as error:
-        run_script(surface, code, **options)
+        run_script(surface, code)
     return error.value
 
 
@@ -110,26 +110,6 @@ def test_a_value_too_big_for_a_reply_is_cut_and_says_so():
     assert isinstance(result["value"], str) and "省略" in result["value"]
 
 
-def test_an_inner_check_stops_the_whole_script_and_undoes_what_ran_before_it():
-    surface = tools()
-    seen = []
-
-    def check(name, arguments):
-        seen.append(name)
-        return "diameter の値を人が指示していない。" if name == "add_circle" else None
-
-    error = failure(surface, RING, inner_check=check)
-
-    assert error.code == "dimension_not_given" and error.extra["rolled_back"] == 1
-    assert seen == ["sketch_create", "add_circle"]
-    assert logged(surface) == [] and surface.session.document.log.redo_count == 0
-
-
-def test_an_inner_check_is_not_applied_to_another_tool():
-    """`inner_check` は `run_script` だけが受ける(他のツールに渡しても無視される)。"""
-    assert tools().call("describe_document", {}, inner_check=lambda *_: "x")["body_count"] == 0
-
-
 def test_the_script_runs_through_the_same_gate_so_a_closed_document_refuses_its_verbs():
     session = Session(0.2)
     session.close_document()
@@ -152,33 +132,8 @@ def test_a_failed_script_is_a_structured_error_over_mcp():
 
 
 # ---------------------------------------------------------------------- アプリ内AI
-def test_the_dimension_guard_reaches_the_calls_inside_a_script():
-    """落ちたら、寸法を言わない依頼がスクリプトの中で素通しになる(実測: 止めた割合が 12/12 から 6/12 に落ちた)。"""
-    surface = tools()
-    code = "sid = sketch_create(base_plane='XY')['sketch_id']\nfor i in range(3):\n    add_circle(sketch_id=sid, center=[10 * i, 0], diameter=4)\n"
-    provider = RecordedProvider([tool_use("run_script", {"code": code}, "c0"), spoke("寸法を教えてください")])
-
-    run = AgentLoop(surface, provider).run("円を何個か並べて")
-
-    assert run.tool_calls[0].ok is False
-    assert run.tool_calls[0].result["error"]["code"] == "dimension_not_given"
-    assert "diameter" in run.tool_calls[0].result["error"]["message"]
-    assert logged(surface) == []
-
-
-def test_a_script_passes_the_guard_when_the_person_gave_the_quantity():
-    surface = tools()
-    code = "sid = sketch_create(base_plane='XY')['sketch_id']\nadd_circle(sketch_id=sid, center=[0, 0], diameter=4)\n"
-    provider = RecordedProvider([tool_use("run_script", {"code": code}, "c0"), spoke("描きました")])
-
-    run = AgentLoop(surface, provider).run("直径4mmの円を描いて")
-
-    assert run.tool_calls[0].ok is True
-    assert logged(surface) == ["sketch_create", "add_circle"]
-
-
-def test_the_guard_inside_a_script_can_read_the_document_through_the_loop_wrapper_without_deadlock():
-    """本番の道筋: エージェントは別スレッド、道具は `ToolsOnLoop` 越し。スクリプトはループ上で走り、その中の検査がまた道具を呼ぶ。
+def test_a_script_runs_from_the_agent_thread_through_the_loop_wrapper_without_deadlock():
+    """本番の道筋: エージェントは別スレッド、道具は `ToolsOnLoop` 越し。スクリプトはループ上で走る。
     落ちたら(固まったら)、アプリ内AIで `run_script` を呼んだ時点で画面ごと止まる。"""
     import asyncio
 

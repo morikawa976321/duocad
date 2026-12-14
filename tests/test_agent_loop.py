@@ -435,23 +435,6 @@ def test_the_total_time_budget_cuts_the_loop_off_before_max_turns():
     assert run.to_dict()["status"] == "timeout"
 
 
-def test_a_dimension_nobody_asked_for_is_refused_before_the_verb_runs():
-    """**規律を文章で頼まず、ここで機械的に止める**。
-
-    モデルは「寸法を自分で決めない」を文章だけでは守れなかった —— 実測で
-    「角が尖ってて危ないから、いい感じに処理しといて」に対し、止まらず R1.5mm を
-    自分で決めて fillet まで適用した。適用してしまった形はundoでしか戻せない。
-    """
-    surface = tools()
-    provider = RecordedProvider([tool_use("fillet", {"radius": 1.5}, "c0"), spoke("やめた")])
-
-    run = AgentLoop(surface, provider).run("角が尖ってて危ないから、いい感じに処理しといて")
-
-    assert envelope_code(run.tool_calls[0].result) == "dimension_not_given"
-    assert run.tool_calls[0].ok is False
-    assert "radius" in run.tool_calls[0].result["error"]["message"]
-
-
 def test_a_string_where_a_number_is_expected_is_refused_before_the_handler_runs():
     """落ちたら、アプリ内AIが `radius: "12"` のような型違いを渡したとき、`normalize_values` が
     文字列を1文字ずつ読んで辺2本に半径1と2を付けるように**黙って別の値**で形が変わる(issue #64)。
@@ -481,123 +464,6 @@ def test_a_string_where_a_boolean_is_expected_is_refused(box_session: Session):
     assert box_session.document.get_body("box").visible is True
 
 
-def test_a_dimension_the_person_gave_passes_through():
-    """人が量を言っていれば止めない(止めるのは捏造だけ)。"""
-    surface = tools()
-    provider = RecordedProvider([tool_use("fillet", {"radius": 3}, "c0"), spoke("done")])
-
-    run = AgentLoop(surface, provider).run("上面の辺をR3で丸めて")
-
-    assert envelope_code(run.tool_calls[0].result) != "dimension_not_given"
-
-
-def test_a_dimension_derived_from_what_the_person_said_passes_through():
-    """**厳密な照合にしない** —— 「半径4mm」から `diameter: 8` を導くのは正しい。"""
-    surface = tools()
-    provider = RecordedProvider(
-        [tool_use("add_circle", {"sketch_id": "s", "center": [0, 0], "diameter": 8}, "c0"),
-         spoke("done")]
-    )
-
-    run = AgentLoop(surface, provider).run("原点に半径4mmの円を描いて")
-
-    assert envelope_code(run.tool_calls[0].result) != "dimension_not_given"
-
-
-@pytest.mark.parametrize(
-    "prompt",
-    [
-        "boxをZ-5mm下げて",
-        "M8-30のボルト穴を開けて",
-        "t-2mmの板になるよう押し出して",
-        "x_10だけずらして",
-        "R3-R5で丸めて",
-        "b2の角をR3で丸めて",
-        "wall-5ミリにして",
-        "半径は三ミリで角を丸めて",
-        "直径を十ミリにして",
-        "五十mmで押し出して",
-        "九十度回転して",
-        "二点五ミリ丸めて",
-    ],
-)
-def test_a_quantity_written_as_a_notation_or_in_kanji_is_not_taken_for_none_given(prompt: str):
-    """落ちたら、数量を言った依頼が `dimension_not_given` で止まり、人が言い直すまで進まない。
-    英字+区切り+数値の寸法の書き方を識別子として消す、または数字を含まない漢数字の量を見落とす。"""
-    provider = RecordedProvider([tool_use("fillet", {"radius": 3}, "c0"), spoke("done")])
-
-    run = AgentLoop(tools(), provider).run(prompt)
-
-    assert envelope_code(run.tool_calls[0].result) != "dimension_not_given"
-
-
-@pytest.mark.parametrize(
-    "prompt",
-    [
-        "sketch-1c72a3c7ab12の角を丸めておいて",
-        "entity-75aaを丸めて",
-        "e12を丸めて",
-        "b2の角を丸めて",
-        "Bracket-2の角を丸めて",
-        "二度と同じ失敗をしないように角を処理して",
-        "四角いボディの角を処理して",
-        "一番上の角をいい感じに丸めて",
-    ],
-)
-def test_a_name_or_a_kanji_word_that_is_not_a_quantity_still_stops_the_guess(prompt: str):
-    """落ちたら、識別子の数字や「四角」「二度と」の漢数字を量と読んで、人が寸法を言っていない依頼の捏造を通す。"""
-    provider = RecordedProvider([tool_use("fillet", {"radius": 2}, "c0"), spoke("やめた")])
-
-    run = AgentLoop(tools(), provider).run(prompt)
-
-    assert envelope_code(run.tool_calls[0].result) == "dimension_not_given"
-
-
-def test_a_digit_in_a_body_name_is_not_taken_for_a_quantity(box_session: Session):
-    """落ちたら、「治具2」「ボディ2」のように名前に数字のあるボディを指しただけで、モデルが埋めた寸法がガードを素通りする。"""
-    box_session.document.get_body("box").name = "治具2"
-    provider = RecordedProvider([tool_use("fillet", {"radius": 2}, "c0"), spoke("やめた")])
-
-    run = AgentLoop(DocumentTools(box_session), provider).run("治具2の角をいい感じに丸めて")
-
-    assert envelope_code(run.tool_calls[0].result) == "dimension_not_given"
-
-
-def test_a_quantity_beside_a_body_name_with_a_digit_still_passes(box_session: Session):
-    """落ちたら、名前の数字を除くとき量の数字まで消えて、「治具2の角をR3で」が止まる。"""
-    box_session.document.get_body("box").name = "治具2"
-    provider = RecordedProvider([tool_use("fillet", {"radius": 3}, "c0"), spoke("done")])
-
-    run = AgentLoop(DocumentTools(box_session), provider).run("治具2の角をR3で丸めて")
-
-    assert envelope_code(run.tool_calls[0].result) != "dimension_not_given"
-
-
-@pytest.mark.parametrize("name", ["R3", "t3", "3mm", "3.0", "Ｒ３"])
-def test_a_quantity_spelled_like_the_name_of_another_shape_still_passes(box_session: Session, name: str):
-    """落ちたら、寸法の書き方と同じ綴りの名前(`R3`)の図形が文書にあるだけで、「R3で丸めて」が量なしと読まれて止まる。"""
-    from duocad.sketch import get_sketch
-
-    sketch_id = box_session.sketch_create("XY")["sketch_id"]
-    get_sketch(box_session.document, sketch_id).name = name
-    provider = RecordedProvider([tool_use("fillet", {"radius": 3}, "c0"), spoke("done")])
-
-    run = AgentLoop(DocumentTools(box_session), provider).run(f"箱の辺を{name}で丸めて")
-
-    assert envelope_code(run.tool_calls[0].result) != "dimension_not_given"
-
-
-@pytest.mark.parametrize("name", ["R3", "A1", "10mm"])
-def test_a_name_spelled_like_a_quantity_does_not_pass_a_value_nobody_gave(box_session: Session, name: str):
-    """落ちたら、`R3` `A1` のような名前の図形を指しただけで、モデルが埋めた別の値の寸法がガードを素通りする。"""
-    box_session.document.get_body("box").name = name
-    provider = RecordedProvider([tool_use("fillet", {"radius": 2}, "c0"), spoke("やめた")])
-
-    run = AgentLoop(DocumentTools(box_session), provider).run(f"{name}の角をいい感じに丸めて")
-
-    assert envelope_code(run.tool_calls[0].result) == "dimension_not_given"
-
-
 @pytest.mark.parametrize(
     "call",
     [
@@ -608,37 +474,12 @@ def test_a_name_spelled_like_a_quantity_does_not_pass_a_value_nobody_gave(box_se
     ids=["verb", "staged", "nested"],
 )
 def test_a_value_too_large_for_a_float_is_answered_not_raised(box_session: Session, call: tuple[str, dict]):
-    """落ちたら、モデルが float に収まらない整数を寸法に入れたとき、ガードが例外を漏らして AI の応答が途中で終わる。"""
+    """落ちたら、モデルが float に収まらない整数を寸法に入れたとき、例外が漏れて AI の応答が途中で終わる。"""
     provider = RecordedProvider([tool_use(*call, "c0"), spoke("やめた")])
 
     run = AgentLoop(DocumentTools(box_session), provider).run("箱の辺をR3で丸めて")
 
     assert envelope_code(run.tool_calls[0].result) == "invalid_argument"
-
-
-@pytest.mark.parametrize("prompt", ["半径を倍にして", "穴を半分の大きさにして"])
-def test_a_ratio_is_a_quantity_the_person_gave(prompt: str):
-    """落ちたら、比率で頼んだ依頼(「倍に」「半分に」)が量なしと読まれ、聞き返しで1往復無駄になる。"""
-    provider = RecordedProvider([tool_use("fillet", {"radius": 3}, "c0"), spoke("done")])
-
-    run = AgentLoop(tools(), provider).run(prompt)
-
-    assert envelope_code(run.tool_calls[0].result) != "dimension_not_given"
-
-
-@pytest.mark.parametrize("unit", ["a", "a-", "一", "a_1"])
-def test_the_quantity_check_takes_time_in_proportion_to_the_length(unit: str):
-    """落ちたら、貼り付けた長い英数字の連続(base64・16進ダンプ)が、寸法付きツールを呼ぶたびに数秒の二乗時間を食う
-    (区切りの無い5万文字で約8秒だった。比例なら数ミリ秒)。"""
-    import time
-
-    from duocad.agent.loop import _mentions_a_quantity
-
-    filler = unit * (50_000 // len(unit))
-    started = time.perf_counter()
-    _mentions_a_quantity(filler)
-
-    assert time.perf_counter() - started < 1.0
 
 
 def test_the_cancel_flag_stops_the_loop_between_tool_calls():

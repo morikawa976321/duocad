@@ -24,10 +24,7 @@ OCP / build123d をimportしない。
 from __future__ import annotations
 
 import logging
-import math
-import re
 import threading
-import unicodedata
 from time import monotonic
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Protocol, Sequence
@@ -105,14 +102,13 @@ class ToolSurface(Protocol):
     `call_and_seq` は実行と直後の版を `(結果, 例外, 版)` で返す(例外は上げない)。本番の覆い(`ToolsOnLoop`)はこれを
     イベントループへの1回の投げ返しで走らせるので、実行の完了と版の読み取りの間に人の操作が挟まらない。
     `expected_seq` を渡すと、同じ1手の中で実行の直前に版を照合し、違えば走らせずに例外の位置へ `VersionChanged` を返す。
-    `inner_check` は `run_script` を呼ぶときだけ渡す(スクリプトの中の呼び出しの前に呼ばれる寸法のガード。文字列を返すとスクリプト全体が止まる)。
     """
 
     def descriptors(self) -> list: ...
 
     def call(self, name: str, arguments: dict) -> dict: ...
 
-    def call_and_seq(self, name: str, arguments: dict, expected_seq: Any = None, inner_check: Any = None) -> tuple: ...
+    def call_and_seq(self, name: str, arguments: dict, expected_seq: Any = None) -> tuple: ...
 
     def error_envelope(self, tool: str, error: Exception) -> dict: ...
 
@@ -167,7 +163,7 @@ class Limits:
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
     max_total_seconds: float = DEFAULT_MAX_TOTAL_SECONDS
     #: 次の往復のために文脈に残す余地(トークン)。足りなければ古い依頼を捨てる(`_short_of_room`)。`None` なら `max_tokens`。
-    #: 出力上限が文脈長に近いと、ツールを呼ぶたびに履歴が捨てられる(捨てた依頼の寸法を寸法ガードが見失う)ので、そのときは分ける。
+    #: 出力上限が文脈長に近いと、ツールを呼ぶたびに履歴が捨てられるので、そのときは分ける。
     room_tokens: Optional[int] = None
 
 
@@ -466,7 +462,7 @@ class AgentLoop:
         """モデルが依頼のたびに最初に呼ぶ問い合わせを、代わりに呼んで履歴へ置く(その往復を消す)。
 
         「モデルが呼んで結果が返った」形で置く(発話に書き足さない): 実測(Gemma 4 12B)で、発話の末尾へ添えると往復は減るが最初の返事の思考が
-        伸びて書く量が約1.5倍になり、全体では遅くなった。発話と分かれるので、寸法のガードが結果の数字を「人が言った数量」と読むこともない。
+        伸びて書く量が約1.5倍になり、全体では遅くなった。
         進捗と `AgentRun.tool_calls` には載せない(モデルの判断ではないので画面に「AIが呼んだ」と出さない)。取れなければ置かずに進む(モデルは自分で呼べる)。
         """
         expected_seq = self.tools.current_seq()
@@ -495,7 +491,7 @@ class AgentLoop:
         """済んだ依頼を「人の発話 + AIの最終返答」の2つへ畳む(ツールの往復は捨てる)。
 
         ツールの結果は量の大半を占め、文書が変わると古い(残すとモデルが今は無い状態を信じる)。人の発話は残す(「反対側も同じように」は
-        前の依頼を指し、寸法のガード(`_dimensions_nobody_asked_for`)は過去の発話から数量を探す)。
+        前の依頼を指す)。
         最後まで進まなかった依頼には返答の代わりに1行の注記を置く(発話が2つ続く履歴を作らない。役割の交互を要求するチャットテンプレートがある)。
         """
         settled: list[Turn] = []
@@ -534,64 +530,6 @@ class AgentLoop:
         return bool(n_ctx) and used[0] + used[1] + room > n_ctx
 
     # ------------------------------------------------------------------ ツール
-    def _dimensions_nobody_asked_for(
-        self, call: ToolCall, document_names: Optional[Callable[[], tuple[str, ...]]] = None
-    ) -> tuple[str, ...]:
-        """人が量を言っていないのにモデルが埋めた寸法引数の名前(空なら問題なし)。
-
-        `document_names` は文書の名前の取り方(既定は呼ぶたびに読む)。`run_script` の内側の呼び出しは何百回も通るので、
-        1回読んだものを使い回す形を渡す。
-
-        見るのは今回の発話と直前の1発話だけ(「上面をR3で丸めて」のあとの「反対側も同じように」を通すため直前は要る。全発話だと、一度量を言えば以後ずっと素通りする)。
-        印が無いverb(`catalog.dimension_params` が空)は素通しする。`set_visible` の `visible` や `extrude` の `mode` のような
-        言葉で指定される how は見ない(理由は `Param.dimension`)。
-        """
-        verb, arguments = call.name, call.arguments
-        if call.name in ("begin_command", "set_command_args", "apply_command"):
-            # 作業空間の口は `args` の中に verb の引数を持つ。構えた verb の名前は `begin_command` なら引数、それ以外は読む。
-            # 構えるだけでも止める: 人が見て直す前に AI 自身が `apply_command` まで進む経路があるので、寸法の捏造は入口で止める。
-            verb = call.arguments.get("verb") if call.name == "begin_command" else self._staged_verb()
-            arguments = call.arguments.get("args") or {}
-            if not isinstance(verb, str) or not isinstance(arguments, dict):
-                return ()
-        names = catalog.dimension_params(verb)
-        if not names:
-            return ()
-        filled = tuple(name for name in names if arguments.get(name) is not None)
-        if not filled:
-            return ()
-        said = " ".join(
-            [turn.text for turn in self.turns if isinstance(turn, UserTurn)][-_GUARD_UTTERANCES:]
-        )
-        if not _mentions_a_quantity(said):
-            return filled
-        # 数字が見つかったときだけ文書の名前(「ボディ2」「治具2」)を除いて数え直す。名前の数字は量ではない。
-        values = [number for name in filled for number in _numbers_in(arguments[name])]
-        names = document_names() if document_names is not None else self._document_names()
-        return () if _mentions_a_quantity(said, names, values) else filled
-
-    def _document_names(self) -> tuple[str, ...]:
-        """文書のボディ・スケッチの名前(読めなければ空)。`describe_document` を読むだけ(文書を変えない)。"""
-        try:
-            described = self.tools.call("describe_document", {})
-        except Exception:  # noqa: BLE001 —— 読めなければ名前は除かない(従来どおり数字を量と読む)
-            return ()
-        names = [
-            entry.get("name")
-            for key in ("bodies", "sketches")
-            for entry in (described.get(key) or [])
-            if isinstance(entry, dict)
-        ]
-        return tuple(name for name in names if isinstance(name, str) and not name.isdigit())
-
-    def _staged_verb(self) -> Optional[str]:
-        """構えている verb の名前(無ければ None)。`get_command` を読むだけ(文書を変えない)。"""
-        try:
-            command = self.tools.call("get_command", {}).get("command")
-        except Exception:  # noqa: BLE001 —— 読めなければガードは掛けない(知らないものを止めない。`dimension_params` と同じ線)
-            return None
-        return command.get("verb") if isinstance(command, dict) else None
-
     def _unrun_results(self, calls: Sequence[ToolCall], why: str) -> tuple[ToolResult, ...]:
         """走らせなかったツール呼び出しにも結果を積む(中断・出力上限で打ち切ったとき)。
 
@@ -611,25 +549,11 @@ class AgentLoop:
     def _execute(self, call: ToolCall, seq_before: Any) -> tuple[Any, bool, Any]:
         """ツールを1つ実行する。失敗しても例外を上げない(封筒にして返す)。例外は実行直前に版が動いていたときの `VersionChanged` だけ。
 
-        戻りは `(結果, 成否, 実行直後の版)`。走らせなかったとき(引数が壊れている・寸法の捏造)の版は `seq_before` のまま。
+        戻りは `(結果, 成否, 実行直後の版)`。走らせなかったとき(引数が壊れている)の版は `seq_before` のまま。
         """
         if call.parse_error:
             return _failure(call.name, "invalid_argument", call.parse_error, "ValueError"), False, seq_before
-        invented = self._dimensions_nobody_asked_for(call)
-        if invented:
-            # 人が言っていない寸法で形を変えない。モデルは「寸法を自分で決めない」を文章だけでは守れない(実測: 「角が尖ってて危ないから、
-            # いい感じに処理しといて」に対して、止まらず R1.5mm を自分で決めて fillet まで適用した)ので、ここで機械的に止める。
-            # 失敗として返す(例外にしない): モデルはこの封筒を読んで対象を選ぶところまでにして人に尋ねる側へ回れる。
-            # `dimension_not_given` はアプリ内AIの経路だけの語(MCP にはこのガードが無い。語彙の一覧は `MCP.md`「実装のメモ」、一致は `tests/test_doc_code_agreement.py`)。
-            return (
-                _failure(call.name, "dimension_not_given", _dimension_refusal(invented), "DimensionNotGiven"),
-                False,
-                seq_before,
-            )
-        # `run_script` の中の呼び出しも同じ検査を通す(通さないと、寸法を言わない依頼がスクリプトの中で素通しになる。
-        # 実測: 穴を何個も並べる依頼で、ガードが止めた割合が 12/12 から 6/12 に落ちた)。
-        extra = {"inner_check": self._inner_check()} if call.name == "run_script" else {}
-        payload, error, seq_after = self.tools.call_and_seq(call.name, call.arguments, seq_before, **extra)
+        payload, error, seq_after = self.tools.call_and_seq(call.name, call.arguments, seq_before)
         if isinstance(error, VersionChanged):
             raise error
         if error is None:
@@ -639,22 +563,6 @@ class AgentLoop:
             # `internal` に落とすとモデルが諦めるので「直せる誤り」として返す。
             return _failure(call.name, "invalid_argument", str(error), type(error).__name__), False, seq_after
         return {"error": self.tools.error_envelope(call.name, error)}, False, seq_after
-
-    def _inner_check(self) -> Callable[[str, dict], Optional[str]]:
-        """`run_script` の内側の呼び出しの前に呼ぶ寸法のガード。止めるなら理由の文を返す。
-        文書の名前の読み取りはスクリプト1本につき1回だけにする(内側の呼び出しは何百回も通る)。"""
-        names: list[tuple[str, ...]] = []
-
-        def document_names() -> tuple[str, ...]:
-            if not names:
-                names.append(self._document_names())
-            return names[0]
-
-        def check(name: str, arguments: dict) -> Optional[str]:
-            invented = self._dimensions_nobody_asked_for(ToolCall(id="", name=name, arguments=arguments), document_names)
-            return _dimension_refusal(invented) if invented else None
-
-        return check
 
     def _notify(self, name: str, arguments: dict, result: Any, ok: bool) -> None:
         """進捗を購読者へ渡す。購読者の失敗でループを落とさない(モジュールdocstring規律3)。例外は外へ伝播させず、型・メッセージ・トレースバックが追える警告ログを1件残す。"""
@@ -736,114 +644,9 @@ def _failure(tool: str, code: str, message: str, exception: str) -> dict:
     """ループ自身が作る失敗の封筒(`{"error": {...}}`)。形は `DocumentTools.error_envelope` と同じ。
 
     `error_envelope` を通さないのは、それが `ToolsOnLoop` 越しにイベントループへ往復するだけで、ここには例外が無いため。
-    `code` の語彙は `MCP.md`「実装のメモ」が正(`dimension_not_given` だけがアプリ内AIの経路の語)。
+    `code` の語彙は `MCP.md`「実装のメモ」が正。
     """
     return {"error": {"code": code, "message": message, "tool": tool, "exception": exception}}
-
-
-def _dimension_refusal(invented: Sequence[str]) -> str:
-    """寸法のガードが止めたときにモデルへ返す文(ツール1件の直接の呼び出しも、`run_script` の内側の呼び出しも同じ)。"""
-    return (
-        f"{', '.join(invented)} の値を人が指示していない。"
-        "寸法を自分で決めて形を変えてはいけない。"
-        "set_selection で対象だけ選び、"
-        "何を選んだかと、どの寸法が要るかを述べて尋ねること。"
-    )
-
-
-#: 寸法のガードが量を探すユーザー発話の数(今回 + 直前)。置いた値で、実測ではない。
-_GUARD_UTTERANCES = 2
-
-#: 識別子らしいかたまり(`body_1` / `sketch-1c72a3c7` / `entity-75aa`): 英字で始まる語と、`-` か `_` で続く英数字の並び。
-#: 区切りを含むものだけを取る(`[A-Za-z]\w*` で広く取ると `R3` や `M8` まで消えて、「上面をR3で丸めて」が「数量を言っていない」と読まれる)。
-#: 語頭の直前を英数字でないことに限るのは、英数字が長く続く入力(base64 の貼り付けなど)に開始位置ごとの走査をさせず、
-#: 時間を入力の長さに比例させるため(2026-10-18 実測: 区切りの無い5万文字が約8秒)。
-_IDENTIFIER = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*)((?:[-_][A-Za-z0-9]+)+)")
-#: 寸法の書き方(`Z-5mm` / `M8-30` / `R3-R5` / `t-2mm`)は識別子ではない。語頭が英字1字か英字+数字(`M8`)なら寸法の記号、
-#: 区切りの後ろの数字に単位が付いていても寸法(`wall-5mm`。`ミリ` などの日本語の単位は名前の外に出るので続きを見る)。
-#: 古い文書の ID(`body-…` / `sketch-…` / `entity-…`)は接頭辞が2字以上で、後ろは16進なので当たらない。
-#: どちらとも決めがたいものは識別子として消す側に倒す(止めて人に尋ねるのは安全側の失敗)。
-_NOTATION_HEAD = re.compile(r"[A-Za-z]\d*")
-#: duocad が振る ID(`b2` / `s1` / `e12`。`duocad.document.new_id` の形)。区切りが無いので `_IDENTIFIER` に当たらず、
-#: 寸法の記号(`R3`)と同じ「英字1字+数字」の形をしているが、小文字の b・s・e のものは ID として消す(上と同じく安全側に倒す)。
-_SHORT_ID = re.compile(r"(?<![A-Za-z0-9])[bse][1-9][0-9]*(?![A-Za-z0-9])")
-_ASCII_UNIT_AFTER_DIGIT = re.compile(r"\d(?:mm|cm|deg|m)(?![A-Za-z])")
-_UNIT_WORDS = ("ミリ", "センチ", "メートル", "メーター", "度", "°")
-_DIGIT = re.compile(r"\d")
-
-#: 漢数字だけで書いた量(「三ミリ」「五十mm」「九十度」)。数字を含まないので `_DIGIT` では見えない。
-#: 単位が付くものだけを量とする(「四角」「一番上」「二度と」の漢数字は量ではない)。
-#: 「度」は十・百・千を含む数に限る(「九十度回転」は角度、「二度」「三度目」は回数)。
-_KANJI_DIGITS = "〇零一二三四五六七八九十百千"
-_KANJI_NUMBER = re.compile(rf"[{_KANJI_DIGITS}]+(?:点[{_KANJI_DIGITS}]+)?")
-_KANJI_LENGTH_UNITS = ("mm", "cm", "m", "ミリ", "センチ", "メートル", "メーター", "°")
-_KANJI_PLACE = re.compile("[十百千]")
-
-
-def _identifier_or_notation(match: re.Match[str]) -> str:
-    head, tail = match.group(1), match.group(2)
-    if (
-        _NOTATION_HEAD.fullmatch(head)
-        or _ASCII_UNIT_AFTER_DIGIT.search(tail)
-        or match.string.startswith(_UNIT_WORDS, match.end())
-    ):
-        return match.group(0)
-    return " "
-
-
-def _says_a_kanji_quantity(text: str) -> bool:
-    for number in _KANJI_NUMBER.finditer(text):
-        if text.startswith(_KANJI_LENGTH_UNITS, number.end()):
-            return True
-        if text.startswith("度", number.end()) and _KANJI_PLACE.search(number.group()):
-            return True
-    return False
-
-
-#: 数字を伴わない比率の言い方(「半径を倍にして」「半分の大きさに」)。人が量を与えた依頼なので、モデルの導いた寸法を通す。
-_RATIO_WORDS = ("倍", "半分")
-
-
-#: 名前そのものが寸法の書き方(`R3` / `M8` / `t2` / `10mm` / `0.5`): 英字1字までの記号 + 数 + 単位。STEP のファイル名がボディの名前になるので実際にある。
-_NAME_AS_NOTATION = re.compile(r"[A-Za-zφΦ]?(\d+(?:\.\d+)?)(?:mm|cm|m|deg|°)?")
-
-
-def _numbers_in(value: Any) -> list[float]:
-    """引数の値に入っている数(入れ子のリストも開く。真偽値は数に数えない)。"""
-    if isinstance(value, (list, tuple)):
-        return [number for item in value for number in _numbers_in(item)]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return []
-    try:
-        return [float(value)]
-    except OverflowError:  # JSON の整数は float に収まらないことがある。断るのは verb の引数検査に任せる
-        return []
-
-
-def _names_a_filled_value(name: str, values: Sequence[float]) -> bool:
-    """名前が寸法の書き方そのもので、その数がモデルの埋めた値のどれかと同じ。"""
-    notation = _NAME_AS_NOTATION.fullmatch(name)
-    return notation is not None and any(math.isclose(float(notation.group(1)), value) for value in values)
-
-
-def _mentions_a_quantity(text: str, names: Sequence[str] = (), values: Sequence[float] = ()) -> bool:
-    """人が数量を口にしたか。識別子の中の数字は数えない(`body_1` を「寸法を言った」と読むとガードが素通りする)。全角は NFKC で寄せてから見る。
-    `Z-5mm` や `M8-30` のような寸法の書き方は識別子に数えず、漢数字に単位の付いた量(「三ミリ」)は数字がなくても量と読む。
-    `names`(文書のボディ・スケッチの名前)は先に除く: 「ボディ2」の 2 は量ではない。「倍」「半分」は量と読む。
-    名前が寸法の書き方そのもの(`R3`)のときは、本文の `R3` が名前か寸法かを綴りでは決められない。その数がモデルの埋めた値
-    (`values`)と同じなら除かない(人の書いた数をそのまま使っているので捏造ではない。「辺をR3で丸めて」に `radius: 3`)。
-    違う値なら名前として除く(「R3 を押し出して」に `distance: 10`)。
-
-    厳密な照合(渡した値がそのまま本文にあるか)にはしない: 「半径4mmの円」に `diameter: 8` は正しい導出で、弾くと普通の依頼が通らない。
-    見るのは人が量を与えたかどうかだけ(与えていないなら、モデルが埋めた寸法は必ず捏造)。
-    """
-    normalized = unicodedata.normalize("NFKC", text)
-    for name in sorted({unicodedata.normalize("NFKC", n) for n in names}, key=len, reverse=True):
-        if _names_a_filled_value(name, values):
-            continue
-        normalized = normalized.replace(name, " ")
-    plain = _IDENTIFIER.sub(_identifier_or_notation, _SHORT_ID.sub(" ", normalized))
-    return bool(_DIGIT.search(plain)) or _says_a_kanji_quantity(plain) or any(word in plain for word in _RATIO_WORDS)
 
 
 def _merge_usage(total: dict, latest: dict) -> dict:

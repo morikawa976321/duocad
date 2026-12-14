@@ -185,9 +185,7 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
   3桁の最大の約5倍に置いた（置いた値）。丸めの粗い STEP の平行な辺は外れうる。
 - ツールの実行時エラーは JSON-RPC エラーではなく `isError: true` の構造化封筒
   （`not_found` / `invalid_argument` / `selection_empty` /
-  `selection_kind_mismatch` / `invalid_predicate` / `busy` / `document_changed` / `no_command` / `internal` / `dimension_not_given` / `script_error`）。
-  `dimension_not_given` は**アプリ内AIの経路だけ**の語（`duocad/agent/loop.py` が、人が量を言っていないのにモデルが埋めた寸法を実行前に
-  止めるときに返す。MCP にはこのガードが無い。`run_script` の中の呼び出しにも同じ検査が掛かり、止まったらスクリプト全体を取り消す）。
+  `selection_kind_mismatch` / `invalid_predicate` / `busy` / `document_changed` / `no_command` / `internal` / `script_error`）。
   `script_error` は `run_script` の失敗（構文・許可リスト外の文法・ツールの失敗・期限・メモリ・繰り返しの上限。`message` に失敗した行、
   `rolled_back` に取り消した件数）。`busy` は形状最適化の実行中に文書を変えるツールを呼んだとき（選択・表示の切り替え・
   書き出しは通る）。`selection_empty` は選択が**丸ごと空**のとき、`selection_kind_mismatch` は**空ではないが要求した種別が無い**とき

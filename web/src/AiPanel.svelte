@@ -28,6 +28,7 @@
     open = $bindable(),
     onSend,
     onCancel,
+    onReset,
     onConfigure,
     onSetThinking,
   }: {
@@ -42,7 +43,8 @@
     open: boolean
     onSend: (message: string) => void
     onCancel: () => void
-    onConfigure: (provider: AiProviderKind, baseUrl?: string) => void
+    onReset: () => void
+    onConfigure:(provider: AiProviderKind, baseUrl?: string) => void
     onSetThinking: (thinking: AiThinking) => void
   } = $props()
 
@@ -113,6 +115,11 @@
     messageInput?.focus()
   }
 
+  function resetConversation(): void {
+    onReset()
+    messageInput?.focus()
+  }
+
   // 応答が終わったら次の依頼を打てるように戻す。ほかの欄を打っている最中なら奪わない。
   let wasRunning = false
   $effect(() => {
@@ -173,6 +180,16 @@
     <span class="spacer"></span>
     {#if running}
       <button id="ai-cancel" onclick={onCancel}>中断</button>
+    {/if}
+    {#if open}
+      <button
+        id="ai-reset"
+        title="AIがここまでの会話を忘れる(モデルは変わらない)"
+        disabled={running || connection !== 'open'}
+        onclick={resetConversation}
+      >
+        新しい会話
+      </button>
     {/if}
     {#if hasSettings}
       <button id="ai-settings-toggle" onclick={() => (settingsOpen ? (settingsOpen = false) : openSettings())}>

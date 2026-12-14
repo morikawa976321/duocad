@@ -119,7 +119,6 @@ export const SET_LOADS: CommandDef<'set_loads'> = {
       label: '大きさ',
       unit: 'N',
       inputId: 'load-magnitude',
-      // 大きさはAIが勝手に決めてよい数ではない(`duocad/catalog.py` の `dimension` の注)。
       reject: (value) => (value > 0 ? null : '大きさは0より大きい値(N)'),
     },
   ],

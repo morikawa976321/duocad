@@ -34,8 +34,8 @@
         {"type": "ai_error", "message": str}
         {"type": "fem_status", "device", "cupy_installed", "gpu_name", "gpu_problem", "error"?}
 
-`ai_*` はverbではない(`ai_get_status` / `ai_configure` / `ai_set_thinking` / `ai_set_api_key` / `ai_prepare` / `ai_send` /
-`ai_cancel`)。
+`ai_*` はverbではない(`ai_get_status` / `ai_configure` / `ai_set_thinking` / `ai_set_api_key` / `ai_reset` / `ai_prepare` /
+`ai_send` / `ai_cancel`)。
 文書を直接は変えず(操作ログに載らず、undoの単位でもない)、文書を変えるのはエージェントが呼ぶ既存ツール側で、それは通常のverb配信として後から届く。
 したがって `catalog.COMMANDS` には `category="protocol"`・`ws="special"`・`mcp=False` で宣言するだけで(ソケットが受け取る名前を宣言で尽くす)、verb にも対応するMCPツールにもしない(AIがAIを起動する口は要らない)。
 
@@ -768,6 +768,8 @@ class Server:
                 if "key" not in message:
                     raise ValueError("ai_set_api_key には key が要る(消すときは key: null を明示する)")
                 await self._broadcast({"type": "ai_status", **self._ai_set_api_key(message["key"])})
+            elif command == "ai_reset":
+                await self._broadcast({"type": "ai_status", **self._ai_reset()})
             elif command == "ai_prepare":
                 self._ai_prepare()
             elif command == "ai_send":
@@ -1020,6 +1022,12 @@ class Server:
             self._ai_provider_kind = provider
         self._ai_model = model or None
         self._ai_base_url = base_url or None
+        return self._reset_ai_conversation()
+
+    def _ai_reset(self) -> dict:
+        """画面の「新しい会話」。実行中は `_ai_configure` と同じ理由で受け付けない。"""
+        if self._ai_running:
+            return {**self._ai_status(), "error": "AI応答中は会話をリセットできない(中断してから)"}
         return self._reset_ai_conversation()
 
     def _reset_ai_conversation(self) -> dict:

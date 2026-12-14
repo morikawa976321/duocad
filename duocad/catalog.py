@@ -87,20 +87,6 @@ class Param:
     #: 既定値で補うと、打ち忘れた寸法や `mode` が黙って既定で入る(`extrude` の `mode` が
     #: `join` に落ちると「切るつもりで足した」が通る)。
     ws: Any = True
-    #: **形の寸法を決める値か**。`agent_instructions()` の言う how のうち**数値の分だけ**を
-    #: 印す —— 半径・距離・間隔・個数・角度。
-    #:
-    #: 選択肢(`mode` / `visible`)とパス(`path`)は how だが印さない。言葉で指定されるので
-    #: 「人が数量を言ったか」では測れず、印すと誤って止まる(「カバーを隠して」に数字は無い)。
-    #: **AIが勝手に決めてしまうのは寸法**であり、undoでしか戻せない形を左右するのも寸法である。
-    #:
-    #: 対象を指すもの(`body_id` / `sketch_id` / `entities`)、点の座標(`center` / `corner` /
-    #: `p0`)、貼る先の平面名(`base_plane`)、命名(`name`)も how ではないので印さない
-    #: (`agent_instructions()` の但し書きと同じ線)。
-    #:
-    #: 使い道は `duocad/agent/loop.py` のガード1つだけ。
-    dimension: bool = False
-
     def __post_init__(self) -> None:
         # tuple は `check_arguments` の型検査(str か list だけを見る)を素通りするので、宣言の時点で落とす
         if not isinstance(self.type, (str, list)):
@@ -747,7 +733,6 @@ COMMANDS: tuple[Command, ...] = (
                 "distance",
                 "number",
                 "基準平面からのオフセット距離(mm・法線方向が正)",
-                dimension=True,
             ),
         ),
         session="sketch_create_offset",
@@ -791,7 +776,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             _SKETCH_ID,
             Param("center", "array", "中心 [u, v]"),
-            Param("diameter", "number", "直径(mm)", dimension=True),
+            Param("diameter", "number", "直径(mm)"),
         ),
         session="add_circle",
         resets_selection=True,
@@ -804,15 +789,14 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             _SKETCH_ID,
             Param("center", "array", "中心 [u, v]"),
-            Param("width", "number", "angle の向きの直径(mm)", dimension=True),
-            Param("height", "number", "width に直交する向きの直径(mm)", dimension=True),
+            Param("width", "number", "angle の向きの直径(mm)"),
+            Param("height", "number", "width に直交する向きの直径(mm)"),
             Param(
                 "angle",
                 "number",
                 "width の向き(度・反時計・X軸から。省略で0)",
                 required=False,
                 ws="required",
-                dimension=True,
             ),
         ),
         session="add_ellipse",
@@ -829,14 +813,13 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             _SKETCH_ID,
             Param("corner", "array", "基準の角 [u, v]。anchor が \"corner\"(省略時)のときに渡す", required=False),
-            Param("width", "number", "幅(mm)", dimension=True),
-            Param("height", "number", "高さ(mm)", dimension=True),
+            Param("width", "number", "幅(mm)"),
+            Param("height", "number", "高さ(mm)"),
             Param(
                 "angle",
                 "number",
                 "傾き(度・反時計。省略で0)。角で指定すれば角まわり、中心で指定すれば中心まわり",
                 required=False,
-                dimension=True,
             ),
             Param("anchor", "string", "位置の指定の仕方: \"corner\"(省略時)か \"center\"", required=False),
             Param("center", "array", "中心 [u, v]。anchor が \"center\" のときに渡す", required=False),
@@ -852,9 +835,9 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             _SKETCH_ID,
             Param("center", "array", "中心 [u, v]"),
-            Param("radius", "number", "半径(mm)", dimension=True),
-            Param("start_deg", "number", "開始角(度・反時計)", dimension=True),
-            Param("end_deg", "number", "終了角(度・反時計)", dimension=True),
+            Param("radius", "number", "半径(mm)"),
+            Param("start_deg", "number", "開始角(度・反時計)"),
+            Param("end_deg", "number", "終了角(度・反時計)"),
         ),
         session="add_arc",
         resets_selection=True,
@@ -883,7 +866,6 @@ COMMANDS: tuple[Command, ...] = (
                 "distance",
                 "number",
                 "押し出し量(mm・法線方向)。面のときは外向き法線が正(面から削る cut は負の距離)",
-                dimension=True,
             ),
             Param(
                 "taper",
@@ -891,7 +873,6 @@ COMMANDS: tuple[Command, ...] = (
                 "テーパー角(度・|角| <= 89。省略で0)。正で押し出すにつれて太り、負で細る。"
                 "穴は外周と逆に動く(正で狭まる)。隣り合う領域はまとめて1つの輪郭として傾く。cut では掘る側の立体に掛かる。距離は 0.001 mm 以上。断面が潰れる組み合わせは失敗する",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "mode",
@@ -956,7 +937,6 @@ COMMANDS: tuple[Command, ...] = (
                 "回す角度(度・0 < |angle| <= 360・既定 360)。正は軸の向き(線分の始点→終点、x / y 軸は正の向き)"
                 "まわりの右ねじ、負は逆向き",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "mode",
@@ -1074,7 +1054,6 @@ COMMANDS: tuple[Command, ...] = (
                 "radius",
                 ["number", "array"],
                 "半径(mm)。辺ごとのリストも可(選択順)",
-                dimension=True,
             ),
         ),
         session="fillet",
@@ -1094,7 +1073,6 @@ COMMANDS: tuple[Command, ...] = (
                 "distance",
                 ["number", "array"],
                 "面取り距離(mm)。辺ごとのリストも可(選択順)",
-                dimension=True,
             ),
         ),
         session="chamfer",
@@ -1112,7 +1090,7 @@ COMMANDS: tuple[Command, ...] = (
             "抜く面に丸めた面が接していると失敗するので、そのときは先にシェルを掛けてから丸める。"
         ),
         params=(
-            Param("thickness", "number", "壁の厚さ(mm)。外形から内側へ取る", dimension=True),
+            Param("thickness", "number", "壁の厚さ(mm)。外形から内側へ取る"),
         ),
         session="shell_body",
         previewable=True,
@@ -1141,7 +1119,6 @@ COMMANDS: tuple[Command, ...] = (
                 "このねじの隙間(mm)。省略で山形ごとの既定(穴は 30°台形 0.20・45°台形 0.12、軸は 0)。"
                 "0 以上で、山が掛かる上限まで。推奨(穴: 30°台形 0.18〜0.20・45°台形 0.11〜0.13、軸: 0)の外は警告",
                 required=False,
-                dimension=True,
             ),
         ),
         session="thread",
@@ -1178,7 +1155,7 @@ COMMANDS: tuple[Command, ...] = (
             "このとき distance は外面が外へ出る量(正で伸び、負で縮む)。壁を厚くしたいときは外面と内面を別々に動かす。"
         ),
         params=(
-            Param("distance", "number", "外向き法線へ動かす距離(mm)。正で太る、負で痩せる(端ごと引き伸ばすときは外面が外へ出る量)", dimension=True),
+            Param("distance", "number", "外向き法線へ動かす距離(mm)。正で太る、負で痩せる(端ごと引き伸ばすときは外面が外へ出る量)"),
         ),
         session="offset_faces",
         previewable=True,
@@ -1255,14 +1232,12 @@ COMMANDS: tuple[Command, ...] = (
                 "number",
                 "X方向(スケッチ平面のu軸)の移動量(mm)。mode='translate' で必須",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "dy",
                 "number",
                 "Y方向(スケッチ平面のv軸)の移動量(mm)。mode='translate' で必須",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "copy",
@@ -1282,7 +1257,6 @@ COMMANDS: tuple[Command, ...] = (
                 "回転角(度)。mode='rotate' で必須。u軸からv軸へ向かう回り(反時計)が正で、"
                 "pattern_circular の total_angle と同じ向き",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "center",
@@ -1351,21 +1325,18 @@ COMMANDS: tuple[Command, ...] = (
                 "number",
                 "X方向の移動量(mm)。mode='translate' で省くと 0(3つとも省くと断る)",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "dy",
                 "number",
                 "Y方向の移動量(mm)。mode='translate' で省くと 0(3つとも省くと断る)",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "dz",
                 "number",
                 "Z方向の移動量(mm)。mode='translate' で省くと 0(3つとも省くと断る)",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "copy",
@@ -1384,7 +1355,6 @@ COMMANDS: tuple[Command, ...] = (
                 "number",
                 "回転角(度)。mode='rotate' で必須。軸の向きに対して右ねじが正",
                 required=False,
-                dimension=True,
             ),
             Param(
                 "axis_edge",
@@ -1508,7 +1478,6 @@ COMMANDS: tuple[Command, ...] = (
                 "省略は 0",
                 required=False,
                 ws="required",
-                dimension=True,
             ),
             Param(
                 "offset",
@@ -1516,7 +1485,6 @@ COMMANDS: tuple[Command, ...] = (
                 "包んだ線のオフセット d(mm)。正で外へ広がり、負で内へ縮む。省略は 0",
                 required=False,
                 ws="required",
-                dimension=True,
             ),
         ),
         session="envelope_regions",
@@ -1836,7 +1804,6 @@ COMMANDS: tuple[Command, ...] = (
                 "magnitude",
                 "number",
                 "荷重の大きさ[N](0より大きい有限の数)。**この呼び出しで選んだ面に焼く値**",
-                dimension=True,
             ),
             Param(
                 "direction",
@@ -1848,7 +1815,6 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="set_loads",
         note=(
-            "`magnitude` に `dimension` の印を付けてある —— **AIが勝手に決めてよい数ではない**。"
             "向きに世界軸の名前(`-Z` 等)を足さないのは、同じ向きの綴りが2系統になるため"
             "(ベクトルで表せる)"
         ),
@@ -1892,10 +1858,10 @@ COMMANDS: tuple[Command, ...] = (
                 " entities.<種類>.rows の各行の先頭(entity_id)をそのまま渡す。"
                 "**IDを推測して組み立てない**(存在しないIDはエラーになる)",
             ),
-            Param("dx", "number", "u方向(スケッチ平面の横軸)の間隔(mm)", dimension=True),
-            Param("dy", "number", "v方向(スケッチ平面の縦軸)の間隔(mm)", dimension=True),
-            Param("nx", "integer", "u方向の個数(元を含む)", dimension=True),
-            Param("ny", "integer", "v方向の個数(元を含む)", dimension=True),
+            Param("dx", "number", "u方向(スケッチ平面の横軸)の間隔(mm)"),
+            Param("dy", "number", "v方向(スケッチ平面の縦軸)の間隔(mm)"),
+            Param("nx", "integer", "u方向の個数(元を含む)"),
+            Param("ny", "integer", "v方向の個数(元を含む)"),
         ),
         session="pattern_rectangular",
         resets_selection=True,
@@ -1930,14 +1896,13 @@ COMMANDS: tuple[Command, ...] = (
                 "**IDを推測して組み立てない**(存在しないIDはエラーになる)",
             ),
             Param("center", "array", "回転中心 [u, v]"),
-            Param("count", "integer", "総数(元を含む)", dimension=True),
+            Param("count", "integer", "総数(元を含む)"),
             Param(
                 "total_angle",
                 "number",
                 "全角度(度)。既定 360",
                 required=False,
                 ws="required",
-                dimension=True,
             ),
             Param(
                 "rotate_copies",
@@ -1989,7 +1954,6 @@ COMMANDS: tuple[Command, ...] = (
                 "解決後のmmへさらに掛ける倍率(省略時1.0)",
                 required=False,
                 ws=False,
-                dimension=True,
             ),
         ),
         session="import_svg",
@@ -2786,7 +2750,7 @@ COMMANDS: tuple[Command, ...] = (
         note=(
             "**説明文は測った文**(docs/AI_INTEGRATION.md「サーバ側スクリプト実行ツール」)の末尾に数値の式の一文を足したもの。"
             "実体は `DocumentTools.run_script`(子プロセスの実行は `duocad/scripting/`)。**verb ではない**: 呼んだ verb が1件ずつ"
-            "ログに載り、成功したスクリプトの変更は1操作ずつ undo で戻す。アプリ内AIは `AgentLoop` が寸法のガードを内側の呼び出しに渡す"
+            "ログに載り、成功したスクリプトの変更は1操作ずつ undo で戻す"
         ),
     ),
 )
@@ -2889,19 +2853,6 @@ def tool_names(hidden: frozenset = frozenset()) -> tuple:
 def feature_command_names(hidden: frozenset) -> frozenset:
     """`hidden` の機能に属する宣言の名前(MCPの道具とWSの口の両方)。"""
     return frozenset(command.name for command in COMMANDS if command.feature is not None and command.feature in hidden)
-
-
-def dimension_params(name: str) -> tuple[str, ...]:
-    """そのverbが取る**形の寸法を決める引数**の名前(`Param.dimension`)。
-
-    未知の名前は空を返す —— 知らないverbを「寸法を取らない」扱いにするのは、
-    ガード側(`agent/loop.py`)が**印のあるものだけを止める**設計だからである
-    (知らないものを止めると、verbを足した日に別の理由で止まる)。
-    """
-    for command in COMMANDS:
-        if command.name == name:
-            return tuple(p.name for p in command.params if p.dimension)
-    return ()
 
 
 def agent_instructions(hidden: frozenset = frozenset()) -> str:

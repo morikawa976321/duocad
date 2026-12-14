@@ -76,30 +76,6 @@ def test_a_request_that_did_not_finish_leaves_a_note_where_the_answer_would_be()
     assert "最後まで進まなかった" in note and "describe_document" in note
 
 
-def test_the_dimension_guard_still_hears_what_an_earlier_request_said():
-    """「上面をR3で丸めて」のあとの「反対側も同じように」を、数量なしの依頼として止めない。"""
-    provider = RecordedProvider([spoke("丸めた"), tool_use("fillet", {"radius": 3}), spoke("できなかった")])
-    loop = AgentLoop(tools(), provider)
-    loop.run("上面をR3で丸めて")
-    run = loop.run("反対側も同じように")
-
-    codes = [outcome.result["error"]["code"] for outcome in run.tool_calls if not outcome.ok]
-    assert "dimension_not_given" not in codes
-
-
-def test_the_dimension_guard_does_not_hear_a_quantity_from_two_requests_ago():
-    """落ちたら、一度「5mm」と言えば以後の依頼すべてで寸法の捏造がガードを素通りする。"""
-    provider = RecordedProvider(
-        [spoke("丸めた"), spoke("はい"), tool_use("fillet", {"radius": 3}), spoke("聞き返す")]
-    )
-    loop = AgentLoop(tools(), provider)
-    loop.run("上面をR5で丸めて")
-    loop.run("ありがとう")
-    run = loop.run("この角もいい感じに丸めて")
-
-    assert run.tool_calls[0].result["error"]["code"] == "dimension_not_given"
-
-
 def test_the_loop_looks_at_the_document_before_the_model_has_to():
     """落ちたら、依頼のたびに `describe_document` の1往復を払う状態に戻っている。"""
     seen: list = []
@@ -126,14 +102,6 @@ def test_what_was_seen_for_a_settled_request_is_dropped():
     assert shape(provider.requests[1]) == [
         "UserTurn", "AssistantTurn", "UserTurn", "AssistantTurn", "ToolResultTurn"
     ]
-
-
-def test_numbers_in_what_was_seen_are_not_a_quantity_the_person_said():
-    """文書の中身は数字だらけ(体積・面数・ID)。寸法のガードは人の発話だけを読む。"""
-    provider = RecordedProvider([tool_use("fillet", {"radius": 2}), spoke("半径を教えてください")])
-    run = AgentLoop(tools(), provider, first_look=FIRST_LOOK).run("角をいい感じに丸めて")
-
-    assert [outcome.result["error"]["code"] for outcome in run.tool_calls] == ["dimension_not_given"]
 
 
 def test_a_look_that_fails_does_not_stop_the_request():
@@ -225,9 +193,9 @@ def test_the_room_kept_for_the_next_answer_can_be_smaller_than_the_output_cap():
     assert said(provider.requests[3]) == ["依頼0", "依頼1", "依頼2"]
 
 
-def test_llama_server_keeps_an_earlier_dimension_on_a_16k_context():
+def test_llama_server_keeps_an_earlier_request_on_a_16k_context():
     """落ちたら、文脈長 16,384 の llama-server で、ツールを呼ぶたびに古い依頼が捨てられ、そこで言った寸法を
-    寸法ガードが見失って `dimension_not_given` で止める(出力上限 16,384 をそのまま余地にした状態。sol のレビュー指摘)。"""
+    モデルが見失う(出力上限 16,384 をそのまま余地にした状態)。"""
     fillet = ProviderReply(
         tool_calls=(ToolCall(id="c1", name="fillet", arguments={"radius": 3}),),
         stop_reason="tool_calls",
@@ -238,10 +206,9 @@ def test_llama_server_keeps_an_earlier_dimension_on_a_16k_context():
     loop = AgentLoop(tools(), provider, limits=AI_LIMITS["openai_compat"])
     loop.run("丸める半径は3mmにして")
     loop.run("半径は3mmのまま覚えておいて")
-    run = loop.run("この辺をその半径で丸めて")
+    loop.run("この辺をその半径で丸めて")
 
     assert said(provider.requests[-1])[0] == "丸める半径は3mmにして"
-    assert run.tool_calls[0].result["error"]["code"] != "dimension_not_given"
 
 
 def test_a_request_that_already_ended_does_not_cost_older_history():

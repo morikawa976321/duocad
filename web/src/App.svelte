@@ -3210,6 +3210,10 @@
           bind:open={aiPanelOpen}
           onSend={ai.send}
           onCancel={() => session.aiCancel()}
+          onReset={() => {
+            session.aiReset()
+            session.aiPrepare()
+          }}
           onConfigure={(providerKind, baseUrl) => {
             session.aiConfigure(providerKind, baseUrl)
             // 設定を変えると会話が作り直されるので、新しい相手にも読ませておく。

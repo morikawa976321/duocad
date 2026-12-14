@@ -437,7 +437,7 @@ def test_the_ai_enters_and_leaves_sketches(session: Session):
     assert call_error(server, "enter_sketch", {"sketch_id": "no-such-sketch"})["code"] == "not_found"
 
 
-# ---------------------------------------------------------------- アプリ内AI(楽観ロック・寸法ガード)
+# ---------------------------------------------------------------- アプリ内AI(楽観ロック)
 def test_the_workspace_is_part_of_the_optimistic_lock(session: Session):
     """人が半径を打ち直した / Esc で畳んだ、を AI が見ずに古い引数で確定しない。"""
     tools = DocumentTools(session)
@@ -458,42 +458,6 @@ def test_the_workspace_is_part_of_the_optimistic_lock(session: Session):
     assert run.status == "completed"
     assert run.tool_calls == (), "版が動いた呼び出しは走らない"
     assert command_of(session)["args"] == {"radius": 3.0}, "人の値が残る"
-
-
-def test_a_dimension_nobody_asked_for_is_stopped_on_the_workspace_tools_too(session: Session):
-    """寸法の捏造は `fillet(radius)` と同じく、構える口(`begin_command` / `set_command_args` / `apply_command`)でも止める。"""
-    tools = DocumentTools(session)
-    provider = ConcurrentEditProvider(
-        [
-            (tool_use("begin_command", {"verb": "fillet", "args": {"radius": 1.5}}), None),
-            (spoke("半径を教えてください"), None),
-        ]
-    )
-    run = AgentLoop(tools, provider).run("角をいい感じに丸めて")
-    assert run.status == "completed"
-    assert run.tool_calls[0].ok is False and run.tool_calls[0].result["error"]["code"] == "dimension_not_given"
-    assert command_of(session) is None
-
-    session.begin_command("fillet")
-    provider = ConcurrentEditProvider(
-        [
-            (tool_use("set_command_args", {"args": {"radius": 1.5}}), None),
-            (spoke("半径を教えてください"), None),
-        ]
-    )
-    run = AgentLoop(tools, provider).run("角を丸めて")
-    assert run.tool_calls[0].result["error"]["code"] == "dimension_not_given"
-    assert command_of(session)["args"] == {}
-
-    provider = ConcurrentEditProvider(
-        [
-            (tool_use("set_command_args", {"args": {"radius": 2.0}}), None),
-            (spoke("半径 2 を入れました"), None),
-        ]
-    )
-    run = AgentLoop(tools, provider).run("半径を2にして")
-    assert run.tool_calls[0].ok is True
-    assert command_of(session)["args"] == {"radius": 2.0}
 
 
 def test_leaving_a_mode_works_when_the_selected_body_or_sketch_was_hidden(session: Session):

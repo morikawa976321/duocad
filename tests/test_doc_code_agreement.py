@@ -145,7 +145,7 @@ def test_the_error_vocabulary_is_readable_from_the_source():
     """先に**走査そのものが効いている**ことを見る(0件なら下の検査は常に緑になる)。"""
     codes = _error_codes_from_source()
     assert len(codes) >= 6, f"error_envelope の語彙を読めていない: {sorted(codes)}"
-    assert "internal" in codes and "invalid_predicate" in codes and "dimension_not_given" in codes, (
+    assert "internal" in codes and "invalid_predicate" in codes and "script_error" in codes, (
         f"3経路(封筒のリテラル・ToolError・ループの _failure)のどれかが読めていない: {sorted(codes)}"
     )
 
