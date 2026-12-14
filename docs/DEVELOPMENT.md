@@ -481,8 +481,11 @@ three.js / Svelte / DOM の罠は [docs/WEB_PITFALLS.md](WEB_PITFALLS.md)。
 - **道具の定義もシステムプロンプトも第二の場所に書かない** —— `DocumentTools.descriptors()` / `.call()` / `.error_envelope()` と
   `catalog.agent_instructions()` をMCPと共有する
 - **暴走は必ず打ち切る**（`max_turns` / `max_tokens` / タイムアウト / 中断フラグ）。応答はストリーミングで受け、
-  時間切れと中断は接続を閉じる（llama-server は非streamingだと閉じても生成し続ける。`StreamingTransport`）
-- **済んだ依頼は「人の発話 + AIの最終返答」だけを残す**（`AgentLoop._settle_history`）。文脈長に当たったら古い依頼を半分捨てる
+  時間切れと中断は接続を閉じる（llama-server は非streamingだと閉じても生成し続ける。`StreamingTransport`）。
+  製品の上限はプロバイダごとの `AI_LIMITS`（`duocad/net/ws.py`。Claude API は 60往復・出力 8,192トークン・合計 600秒。
+  600秒は AI が提案した値で実測ではない）
+- **済んだ依頼は「人の発話 + AIの最終返答」だけを残す**（`AgentLoop._settle_history`）。最後まで進まなかった依頼は、
+  実行できた呼び出しの引数と ID を注記に残す。文脈長に当たったら古い依頼を半分捨てる
 - **ツール定義は先に読ませておく**（`ai_prepare`。llama-server の `--slot-save-path` があればスロット保存を使う）
 - **文書と選択は先に見ておく** —— `describe_document` / `get_selection` をループが代わりに呼んで履歴へ置く（`AgentLoop._look_first`）
 - **同時編集は楽観ロックで守る** —— 版は「文書の世代・ログの本数・適用回数・選択の指紋・可視性の指紋・作業空間の版」の6つ組

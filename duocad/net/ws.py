@@ -143,9 +143,18 @@ LOCAL_REQUEST_TIMEOUT = LOCAL_MAX_TOKENS / 4.0 + 120.0
 #: 2,048 はその分布を見て選んだ値で、最適値は測っていない。超えて文脈の端で切れた応答は、`run()` の「切れたら捨ててやり直す」が拾う。
 LOCAL_ROOM_TOKENS = 2048
 
+#: Claude API の往復数と合計時間の上限(`Limits()` の既定の12往復・30秒では依頼が時間切れになる)。60往復は llama-server と同じ値。
+#: 600秒は AI が提案した値で、実測ではない。
+ANTHROPIC_MAX_TURNS = 60
+ANTHROPIC_MAX_TOTAL_SECONDS = 600.0
+
 #: プロバイダごとの打ち切り(無ければ `Limits()`)。出力上限の理由は `ANTHROPIC_MAX_TOKENS` と `LOCAL_MAX_TOKENS`。
+#: `anthropic` の1リクエストの待ち上限は既定(約117秒)のまま: 出力上限 8,192 を書き切るのに要るのは約80 tok/s で、
+#: Claude の実測は Haiku 282・Sonnet 151・Opus 約115 tok/s(Claude Code 経由の値。docs/AI_INTEGRATION.md)。
 AI_LIMITS: dict = {
-    "anthropic": Limits(max_tokens=ANTHROPIC_MAX_TOKENS),
+    "anthropic": Limits(
+        max_turns=ANTHROPIC_MAX_TURNS, max_tokens=ANTHROPIC_MAX_TOKENS, max_total_seconds=ANTHROPIC_MAX_TOTAL_SECONDS
+    ),
     "openai_compat": Limits(
         max_turns=60,
         max_tokens=LOCAL_MAX_TOKENS,

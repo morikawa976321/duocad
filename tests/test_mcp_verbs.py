@@ -132,7 +132,7 @@ def test_every_argument_is_typed_and_documented(server: McpServer):
 
 def test_the_published_arguments_are_exactly_what_the_implementation_accepts(server: McpServer):
     """配る引数(名前・必須)が実体(`DocumentTools` の同名メソッド、無ければ `duocad/entry.py` のverb入口)の引数と一致する。
-    落ちたら: AIに見せた引数を実体が受け取れない(`TypeError` → `internal`)か、実体の引数を見せていない。
+    落ちたら: AIに見せた引数を実体が受け取れない(`TypeError` → `invalid_argument`)か、実体の引数を見せていない。
     """
     mismatched = {}
     for tool in tool_list(server):
