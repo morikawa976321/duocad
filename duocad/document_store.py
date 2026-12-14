@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import time
+import uuid
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any, Optional
@@ -25,6 +26,8 @@ _RESERVED_WINDOWS_NAMES = frozenset({
 THUMBNAIL_DIR = ".thumbnails"
 #: 再生結果のスナップショットの置き場(`models/.snapshots/<文書のファイル名>.snap`。`document_snapshot` のモジュール docstring)。
 SNAPSHOT_DIR = ".snapshots"
+#: 削除した文書の移し先(`models/.trash/<日時>-<乱数>/<文書のファイル名>`)。
+TRASH_DIR = ".trash"
 #: 受け取るPNGの上限[バイト]。画面が撮るのは128px四方で、RGBAを圧縮せず持っても64KiB。
 THUMBNAIL_MAX_BYTES = 256 * 1024
 _PNG_SIGNATURE = bytes([0x89]) + b"PNG" + bytes([0x0D, 0x0A, 0x1A, 0x0A])
@@ -132,13 +135,21 @@ class DocumentStore:
         except OSError:
             return False
 
-    def delete_document_file(self, target: Path) -> None:
-        """検査済みの文書ファイルを消す。付随ファイルの後始末は呼び手が調整する。"""
+    def trash_document_file(self, target: Path) -> Path:
+        """検査済みの文書ファイルをゴミ箱(`TRASH_DIR`)へ移し、移した先を返す。付随ファイルの後始末は呼び手が調整する。
+
+        アプリは文書を物理削除しない。移すたびに新しいフォルダを作る: `untitled-<n>` の番号は空くと再び使われるので、
+        置き場を共有すると `os.replace` が前に移した同名の文書を黙って上書きする。
+        """
         if not target.exists():
             raise FileNotFoundError(f"削除するファイルが無い: {target.name}")
-        target.unlink()
+        folder = self.models_dir / TRASH_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+        folder.mkdir(parents=True)
+        moved = folder / target.name
+        os.replace(target, moved)
         self._known.pop(target.name, None)
         self._listed.pop(target.name, None)
+        return moved
 
     def resolve_document_name(self, name: Any) -> Path:
         """ファイル名だけを受け取り、`models_dir` 配下に閉じたパスへ解決する(`models_dir` が無ければ作る)。

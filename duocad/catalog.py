@@ -2180,15 +2180,15 @@ COMMANDS: tuple[Command, ...] = (
         name="delete_document",
         category="file",
         description="",
-        params=(Param("name", "string", "削除するファイル名(models/ 配下。編集中なら消してから閉じる)"),),
+        params=(Param("name", "string", "削除するファイル名(models/ 配下。編集中ならゴミ箱へ移してから閉じる)"),),
         session="delete_document",
         mcp=False,
         changes_document=False,
         note=(
-            "**一覧の行からディスク上のファイルを削除する**(issue #17)。編集中のファイルなら"
-            "消してから文書を閉じ(`close_document`)、応答に `closed: true` が載る。そのときは"
+            "**一覧の行から文書をゴミ箱(`models/.trash/`)へ移す**(issue #17)。アプリは文書を物理削除しない。"
+            "編集中のファイルなら移してから文書を閉じ(`close_document`)、応答に `closed: true` が載る。そのときは"
             "`net/ws.py` が状態も全接続へ配り直す。確認は画面側が行内の2段階で聞く。"
-            "不可逆な操作なので人だけ(`mcp=False`)"
+            "画面から戻す口が無いので人だけ(`mcp=False`)"
         ),
     ),
     Command(

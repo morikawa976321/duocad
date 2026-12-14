@@ -173,11 +173,13 @@ def test_leaving_is_refused_while_the_unsaved_document_still_cannot_be_written(s
     assert session.saved is False
 
 
-def test_deleting_the_unsaved_open_file_does_not_write_it_back(session: Session, monkeypatch) -> None:
-    """落ちたら: 未保存のまま開いているファイルを削除すると、閉じる前の書き直しが消したファイルを作り直す(issue #279 の書き直し)。"""
+@pytest.mark.parametrize("writable", [True, False])
+def test_deleting_the_unsaved_open_file_keeps_the_latest_content(session: Session, monkeypatch, writable: bool) -> None:
+    """落ちたら: 未保存のまま開いている文書を削除すると、ゴミ箱に古い中身しか残らないか、`models/` に作り直される。"""
     real_write = session.store.write_document_file
     _box(session)
     session.save_document("mine.json")
+    target = session.models_dir / "mine.json"
 
     def refuse(target, payload):
         raise PermissionError("locked")
@@ -185,12 +187,36 @@ def test_deleting_the_unsaved_open_file_does_not_write_it_back(session: Session,
     monkeypatch.setattr(session.store, "write_document_file", refuse)
     session.sketch_create("XY")
     assert session.saved is False
-    monkeypatch.setattr(session.store, "write_document_file", real_write)
+    entries = len(session.document.log.entries)
 
+    if not writable:
+        with pytest.raises(ValueError, match="切り替えなかった"):
+            session.delete_document("mine.json")
+        assert target.exists() and session.current_name == "mine.json"
+        return
+
+    monkeypatch.setattr(session.store, "write_document_file", real_write)
     answer = session.delete_document("mine.json")
 
-    assert answer["closed"] is True
-    assert not (session.models_dir / "mine.json").exists()
+    assert answer["closed"] is True and not target.exists()
+    assert len(json.loads(Path(answer["path"]).read_text(encoding="utf-8"))["operations"]) == entries
+
+
+def test_deleting_keeps_every_copy_in_the_trash(session: Session) -> None:
+    """落ちたら: 削除が中身を失う。同じ名前を繰り返し削除すると、前に移した文書が上書きされる。"""
+    trashed = []
+    for _ in range(2):
+        session.new_document()
+        _box(session)
+        session.rename_document("same.json")
+        written = (session.models_dir / "same.json").read_bytes()
+        trashed.append((Path(session.delete_document("same.json")["path"]), written))
+
+    assert trashed[0][0] != trashed[1][0]
+    for path, written in trashed:
+        assert path.name == "same.json" and path.parent.parent == session.models_dir / ".trash"
+        assert path.read_bytes() == written
+    assert session.list_documents()["files"] == []
 
 
 def test_every_document_change_is_autosaved_and_undo_redo_follow(session: Session) -> None:

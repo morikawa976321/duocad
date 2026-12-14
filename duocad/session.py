@@ -1683,27 +1683,31 @@ class Session:
         return self.store.copy_document_file(origin, target)
 
     def delete_document(self, name: Any) -> dict:
-        """`models_dir` の `name` をディスクから削除する。verbではない。
-        いま編集しているファイルなら、消してから文書を閉じる(応答に `closed: True`)。閉じずに残すと、次の操作の自動保存が
-        消したはずの中身を `untitled-<n>.json` として黙って復活させる。ファイルを消せなかったら閉じない。
+        """`models_dir` の `name` を一覧から外してゴミ箱へ移す(`DocumentStore.trash_document_file`)。verbではない。
+        いま編集しているファイルなら、移してから文書を閉じる(応答に `closed: True`)。閉じずに残すと、次の操作の自動保存が
+        削除したはずの中身を `untitled-<n>.json` として黙って復活させる。ファイルを移せなかったら閉じない。
+        自動保存が書けていない文書は、移す前に書き直す(書けなければ削除しない。ゴミ箱に古い中身だけが残らないように)。
         無ければ FileNotFoundError。確認は挟まない(画面側が行内で聞く。`FilesPanel.svelte`)。
-        `models/.trash` への退避はしない(issue #17)。サムネイルも消す。
+        応答の `path` は移した先。サムネイルとスナップショットは作り直せるので消す。
         """
         target = self.store.resolve_document_name(name)
         if self.optimizing and target.name == self.optimizing_name:
-            # 消しても、終わった結果が同じ名前で書き戻されて黙って復活する。
+            # 移しても、終わった結果が同じ名前で書き戻されて黙って復活する。
             raise ValueError(
                 f"{target.name} は形状最適化の実行中(終わるか、開いて中断してから削除する)"
             )
-        self.autosaver.drain()  # 書きかけの書き込みが、消した後のファイルを書き戻さないように
-        self.store.delete_document_file(target)
+        self.autosaver.drain()  # 書きかけの書き込みが、移した後のファイルを書き戻さないように
+        if target.name == self._current_name and not self.saved:
+            self._save_before_leaving()
+        with self.autosaver.locked():
+            moved = self.store.trash_document_file(target)
         # 書けなかった結果も一緒に捨てる(残すと、同じ名前で作り直したファイルを開いたときに出てくる)。
         self.optimization_results.discard(target.name)
         self.store.drop_thumbnail(target)
         self.store.drop_snapshot(target)
-        deleted ={"action": "delete", "path": str(target), "name": target.name}
+        deleted = {"action": "delete", "path": str(moved), "name": target.name}
         if target.name == self._current_name:
-            # 書き直さずに閉じる(`_save_before_leaving` を通すと、消したファイルを未保存の中身で作り直す)。
+            # 書き直さずに閉じる(移した後に `_save_before_leaving` を通すと、`models/` に作り直しうる)。
             self._close_without_saving()
             deleted["closed"] = True
         return deleted
