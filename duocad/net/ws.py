@@ -32,6 +32,8 @@
         {"type": "ai_tool_call", "name": str, "arguments": {...}, "result": {...}, "ok": bool}
         {"type": "ai_result", "status", "text", "detail", "turns", "tool_calls": [...], "usage": {...}}
         {"type": "ai_error", "message": str}
+        {"type": "ai_history", "requests": [{"prompt": str, "reply": str|None, "ran"?: int}], "running_prompt": str|None}
+            (接続した直後に、覚えている依頼があるときだけ送る。`reply` が null の依頼は最後まで進まなかったもので、`ran` は実行できた呼び出しの数)
         {"type": "fem_status", "device", "cupy_installed", "gpu_name", "gpu_problem", "error"?}
 
 `ai_*` はverbではない(`ai_get_status` / `ai_configure` / `ai_set_thinking` / `ai_set_api_key` / `ai_reset` / `ai_prepare` /
@@ -82,12 +84,13 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Optional  # Any: listeners / 接続
 
 from websockets.exceptions import ConnectionClosed
 
 from .. import catalog, local_settings, optimize_run
-from ..agent import AgentLoop, Cancellation, Limits, ProviderError
+from ..agent import AgentLoop, Cancellation, Limits, ProviderError, request_log
 from ..agent.loop import FIRST_LOOK
 from ..agent.providers import (
     ANTHROPIC_MAX_TOKENS,
@@ -143,9 +146,18 @@ LOCAL_REQUEST_TIMEOUT = LOCAL_MAX_TOKENS / 4.0 + 120.0
 #: 2,048 はその分布を見て選んだ値で、最適値は測っていない。超えて文脈の端で切れた応答は、`run()` の「切れたら捨ててやり直す」が拾う。
 LOCAL_ROOM_TOKENS = 2048
 
+#: Claude API の往復数と合計時間の上限(`Limits()` の既定の12往復・30秒では依頼が時間切れになる)。60往復は llama-server と同じ値。
+#: 600秒は AI が提案した値で、実測ではない。
+ANTHROPIC_MAX_TURNS = 60
+ANTHROPIC_MAX_TOTAL_SECONDS = 600.0
+
 #: プロバイダごとの打ち切り(無ければ `Limits()`)。出力上限の理由は `ANTHROPIC_MAX_TOKENS` と `LOCAL_MAX_TOKENS`。
+#: `anthropic` の1リクエストの待ち上限は既定(約117秒)のまま: 出力上限 8,192 を書き切るのに要るのは約80 tok/s で、
+#: Claude の実測は Haiku 282・Sonnet 151・Opus 約115 tok/s(Claude Code 経由の値。docs/AI_INTEGRATION.md)。
 AI_LIMITS: dict = {
-    "anthropic": Limits(max_tokens=ANTHROPIC_MAX_TOKENS),
+    "anthropic": Limits(
+        max_turns=ANTHROPIC_MAX_TURNS, max_tokens=ANTHROPIC_MAX_TOKENS, max_total_seconds=ANTHROPIC_MAX_TOTAL_SECONDS
+    ),
     "openai_compat": Limits(
         max_turns=60,
         max_tokens=LOCAL_MAX_TOKENS,
@@ -302,8 +314,12 @@ class Server:
     同時編集を仕様にするなら、まずここへ排他を入れる。
     """
 
-    def __init__(self, session: Session, *, hidden_features: frozenset = frozenset()) -> None:
+    def __init__(
+        self, session: Session, *, hidden_features: frozenset = frozenset(), ai_log_dir: Optional[Path] = None
+    ) -> None:
         self.session = session
+        #: アプリ内AIの依頼の記録の置き場(`agent/request_log.py`)。None なら残さない。
+        self.ai_log_dir = ai_log_dir
         #: この版で隠す機能(`channel.hidden_features`)。属する口は `_dispatch` が断り、アプリ内AIの説明文の道具数からも除く。
         self.hidden_features = frozenset(hidden_features)
         self._hidden_commands = catalog.feature_command_names(self.hidden_features)
@@ -339,6 +355,9 @@ class Server:
         self._ai_loop: Optional[AgentLoop] = None
         self._ai_cancellation = Cancellation()
         self._ai_running = False
+        #: 実行中に繋いだ画面へ出す控え: 始めた時点で覚えていた依頼と、走っている依頼の発話(`_ai_history`)。
+        self._ai_history_at_start: list = []
+        self._ai_running_prompt: Optional[str] = None
         #: ウォームアップを始めた会話と、その終わりを待つための印(`_ai_prepare`)。
         self._ai_prepared_loop: Optional[AgentLoop] = None
         self._ai_prepare_done: Optional[threading.Event] = None
@@ -424,6 +443,10 @@ class Server:
         self.clients.add(connection)
         try:
             try:
+                # 控えは繋いだ直後に取って最初に送る。ここから後の AI の出来事はイベントで届くので、間に await を挟むと二重になる。
+                history = self._ai_history()
+                if history["requests"] or history["running_prompt"] is not None:
+                    await _send(connection, history)
                 await self._push(connection, applied=None, only=connection)
                 # 最適化が走っているかも最初に知らせる(開始・終了・中断のときにしか配らないので、再読み込みした画面は中断ボタンを失い、終わる瞬間に切れていた画面は実行中のまま固まる)。
                 await _send(connection, {"type": "optimize_status", **self._optimize_status()})
@@ -977,6 +1000,17 @@ class Server:
             "thinking_choices": list(THINKING_CHOICES),
         }
 
+    def _ai_history(self) -> dict:
+        """繋いだ画面が会話欄を出し直すための `ai_history`(AIが覚えている発話と最終返答)。
+
+        実行中は始めた時点の控えと走っている依頼の発話。`AgentLoop` の履歴は実行器スレッドが書き換えているので読まない。
+        """
+        if self._ai_running:
+            requests, prompt = self._ai_history_at_start, self._ai_running_prompt
+        else:
+            requests, prompt = self._ai_loop.remembered() if self._ai_loop is not None else [], None
+        return {"type": "ai_history", "requests": requests, "running_prompt": prompt}
+
     def _ai_set_thinking(self, thinking: Any) -> dict:
         """llama-server へ送る思考の設定を差し替える。**会話は作り直さない**(`_ai_configure` と違い、次の往復から効く)。
 
@@ -1168,9 +1202,16 @@ class Server:
         try:
             loop_obj = self._ensure_ai_loop()
         except ProviderError as error:
+            kind = self._ai_provider_kind
+            request_log.record(
+                self.ai_log_dir, started=time.time(), seconds=0.0, status="not_started",
+                provider=kind, model=self._ai_model or default_model(kind),
+            )
             await _send(connection, {"type": "ai_error", "message": str(error)})
             return
 
+        self._ai_history_at_start = loop_obj.remembered()
+        self._ai_running_prompt = prompt
         self._ai_running = True
         self._ai_cancellation.clear()
         await self._broadcast({"type": "ai_status", **self._ai_status()})
@@ -1178,10 +1219,23 @@ class Server:
         # ウォームアップが走っていれば終わってから始める(並べて投げても相手の側で後ろに並び、その待ちが `run()` の合計時間の予算を食って時間切れになる)。
         warming = self._ai_prepare_done if loop_obj is self._ai_prepared_loop else None
 
+        about = {"provider": self._ai_provider_kind, "model": str(getattr(loop_obj.provider, "model", ""))}
+
         def work():
             if warming is not None:
                 warming.wait()
-            return loop_obj.run(prompt)
+            # 記録はこのスレッドで書く(`finished` はサーバを止める途中だと呼ばれない)。
+            started, clock = time.time(), time.monotonic()
+            try:
+                run = loop_obj.run(prompt)
+            except BaseException as error:
+                request_log.record(
+                    self.ai_log_dir, started=started, seconds=time.monotonic() - clock,
+                    status="crashed", error_type=type(error).__name__, **about,
+                )
+                raise
+            request_log.record(self.ai_log_dir, started=started, seconds=time.monotonic() - clock, run=run, **about)
+            return run
 
         running_loop = asyncio.get_running_loop()
         future = running_loop.run_in_executor(None, work)
@@ -1192,12 +1246,13 @@ class Server:
             self._ai_running = False
             if not fut.cancelled():
                 error = fut.exception()
-                if error is not None:
-                    self._emit_event(
-                        {"type": "ai_error", "message": f"{type(error).__name__}: {error}"}
-                    )
-                else:
-                    self._emit_event({"type": "ai_result", **fut.result().to_dict()})
+                outcome = (
+                    {"type": "ai_error", "message": f"{type(error).__name__}: {error}"}
+                    if error is not None
+                    else {"type": "ai_result", **fut.result().to_dict()}
+                )
+                # 宛先はここで固める。配る前に繋いだ画面は、この依頼を `ai_history` で受け取っている。
+                self._spawn(self._broadcast(outcome, list(self.clients)), "イベントの配信に失敗")
             self._emit_event({"type": "ai_status", **self._ai_status()})
 
         future.add_done_callback(finished)
@@ -1518,9 +1573,9 @@ class Server:
     def _spawn_broadcast(self, payload: dict) -> None:
         self._spawn(self._broadcast(payload), "イベントの配信に失敗")
 
-    async def _broadcast(self, payload: dict) -> None:
-        """イベントを全接続へ配る(進捗・結果はどの画面から見ても同じ1つの出来事)。"""
-        for target in list(self.clients):
+    async def _broadcast(self, payload: dict, targets: Optional[list] = None) -> None:
+        """イベントを全接続へ配る(進捗・結果はどの画面から見ても同じ1つの出来事)。`targets` を渡すと、その接続だけ。"""
+        for target in list(self.clients) if targets is None else targets:
             await self._send_or_drop(target, payload)
 
     #: 同じ接続へ「送れない値があった」を知らせる最短の間隔(秒)。配信のたびに失敗するとき、知らせが画面を埋めないように。

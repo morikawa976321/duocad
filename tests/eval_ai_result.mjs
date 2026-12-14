@@ -9,9 +9,16 @@ import assert from 'node:assert/strict'
 
 import './ts_resolve_hook.mjs'
 
-const { hiddenResultNotice, inputBlockedReason, resultDetail, resultLine, toolFailureReason, usageLine } = await import(
-  '../web/src/aiResult.ts'
-)
+const {
+  hiddenResultNotice,
+  inputBlockedReason,
+  needsResetMark,
+  restoredEntries,
+  resultDetail,
+  resultLine,
+  toolFailureReason,
+  usageLine,
+} = await import('../web/src/aiResult.ts')
 
 // 接続の失敗: 固定文に理由(接続できなかったURLとOSのエラー)を添える。
 const providerError = { status: 'provider_error', text: '', detail: 'HTTP 401: invalid x-api-key' }
@@ -73,5 +80,31 @@ assert.equal(inputBlockedReason('closed', true, true), 'サーバに繋がって
 // 使用量: Claude の input_tokens はキャッシュと別枠なので、足し算と読める形で出す。
 assert.equal(usageLine({}), '')
 assert.equal(usageLine(undefined), '')
+
+// 再読込した画面・別のタブ: サーバが覚えている会話(ai_history)を行にする。走っている依頼は発話だけ(進捗と返答は後から届く)。
+const history = {
+  requests: [
+    { prompt: '箱を作って', reply: '作った' },
+    { prompt: '穴を開けて', reply: null, ran: 2 },
+    { prompt: '色を変えて', reply: null, ran: 0 },
+  ],
+  runningPrompt: '面取りして',
+}
+assert.deepEqual(restoredEntries([], history), [
+  { kind: 'user', text: '箱を作って' },
+  { kind: 'reply', text: '作った' },
+  { kind: 'user', text: '穴を開けて' },
+  { kind: 'unfinished', text: 'この依頼は最後まで進まなかった(ツールは2回実行した)' },
+  { kind: 'user', text: '色を変えて' },
+  { kind: 'unfinished', text: 'この依頼は最後まで進まなかった(ツールは実行していない)' },
+  { kind: 'user', text: '面取りして' },
+])
+// 同じ画面の繋ぎ直しは会話欄が残っているので、足すと二重になる。
+assert.deepEqual(restoredEntries([{ kind: 'user', text: '箱を作って' }], history), [])
+
+// 「新しい会話」の区切り: 上に行があるときに1本だけ。
+assert.equal(needsResetMark([]), false)
+assert.equal(needsResetMark([{ kind: 'user', text: 'a' }]), true)
+assert.equal(needsResetMark([{ kind: 'user', text: 'a' }, { kind: 'reset' }]), false)
 
 console.log('aiResult.ts: 全ての想定を満たした')

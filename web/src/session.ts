@@ -635,12 +635,22 @@ export interface AiRunResult {
   usage: Record<string, number>
 }
 
+/** 接続した時点でサーバが覚えている会話(`ai_history`)。`reply` が null の依頼は最後まで進まなかったもので、`ran` は実行できた呼び出しの数。 */
+export interface AiHistory {
+  requests: Array<{ prompt: string; reply: string | null; ran?: number }>
+  /** 繋いだときに走っていた依頼の発話。進捗と返答はイベントで届く。 */
+  runningPrompt: string | null
+}
+
 /**
- * `AiPanel.svelte` が描く1本の時系列。コアには無い(`duocad/agent/loop.py` の `turns` はWSへ出さない)。
- * 再読込で消えるのは「途中まで入力していたコマンド」と同じ扱いで許容(docs/DESIGN_DECISIONS.md「外してはいけない3つ」の3)。
+ * `AiPanel.svelte` が描く1本の時系列。画面のメモリだけにあり、再読込すると AI が覚えている発話と最終返答(`ai_history`)だけが戻る。
  */
 export type AiTranscriptEntry =
   | { kind: 'user'; text: string }
+  /** `ai_history` から出し直した返答。 */
+  | { kind: 'reply'; text: string }
+  /** `ai_history` から出し直した、最後まで進まなかった依頼。 */
+  | { kind: 'unfinished'; text: string }
   | { kind: 'tool'; call: AiToolCall }
   | { kind: 'result'; result: AiRunResult }
   | { kind: 'error'; message: string }
@@ -988,6 +998,8 @@ export interface SessionHooks {
   onAiResult(result: AiRunResult): void
   /** 空メッセージ・実行中の2通目・プロバイダ未設定など、繋がらない理由。 */
   onAiError(message: string): void
+  /** 接続した直後に、サーバが覚えている会話(覚えている依頼があるときだけ届く)。 */
+  onAiHistory(history: AiHistory): void
   // ---------------------------------------------------------------- H: 形状最適化を走らせる
   // ---------------------------------------------------------------- I: 計算の設定
   /** 装置の設定が変わった/`fem_get_status` の返事。 */
@@ -1327,6 +1339,8 @@ export function createSession(hooks: SessionHooks): Session {
       thinking?: AiThinking
       thinking_choices?: AiThinking[]
       conversation_reset?: boolean
+      requests?: AiHistory['requests']
+      running_prompt?: string | null
       error?: string
       name?: string
       arguments?: Record<string, unknown>
@@ -1522,6 +1536,8 @@ export function createSession(hooks: SessionHooks): Session {
       })
     } else if (message.type === 'ai_error') {
       hooks.onAiError(message.message ?? '(理由なし)')
+    } else if (message.type === 'ai_history') {
+      hooks.onAiHistory({ requests: message.requests ?? [], runningPrompt: message.running_prompt ?? null })
     } else if (message.type === 'optimize_conditions') {
       hooks.onOptimizeConditions(message as unknown as OptimizeConditionsReport)
     } else if (message.type === 'optimize_resolution') {

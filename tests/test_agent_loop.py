@@ -27,6 +27,7 @@ from duocad.agent.providers import (
 from duocad.mcp_server import DocumentTools, McpServer
 from duocad.server import Session
 from agent_support import FAKE_KEY, RecordedProvider, spoke, tool_use
+from mcp_support import call_error
 
 #: 本物ではない。**形だけ本物に似せた文字列**(このリポジトリのどこにも実キーは置かない)。
 
@@ -708,3 +709,14 @@ def test_the_key_reaches_only_the_claude_provider(monkeypatch):
 
     with pytest.raises(ValueError):
         build_provider("gemini")
+
+
+def test_a_type_error_inside_a_handler_has_the_same_code_on_both_paths():
+    """落ちたら、同じ引数の誤りが片方の経路では `internal` になり、モデルが直さずに諦める。"""
+    arguments = {"positions": [None], "indices": [0]}
+    over_mcp = call_error(McpServer(tools()), "add_mesh_body", arguments)
+    run = AgentLoop(tools(), RecordedProvider([tool_use("add_mesh_body", arguments), spoke("直します")])).run("作って")
+
+    in_app = run.tool_calls[0].result["error"]
+    assert over_mcp["code"] == in_app["code"] == "invalid_argument"
+    assert over_mcp["exception"] == in_app["exception"] == "TypeError"

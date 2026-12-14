@@ -13,6 +13,7 @@ from duocad.agent.providers import (
     ANTHROPIC_API_KEY_ENV,
     ANTHROPIC_MAX_TOKENS,
     DEFAULT_ANTHROPIC_MODEL,
+    ProviderError,
     UserTurn,
     load_api_key,
     save_api_key,
@@ -754,3 +755,127 @@ def test_ai_prepare_does_nothing_while_a_run_is_in_flight(monkeypatch, box_sessi
     assert provider.order == []
 
 
+class _Closing(FakeConnection):
+    """繋いですぐ閉じる画面(`handle()` が最初に配るものだけを受け取る)。"""
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        raise StopAsyncIteration
+
+
+class _Open(FakeConnection):
+    """`close` を立てるまで繋いだままの画面。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.close = asyncio.Event()
+
+    async def __aiter__(self):
+        await self.close.wait()
+        return
+        yield
+
+
+async def _send_ai(server: Server, connection: FakeConnection, message: str) -> None:
+    await server._dispatch(connection, json.dumps({"cmd": "ai_send", "message": message}))
+
+
+def test_a_screen_that_connects_later_is_told_what_the_ai_remembers(monkeypatch, box_session: Session):
+    """落ちたら、再読込した画面の会話欄が空なのに、AIは前の依頼を覚えたまま続ける(または忘れた依頼が出る)。"""
+    provider = RecordedProvider([spoke("一つ目の返答"), tool_use("describe_document", {}), ProviderError("HTTP 500")])
+    monkeypatch.setattr("duocad.server.build_provider", lambda *a, **k: provider)
+
+    async def scenario():
+        server = build_server(box_session, asyncio.get_running_loop())
+        sender = FakeConnection()
+        server.clients.add(sender)
+        for message in ("一つ目の依頼", "二つ目の依頼"):
+            await _send_ai(server, sender, message)
+            await _settle(server)
+        reloaded = _Closing()
+        await server.handle(reloaded)
+        await server._dispatch(sender, json.dumps({"cmd": "ai_reset"}))
+        after_reset = _Closing()
+        await server.handle(after_reset)
+        return reloaded.of_type("ai_history"), after_reset.of_type("ai_history")
+
+    reloaded, after_reset = asyncio.run(scenario())
+    assert reloaded == [{
+        "type": "ai_history",
+        "requests": [
+            {"prompt": "一つ目の依頼", "reply": "一つ目の返答"},
+            {"prompt": "二つ目の依頼", "reply": None, "ran": 1},
+        ],
+        "running_prompt": None,
+    }]
+    assert after_reset == []
+
+
+def test_a_screen_that_connects_during_a_run_gets_that_request_once(monkeypatch, box_session: Session):
+    """落ちたら、応答中に開いたタブで、走っている依頼が出ない・二重に出る・発話の無い返答だけが出る。"""
+    entered, gate = threading.Event(), threading.Event()
+
+    class Gated(RecordedProvider):
+        def complete(self, **request):
+            if len(self.requests) == 1:  # 2つ目の依頼の往復で止める
+                entered.set()
+                gate.wait(10)
+            return super().complete(**request)
+
+    provider = Gated([spoke("一つ目の返答"), spoke("二つ目の返答")])
+    monkeypatch.setattr("duocad.server.build_provider", lambda *a, **k: provider)
+
+    async def scenario():
+        server = build_server(box_session, asyncio.get_running_loop())
+        sender = FakeConnection()
+        server.clients.add(sender)
+        await _send_ai(server, sender, "一つ目の依頼")
+        await _settle(server)
+        await _send_ai(server, sender, "二つ目の依頼")
+        await _wait_until(entered.is_set)
+        late = _Open()
+        handler = asyncio.create_task(server.handle(late))
+        await _wait_until(lambda: late.of_type("state"))
+        gate.set()
+        await _settle(server)
+        late.close.set()
+        await handler
+        return late
+
+    late = asyncio.run(scenario())
+    assert late.of_type("ai_history") == [{
+        "type": "ai_history",
+        "requests": [{"prompt": "一つ目の依頼", "reply": "一つ目の返答"}],
+        "running_prompt": "二つ目の依頼",
+    }]
+    assert [result["text"] for result in late.of_type("ai_result")] == ["二つ目の返答"]
+
+
+def test_a_screen_that_connects_as_a_run_ends_does_not_get_the_answer_twice(monkeypatch, box_session: Session):
+    """落ちたら、依頼が終わった瞬間に開いたタブに、返答が控え(`ai_history`)と結果の知らせの両方で出る。"""
+    provider = RecordedProvider([spoke("返答")])
+    monkeypatch.setattr("duocad.server.build_provider", lambda *a, **k: provider)
+
+    async def scenario():
+        server = build_server(box_session, asyncio.get_running_loop())
+        sender, late = FakeConnection(), FakeConnection()
+        server.clients.add(sender)
+        spawn, histories = server._spawn, []
+
+        def connect_then_spawn(coro, failure):
+            if late not in server.clients:  # 終わった直後・知らせを配る前に繋ぐ
+                histories.append(server._ai_history())
+                server.clients.add(late)
+            spawn(coro, failure)
+
+        monkeypatch.setattr(server, "_spawn", connect_then_spawn)
+        await _send_ai(server, sender, "依頼")
+        await _settle(server)
+        return sender, late, histories
+
+    sender, late, histories = asyncio.run(scenario())
+    assert histories[0]["requests"] == [{"prompt": "依頼", "reply": "返答"}]
+    assert histories[0]["running_prompt"] is None
+    assert sender.of_type("ai_result") and not late.of_type("ai_result")

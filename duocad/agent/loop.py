@@ -23,6 +23,7 @@ OCP / build123d をimportしない。
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from time import monotonic
@@ -71,7 +72,7 @@ REQUEST_OVERHEAD_SEC = 15.0
 #: プロセスのハングを検知する保険。いちばん遅い環境でも誤発火しない長さを取る。
 DEFAULT_REQUEST_TIMEOUT = DEFAULT_MAX_TOKENS / MIN_TOKENS_PER_SEC + REQUEST_OVERHEAD_SEC
 
-#: 1回の `run()` 全体の待ち上限(秒)。人が待てる時間はここだけが決める(他の3つは部分しか縛らず、総時間は往復数との掛け算になる。
+#: 1回の `run()` 全体の待ち上限(秒)の既定(製品の経路はプロバイダごとの `AI_LIMITS`(`net/ws.py`)が上書きする)。人が待てる時間はここだけが決める(他の3つは部分しか縛らず、総時間は往復数との掛け算になる。
 #: 実測: 1リクエストが上限内(最悪16.5秒)のまま12往復を空回りして合計88秒)。
 #: 30の根拠: 正常な複合多段が12.5〜16.1秒、単純な依頼が7.2〜7.4秒で、正常系には当たらず堂々巡り(88秒)は確実に切れる位置。
 #: 足りなければ延ばさず何に時間を使ったかを見る(往復数の問題。`describe_document` のようにアプリが既に知っている情報の往復を消す)。
@@ -88,6 +89,14 @@ FIRST_LOOK = ("describe_document", "get_selection")
 #: 先に呼んだ結果がこれより大きいときは、一覧を件数に畳む(文字)。**自分で置いた値**。目次(引数なしの `describe_document`)の
 #: 実測が手元の文書11件で 369〜5,617 文字(最大はボディ 44 の文書)なので、それが全部入る所に置いた。
 FIRST_LOOK_MAX_CHARS = 8000
+
+#: 未完の依頼の注記に残す、呼び出し1件ぶんの引数の上限と、呼び出しの行全体の上限(文字)。どちらも**自分で置いた値**
+#: (注記は履歴に残り、以後の依頼のたびに読まれる)。
+NOTE_ARGUMENTS_MAX_CHARS = 200
+NOTE_MAX_CHARS = 4000
+
+#: 成功した応答のうち、続きの依頼が指し直すのに使う ID の欄(`catalog` の各 verb の `returns`)。
+_NOTE_ID_KEYS = ("sketch_id", "entity_id", "entity_ids", "body_id", "body_ids", "created")
 
 #: 進捗の口。`(ツール名, 引数, 結果, 成否)`。Gがこれを購読して画面に出す。
 ProgressCallback = Callable[[str, dict, Any, bool], None]
@@ -254,6 +263,19 @@ class AgentLoop:
     def reset(self) -> None:
         """会話を捨てる(文書は触らない)。"""
         self.turns = []
+
+    def remembered(self) -> list[dict]:
+        """覚えている依頼ごとの `{prompt, reply}`。最後まで進まなかった依頼は `reply` が `None` で、実行できた呼び出しの数 `ran` を持つ。
+
+        `run()` が走っている間は呼ばない(履歴を書き換えている)。
+        """
+        settled = _settled(self.turns)
+        return [
+            {"prompt": prompt.text, "reply": reply.text}
+            if reply.unfinished_ran is None
+            else {"prompt": prompt.text, "reply": None, "ran": reply.unfinished_ran}
+            for prompt, reply in zip(settled[::2], settled[1::2])
+        ]
 
     def prepare(self) -> dict:
         """system + tools を先に読ませておく(会話には何も足さない)。
@@ -445,8 +467,8 @@ class AgentLoop:
                 results.extend(
                     self._unrun_results(
                         reply.tool_calls[stale_at:],
-                        "文書または選択が変わった(起動中のコマンドや引数の変更を含む)ため実行しなかった"
-                        f"(seq {expected_seq!r} -> {stale_seq!r})。"
+                        # 版は載せない: 選択の指紋は全項目の JSON で、大きい選択では1件が1万字を超える。
+                        "文書または選択が変わった(起動中のコマンドや引数の変更を含む)ため実行しなかった。"
                         "describe_document / get_selection / get_command で最新の状態を確認し、"
                         "選択をやり直してから再試行すること。",
                     )
@@ -488,21 +510,8 @@ class AgentLoop:
         return seq_after
 
     def _settle_history(self) -> None:
-        """済んだ依頼を「人の発話 + AIの最終返答」の2つへ畳む(ツールの往復は捨てる)。
-
-        ツールの結果は量の大半を占め、文書が変わると古い(残すとモデルが今は無い状態を信じる)。人の発話は残す(「反対側も同じように」は
-        前の依頼を指す)。
-        最後まで進まなかった依頼には返答の代わりに1行の注記を置く(発話が2つ続く履歴を作らない。役割の交互を要求するチャットテンプレートがある)。
-        """
-        settled: list[Turn] = []
-        for request in _requests(self.turns):
-            if not isinstance(request[0], UserTurn):
-                continue
-            last = request[-1]
-            answered = isinstance(last, AssistantTurn) and not last.tool_calls and last.text
-            settled.append(request[0])
-            settled.append(AssistantTurn(text=last.text if answered else _unfinished_note(request)))
-        self.turns = settled
+        """済んだ依頼を「人の発話 + AIの最終返答」の2つへ畳む(`_settled`)。"""
+        self.turns = _settled(self.turns)
 
     def _drop_oldest_half(self) -> bool:
         """済んだ依頼の古い側半分を捨てる。捨てるものが無ければ `False`。
@@ -558,10 +567,6 @@ class AgentLoop:
             raise error
         if error is None:
             return payload, True, seq_after
-        if isinstance(error, TypeError):
-            # ハンドラの中での引数の食い違い(必須・未知キー・型はスキーマ検査が先に `invalid_argument` の封筒にする)。
-            # `internal` に落とすとモデルが諦めるので「直せる誤り」として返す。
-            return _failure(call.name, "invalid_argument", str(error), type(error).__name__), False, seq_after
         return {"error": self.tools.error_envelope(call.name, error)}, False, seq_after
 
     def _notify(self, name: str, arguments: dict, result: Any, ok: bool) -> None:
@@ -627,17 +632,72 @@ def _requests(turns: Sequence[Turn]) -> list[list[Turn]]:
     return requests
 
 
+def _settled(turns: Sequence[Turn]) -> list[Turn]:
+    """依頼ごとに「人の発話 + AIの最終返答」の2つへ畳んだ履歴。
+
+    ツールの結果は量の大半を占め、文書が変わると古い(残すとモデルが今は無い状態を信じる)。人の発話は残す(「反対側も同じように」は
+    前の依頼を指す)。
+    最後まで進まなかった依頼には返答の代わりに注記を置く(発話が2つ続く履歴を作らない。役割の交互を要求するチャットテンプレートがある)。
+    注記は実行できた呼び出しの引数と ID を持つ(畳むと消えるので、無いと続きの依頼が寸法と対象を引き継げない)。
+    """
+    settled: list[Turn] = []
+    for request in _requests(turns):
+        if not isinstance(request[0], UserTurn):
+            continue
+        last = request[-1]
+        answered = isinstance(last, AssistantTurn) and not last.tool_calls and last.text
+        settled.append(request[0])
+        settled.append(
+            AssistantTurn(text=last.text, unfinished_ran=last.unfinished_ran)
+            if answered
+            else AssistantTurn(text=_unfinished_note(request), unfinished_ran=len(_ran_calls(request)))
+        )
+    return settled
+
+
+def _ran_calls(request: Sequence[Turn]) -> list[tuple[ToolResult, dict]]:
+    """依頼の中でモデルが呼んで成功した呼び出しの `(結果, 引数)`。"""
+    arguments: dict = {}
+    ran: list[tuple[ToolResult, dict]] = []
+    for turn in request:
+        if isinstance(turn, AssistantTurn):
+            arguments = {call.id: call.arguments for call in turn.tool_calls}
+        elif isinstance(turn, ToolResultTurn):
+            ran.extend(
+                (result, arguments.get(result.call_id, {}))
+                for result in turn.results
+                if result.ok and not result.call_id.startswith(FIRST_LOOK_ID)
+            )
+    return ran
+
+
 def _unfinished_note(request: Sequence[Turn]) -> str:
-    """最後まで進まなかった依頼の代わりに残す1行(何を実行済みかだけを言う)。"""
-    ran = [
-        result.name
-        for turn in request
-        if isinstance(turn, ToolResultTurn)
-        for result in turn.results
-        if result.ok and not result.call_id.startswith(FIRST_LOOK_ID)
+    """最後まで進まなかった依頼の代わりに残す注記: 実行できた呼び出しの引数と ID。上限を超えたら古い呼び出しから省く。"""
+    lines = [_ran_line(result, arguments) for result, arguments in _ran_calls(request)]
+    if not lines:
+        return "(この依頼は最後まで進まなかった。ツールは実行していない)"
+    size, first = 0, len(lines)
+    while first and size + len(lines[first - 1]) <= NOTE_MAX_CHARS:
+        first -= 1
+        size += len(lines[first])
+    omitted = [f"(古い{first}件は省いた)"] if first else []
+    return "\n".join(["(この依頼は最後まで進まなかった。実行できた呼び出し:", *omitted, *lines[first:]]) + ")"
+
+
+def _ran_line(result: ToolResult, arguments: dict) -> str:
+    """注記の1行: `ツール名 引数 → 作った(指した)ID`。引数をそのまま返しただけの ID は繰り返さない。"""
+    line = f"{result.name} {_clipped(wire.ai_text(arguments))}"
+    payload = json.loads(result.content)
+    made = [
+        f"{key}={value if isinstance(value, str) else wire.ai_text(value)}"
+        for key in _NOTE_ID_KEYS
+        if (value := payload.get(key)) and value != arguments.get(key)
     ]
-    done = f"実行したツール: {', '.join(ran)}" if ran else "ツールは実行していない"
-    return f"(この依頼は最後まで進まなかった。{done})"
+    return f"{line} → {_clipped(' '.join(made))}" if made else line
+
+
+def _clipped(text: str) -> str:
+    return text if len(text) <= NOTE_ARGUMENTS_MAX_CHARS else text[:NOTE_ARGUMENTS_MAX_CHARS] + "…"
 
 
 def _failure(tool: str, code: str, message: str, exception: str) -> dict:

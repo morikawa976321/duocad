@@ -182,6 +182,19 @@ def _check_predicate(predicate: Optional[dict]) -> None:
 #: 数えて戻す位置を狂わせる。
 _NOT_IN_SCRIPT = frozenset({"run_script", "undo", "redo"})
 
+#: 応答がいまの選択を見せる(か置き換える)ツール。成功すれば、クライアントはその選択を見たことになる。
+_SHOWS_SELECTION = frozenset(
+    {
+        "get_selection",
+        "set_selection",
+        "modify_selection",
+        "toggle_selection",
+        "clear_selection",
+        "select_sharp_edges",
+        "measure",
+    }
+)
+
 #: verb の成功封筒のうち、スクリプトへ返さないキー(スクリプトが読むのは `sketch_id` などの作ったものの ID で、版や本数ではない)。
 _SCRIPT_DROPPED_ENVELOPE_KEYS = ("verb", "seq", "changed_bodies", "bodies", "can_undo", "can_redo")
 
@@ -255,6 +268,7 @@ class DocumentTools:
         name: str,
         arguments: dict,
         expected_generation: Optional[int] = None,
+        seen_selection: Optional[selection.SeenSelection] = None,
     ) -> dict:
         """ツールを実行して結果の辞書を返す。未知の名前は KeyError。
 
@@ -265,6 +279,9 @@ class DocumentTools:
 
         `expected_generation` を渡すと、文書の世代が違えば実行せず `document_changed` で返す。照合をここ(実行と
         同じ1手)で行うのは、`ToolsOnLoop` で照合と実行を別の投げ返しにすると、その間に人の切り替えが入るため。
+
+        `seen_selection` を渡すと、その指紋と違う選択を対象に取る操作は `SelectionChanged` で落とす(同じ理由でここで照合する)。
+        指紋は成功した選択のツール(`_SHOWS_SELECTION`)と、自分の操作が選択を動かしたときに書き換える。
         """
         try:
             handler = self._handlers[name]
@@ -283,7 +300,21 @@ class DocumentTools:
         problem = catalog.check_arguments(self._descriptor_by_name[name]["inputSchema"], arguments)
         if problem is not None:
             raise ToolError("invalid_argument", problem)
-        return handler(**arguments)
+        # `run_script` の中の呼び出しは、外の呼び出しの持ち主を引き継ぐ。
+        seen = seen_selection or selection.current_seen()
+        if seen is None:
+            return handler(**arguments)
+        # 呼ぶ前から違っていた(人が選び直した)なら、選択を読まない操作が成功しても「見た」にしない。
+        followed = seen.fingerprint == selection.fingerprint(self.session.document)
+        succeeded = False
+        try:
+            with selection.checking(seen):
+                result = handler(**arguments)
+            succeeded = True
+            return result
+        finally:
+            if followed or (succeeded and name in _SHOWS_SELECTION):
+                seen.fingerprint = selection.fingerprint(self.session.document)
 
     def _document_label(self) -> str:
         if not self.session.document_open:
@@ -657,10 +688,15 @@ class DocumentTools:
                 ),
                 "selection": self._selection_summary(),
             }
+        # 見ていない選択を使おうとした(`selection.require_seen`)。引数を直しても通らない —— 読み直す。
+        if isinstance(error, selection.SelectionChanged):
+            return {**base, "code": "selection_changed", "selection": self._selection_summary()}
         # 起動中のコマンドが無い(`ValueError` の派生なので先に見る)。引数を直しても通らない —— 先に `begin_command`。
         if isinstance(error, NoCommand):
             return {**base, "code": "no_command", "hint": "begin_command(verb) で起動してから set_command_args / apply_command を呼ぶ"}
-        if isinstance(error, ValueError):
+        # `TypeError` はハンドラの中で引数の型が食い違った形(`positions: [null]` 等)。`internal` に落とすとモデルが
+        # 諦めるので、直せる誤りとして返す。
+        if isinstance(error, (ValueError, TypeError)):
             return {**base, "code": "invalid_argument"}
         return {**base, "code": "internal"}
 
@@ -964,6 +1000,8 @@ class McpServer:
         #: **インスタンスに1つ**: HTTP の全クライアントがこれを共有するので、2つ繋ぐと片方の確認でもう片方も通る
         #: (`Mcp-Session-Id` 未実装。限界は `MCP.md`「実装のメモ」)。
         self._seen_generation: Optional[int] = None
+        #: このクライアントが最後に見た(作った)選択(`DocumentTools.call` が照合して書き換える)。共有の限界は上と同じ。
+        self._seen_selection = selection.SeenSelection()
 
     # ------------------------------------------------------------------ 入口
     def handle(self, message: Any) -> Optional[dict]:
@@ -1069,9 +1107,14 @@ class McpServer:
             # 重なるので、前の文書のつもりで新しい文書の図形を読む。
             looks = name == "describe_document" and "sketch_id" not in arguments
             payload = self.tools.call(
-                name, arguments, expected_generation=None if looks else self._seen_generation
+                name,
+                arguments,
+                expected_generation=None if looks else self._seen_generation,
+                seen_selection=self._seen_selection,
             )
             if looks:
+                if self._seen_generation not in (None, payload["generation"]):
+                    self._seen_selection.fingerprint = None  # 前の文書の選択は照合の根拠にならない
                 self._seen_generation = payload["generation"]
         except Exception as error:
             # **ツールの実行時エラーはプロトコルエラーにしない**(仕様)。決定3の封筒へ畳む。
@@ -1204,7 +1247,7 @@ def allowed_origins(http_port: int) -> list:
 
 async def _run(session: Session, args: argparse.Namespace) -> None:
     hidden = hidden_features(args.channel)
-    server = Server(session, hidden_features=hidden)
+    server = Server(session, hidden_features=hidden, ai_log_dir=args.ai_log_dir)
     server.bind_loop(asyncio.get_running_loop())
     # **同じ `DocumentTools`(= 同じ `Session`)をMCPとアプリ内AIの両方へ渡す**。
     # 状態を持たない薄いラッパなので共有して問題なく、別々に作る理由が無い。
@@ -1397,6 +1440,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             args.failures_dir = args.models_dir.parent / "failures"
         else:
             args.failures_dir = REPO_ROOT / "failures"
+    # アプリ内AIの依頼の記録(`agent/request_log.py`)も同じ考えで、制作データの隣の logs/ に置く。
+    data_root = args.data_dir or (args.models_dir.parent if args.models_dir is not None else REPO_ROOT)
+    args.ai_log_dir = data_root / "logs"
     return args
 
 

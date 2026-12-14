@@ -10,8 +10,16 @@ from __future__ import annotations
 import json
 
 from duocad.agent import AgentLoop, Limits, ProviderError
-from duocad.agent.loop import FIRST_LOOK, _condensed
-from duocad.agent.providers import ProviderContextOverflow, ProviderReply, ToolCall, UserTurn
+from duocad.agent.loop import FIRST_LOOK, _condensed, _unfinished_note
+from duocad.agent.providers import (
+    AssistantTurn,
+    ProviderContextOverflow,
+    ProviderReply,
+    ToolCall,
+    ToolResult,
+    ToolResultTurn,
+    UserTurn,
+)
 from duocad.mcp_server import DocumentTools
 from duocad.net.ws import AI_LIMITS
 from duocad.server import Session
@@ -220,3 +228,61 @@ def test_a_request_that_already_ended_does_not_cost_older_history():
         loop.run(f"依頼{index}")
 
     assert said(provider.requests[2]) == ["依頼0", "依頼1", "依頼2"]
+
+
+def test_the_note_for_an_unfinished_request_keeps_what_was_passed_and_what_was_made():
+    """落ちたら、打ち切られた依頼の続きを頼んだとき、モデルが寸法と作ったものの ID を引き継げない。"""
+    session = Session(0.2)
+
+    class AddCircleThenFail(RecordedProvider):
+        def complete(self, **request):
+            if len(self.requests) == 1:  # 2往復目: 1往復目で作ったスケッチへ円を足す
+                made = session.document.sketches[0].id
+                self.replies.insert(0, tool_use("add_circle", {"sketch_id": made, "center": [3, 4], "diameter": 8}, "c2"))
+            return super().complete(**request)
+
+    provider = AddCircleThenFail(
+        [tool_use("sketch_create", {"base_plane": "XY"}, "c1"), ProviderError("HTTP 500"), spoke("はい")]
+    )
+    loop = AgentLoop(DocumentTools(session), provider)
+    assert loop.run("円を描いて").status == "provider_error"
+    loop.run("続けて")
+
+    sketch = session.document.sketches[0]
+    note = provider.requests[-1]["turns"][1].text
+    assert 'sketch_create {"base_plane":"XY"}' in note
+    assert f"sketch_id={sketch.id}" in note and f"entity_id={sketch.entities[0].id}" in note
+    assert '"diameter":8' in note
+
+
+def test_the_note_for_an_unfinished_request_is_cut_short():
+    """落ちたら、長い引数や多数の呼び出しの注記が、捨てられるまで毎回読まれる。"""
+    calls = tuple(
+        ToolCall(id=f"c{index}", name="set_visible", arguments={"body_id": "x" * 2000, "visible": True})
+        for index in range(100)
+    )
+    turns = [
+        UserTurn("やって"),
+        AssistantTurn(text="", tool_calls=calls),
+        ToolResultTurn(tuple(ToolResult(call_id=c.id, name=c.name, content="{}", ok=True) for c in calls)),
+    ]
+
+    note = _unfinished_note(turns)
+
+    assert len(note) < 5000 and "x" * 500 not in note
+    assert "省いた" in note, "省いた件があることを言っていない"
+
+
+def test_what_is_remembered_says_which_requests_did_not_finish():
+    """落ちたら、画面の出し直しに未完の注記(モデル向けの文)が返答として出る。後の依頼を挟むと化けるのも同じ。"""
+    provider = RecordedProvider(
+        [spoke("ボディは無い"), tool_use("describe_document", {}), ProviderError("HTTP 500"), spoke("はい")]
+    )
+    loop = AgentLoop(tools(), provider, first_look=FIRST_LOOK)
+    loop.run("調べて")
+    loop.run("作って")
+    before = loop.remembered()
+    loop.run("もう一度")
+
+    assert before == [{"prompt": "調べて", "reply": "ボディは無い"}, {"prompt": "作って", "reply": None, "ran": 1}]
+    assert loop.remembered() == before + [{"prompt": "もう一度", "reply": "はい"}]

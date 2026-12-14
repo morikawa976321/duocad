@@ -4,8 +4,8 @@
    * - `ai_*` は verb ではない。文書の変更はAIが呼ぶ既存MCPツール側から通常の verb 配信として届く(`App.svelte` の `handleState` が描き直す。このパネルは何も描かない)。
    * - 鍵はここでは打たない(`SettingsDialog.svelte`)。ここが見るのは置いてあるかの真偽(`apiKeyConfigured`)だけ。
    * - プロバイダの選択は `status.providers` で駆動する(2つ以上のときだけ選択UIを出す)。
-   * - 会話の時系列(`transcript`)の正は `aiChat.svelte.ts`。サーバ側の会話(`duocad/agent/loop.py`)が残らないための代わりにブラウザ側が持つ
-   *   (`session.ts` の `AiTranscriptEntry` 参照)。打ちかけの依頼文(`draft`)も親が持つ(右サイドバーを閉じるとこのパネルごと消える)。
+   * - 会話の時系列(`transcript`)の正は `aiChat.svelte.ts`(`session.ts` の `AiTranscriptEntry`)。打ちかけの依頼文(`draft`)も親が持つ
+   *   (右サイドバーを閉じるとこのパネルごと消える)。
    *   ここが持つのは見た目だけの状態(設定フォームの開閉と打ちかけ)で、閉じると消える。パネル本体を出しているか(`open`)は親が持つ
    *   (畳んでいる間は会話欄が見えないので、AI の失敗を札で出すかの判断に要る。`aiChat.svelte.ts` の `hidden`)。
    * - ツール呼び出しの表示は画面のコマンドのラベルと主な引数(`aiToolLine.ts`)。対応するコマンドの無い verb は verb 名のまま。元の verb 名と引数の JSON はツールチップ。
@@ -258,6 +258,10 @@
           {#if usageLine(entry.result.usage)}
             <p class="hint dim">{usageLine(entry.result.usage)}</p>
           {/if}
+        {:else if entry.kind === 'reply'}
+          <p class="line result">{entry.text}</p>
+        {:else if entry.kind === 'unfinished'}
+          <p class="hint dim">{entry.text}</p>
         {:else if entry.kind === 'reset'}
           <p class="line reset dim" data-ai-reset>── ここから新しい会話(AIは上の会話を覚えていない) ──</p>
         {:else}

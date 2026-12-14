@@ -391,3 +391,21 @@ def test_first_look_discards_observations_from_different_versions(box_session):
 
     assert run.ok and run.tool_calls[0].ok
     assert not any(isinstance(turn, ToolResultTurn) for turn in provider.requests[0]["turns"])
+
+
+def test_the_refusal_after_a_concurrent_edit_does_not_carry_the_version(box_session: Session):
+    """落ちたら、版の中身(選択の指紋 = 全項目の JSON)がモデルへ送られ、大きい選択で1件が1万字を超える。"""
+    selection.set_selection(box_session.document, predicate={"kind": "edge", "where": []})
+    provider = ConcurrentEditProvider(
+        [
+            (tool_use("fillet", {"radius": 1.0}), lambda: selection.clear_selection(box_session.document)),
+            (spoke("やめます"), None),
+        ]
+    )
+
+    AgentLoop(DocumentTools(box_session), provider).run("全部の辺を丸めて")
+
+    refused = provider.requests[1]["turns"][-1].results[0]
+    message = json.loads(refused.content)["error"]["message"]
+    assert "文書または選択が変わった" in message
+    assert '"index"' not in message and "seq" not in message and len(message) < 300, message

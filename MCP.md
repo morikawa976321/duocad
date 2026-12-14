@@ -185,7 +185,7 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
   3桁の最大の約5倍に置いた（置いた値）。丸めの粗い STEP の平行な辺は外れうる。
 - ツールの実行時エラーは JSON-RPC エラーではなく `isError: true` の構造化封筒
   （`not_found` / `invalid_argument` / `selection_empty` /
-  `selection_kind_mismatch` / `invalid_predicate` / `busy` / `document_changed` / `no_command` / `internal` / `script_error`）。
+  `selection_kind_mismatch` / `invalid_predicate` / `busy` / `document_changed` / `selection_changed` / `no_command` / `internal` / `script_error`）。
   `script_error` は `run_script` の失敗（構文・許可リスト外の文法・ツールの失敗・期限・メモリ・繰り返しの上限。`message` に失敗した行、
   `rolled_back` に取り消した件数）。`busy` は形状最適化の実行中に文書を変えるツールを呼んだとき（選択・表示の切り替え・
   書き出しは通る）。`selection_empty` は選択が**丸ごと空**のとき、`selection_kind_mismatch` は**空ではないが要求した種別が無い**とき
@@ -195,6 +195,14 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
   目次以外のツールを `document_changed` で止める（スケッチの取り出しも止める。解くのは目次だけ。まだ一度も見ていなければ照合しない）。
   **覚える場所はトランスポートごとに1つ**で、HTTP に2クライアントを繋ぐと片方の確認でもう片方も通る（`Mcp-Session-Id` 未実装。
   2本目を繋ぐときに要る）。アプリ内AIは別の仕組みで、実行中の切り替えで中断する（`docs/AI_INTEGRATION.md`）。
+- **クライアントが見た後で選び直された選択は使わない**。MCP は最後に見た（`get_selection` / `measure`）・作った（`set_selection` /
+  `modify_selection` / `toggle_selection` / `clear_selection` / `select_sharp_edges`、自分の操作が起こした変化）選択を覚え、今の選択が
+  違えば、選択を対象に取る操作（面・辺・領域などを選択から取る verb、面や平面の選択に貼る `sketch_create`、`measure`、
+  `check_interference`、`modify_selection`、`toggle_selection`、`run_script` の中の同じ呼び出し。スクリプトの中の
+  `get_selection` も読んだ扱い）を `selection_changed` で実行せず返す。
+  `get_selection` を呼び直せば通る。一度も選択を見ていなければ照合しない（画面で人が選んで AI に適用させるだけなら読み直しは要らない）。
+  照合するのは選択と文書の世代で、**可視性と起動中のコマンドの引数は照合しない**。覚える場所は世代と同じくトランスポートごとに1つで、
+  HTTP の2クライアントは共有する（片方が読めばもう片方も通る）。
 - **`run_script` の上限と作り**（実体は `duocad/scripting/`、測定と決定は [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)「サーバ側スクリプト実行ツール」）:
   1回ごとに標準ライブラリだけの子プロセス（`python -I`）を起こし、ツールの呼び出しだけを親へ返す。実行の期限 60 秒（**実行だけ**に掛け、
   失敗時の取り消しは期限の外）・メモリ 128 MB（Windows はジョブオブジェクト、それ以外は `RLIMIT_AS`）・繰り返し 40 万回・`range` 10 万・

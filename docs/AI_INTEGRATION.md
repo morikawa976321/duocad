@@ -71,11 +71,32 @@ RTX 5060 Ti（2026-10-04）。
   `--slot-save-path <dir>` 付きで立てること**（無ければ読ませるだけになる）。
 - **済んだ依頼は「人の発話 + AIの最終返答」へ畳む**（`AgentLoop._settle_history`）。依頼3つで新しく読んだ量は 376／194／599
   トークンで、ツール定義ぶんは使い回された。文脈あふれは `ProviderContextOverflow` で受け、古い依頼を半分捨ててやり直す
-  （偽プロバイダの検査のみ、実モデルでは未確認）。
+  （偽プロバイダの検査のみ、実モデルでは未確認）。最後まで進まなかった依頼（時間切れ・中断など）には返答の代わりに注記を置き、
+  実行できた呼び出しの引数と ID を残す（引数は1件 200 字、全体で約 4,000 字まで。置いた値）。
 - **`timings` は往復ぶん足して `ai_result.usage` に載り**、パネルに「読み／再利用／書き」の1行が出る。Claude は課金の単位のトークン数で、
   `input_tokens` はキャッシュの読み・書きを含まない別枠の数なので、足し算で書く:「入力(新規) N + キャッシュ読み X + キャッシュ書き Y ／ 出力 M トークン」
   （`aiResult.ts` の `usageLine`）。
 - 状態を AI へ渡す機能は、system ではなく依頼の末尾へ置く。ツールの顔ぶれと順序は会話の途中で変えない。
+
+## アプリ内AIの依頼の記録
+
+`duocad/agent/request_log.py` が、依頼1件につき1行（JSON Lines）を `ai_requests.jsonl` に足す。置き場は `--data-dir` の下の `logs/`
+（安定版は `%USERPROFILE%\mf\duocad-stable\data\logs\`）、`--models-dir` だけならその隣の `logs/`、どちらも無ければリポジトリ直下の
+`logs/`（gitignore）。書けなかったときは標準エラーへ1行出し、依頼は止めない。発話・返答・ツールの引数と結果・エラーの本文・API キーは残さない。
+
+| 欄 | 中身 |
+|---|---|
+| `time` | 走らせ始めた日時 |
+| `provider` / `model` | `anthropic` か `openai_compat` / モデル名 |
+| `status` | `AgentRun.status`（`completed` `empty_reply` `max_turns` `timeout` `cancelled` `max_tokens` `refusal` `provider_error` `context_overflow` `stopped`）。ほかに `crashed`（`run()` が例外で落ちた。`error_type` に型名）と `not_started`（キーが無い等でプロバイダを作れなかった） |
+| `turns` | モデルとの往復数（打ち切った往復も数える）。`crashed` は `null` |
+| `seconds` | 依頼の所要（ウォームアップの終わり待ちは含まない） |
+| `tools` | 実行した呼び出しの順に `{name, ok}`。失敗は `code`（エラーの封筒の種別）も。走らせなかった呼び出しと、モデルの代わりに先に呼んだ2つは載らない |
+| `usage` | 往復ぶんを足した使用量。欄はプロバイダが返す数値のまま（Claude は `input_tokens` 等、llama-server は `timings`） |
+
+数えられないもの: 時間切れ・中断・通信の失敗で切った往復は応答が返らないので `usage` に入らない（`turns` には入る。Claude の課金は
+これより多いことがある）。ウォームアップの分も入らない。`crashed` は `tools` と `usage` が空。サーバを強制終了した依頼は残らない。
+ファイルは伸び続けるので、要らなくなったら消してよい。
 
 ## 往復回数の実測（課題集）
 

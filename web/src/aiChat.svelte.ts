@@ -1,9 +1,9 @@
 /**
- * アプリ内AIエージェントとの会話の持ち主。会話の時系列はコアには無く、リロードで消える(`AiPanel.svelte` 参照)。
+ * アプリ内AIエージェントとの会話の持ち主。会話欄はこの画面のメモリで、再読込後はサーバが覚えている発話と最終返答を出し直す(`onHistory`)。
  * 打ちかけの依頼文(`draft`)もここに置く: パネルは右サイドバーごと `{#if}` で消えるので、パネルに持たせると閉じた瞬間に消える。
  */
-import { hiddenResultNotice } from './aiResult'
-import type { AiRunResult, AiStatus, AiToolCall, AiTranscriptEntry } from './session'
+import { hiddenResultNotice, needsResetMark, restoredEntries } from './aiResult'
+import type { AiHistory, AiRunResult, AiStatus, AiToolCall, AiTranscriptEntry } from './session'
 
 export interface AiChat {
   readonly status: AiStatus | null
@@ -13,6 +13,7 @@ export interface AiChat {
   onToolCall(call: AiToolCall): void
   onResult(result: AiRunResult): void
   onError(message: string): void
+  onHistory(history: AiHistory): void
   send(text: string): void
 }
 
@@ -48,8 +49,7 @@ export function createAiChat(deps: {
       status = next
       // 繋がらない理由(`ai_configure` の拒否)を黙って捨てない。
       if (next.error) deps.fail(`AI設定: ${next.error}`)
-      // 会話欄が空でも区切りを出す: 再読込の直後は欄が空でもサーバは会話を覚えているので、捨てたことが画面に出る必要がある。
-      if (next.conversationReset && transcript.at(-1)?.kind !== 'reset') push({ kind: 'reset' })
+      if (next.conversationReset && needsResetMark(transcript)) push({ kind: 'reset' })
     },
     onToolCall(call) {
       push({ kind: 'tool', call })
@@ -62,6 +62,9 @@ export function createAiChat(deps: {
       push({ kind: 'error', message })
       // 会話欄に出ているときは二重に出さない。
       if (deps.hidden()) deps.fail(`AI ${message}`)
+    },
+    onHistory(history) {
+      for (const entry of restoredEntries(transcript, history)) push(entry)
     },
     send(text) {
       push({ kind: 'user', text })

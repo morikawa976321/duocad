@@ -1,5 +1,5 @@
-/** AIパネルが `ai_result` の1件をどう文字にするか(`AiPanel.svelte`)。Svelte に依存しない純粋な部分。 */
-import type { AiRunResult, ConnectionStatus } from './session'
+/** AIパネルの会話欄に何をどう出すか(`AiPanel.svelte` / `aiChat.svelte.ts`)。Svelte に依存しない純粋な部分。 */
+import type { AiHistory, AiRunResult, AiTranscriptEntry, ConnectionStatus } from './session'
 
 /** 本文(`text`)が空のときに出す固定文。 */
 const STATUS_LABEL: Record<string, string> = {
@@ -53,6 +53,31 @@ export function toolFailureReason(result: unknown): string {
   }
   if (result === undefined || result === null) return ''
   return fold(typeof result === 'string' ? result : JSON.stringify(result), DETAIL_LIMIT)
+}
+
+/**
+ * サーバが覚えている会話(`ai_history`)のうち、会話欄へ足す行。欄が空のときだけ足す: 同じ画面の繋ぎ直しでは
+ * ツール行ごと残っているので、足すと二重になる。
+ */
+export function restoredEntries(transcript: readonly AiTranscriptEntry[], history: AiHistory): AiTranscriptEntry[] {
+  if (transcript.length > 0) return []
+  const entries: AiTranscriptEntry[] = history.requests.flatMap(({ prompt, reply, ran }): AiTranscriptEntry[] => [
+    { kind: 'user', text: prompt },
+    reply === null
+      ? {
+          kind: 'unfinished',
+          text: `この依頼は最後まで進まなかった(${ran ? `ツールは${ran}回実行した` : 'ツールは実行していない'})`,
+        }
+      : { kind: 'reply', text: reply },
+  ])
+  if (history.runningPrompt !== null) entries.push({ kind: 'user', text: history.runningPrompt })
+  return entries
+}
+
+/** 「新しい会話」の区切りを足すか。上に行が無ければ区切るものが無い(欄は繋いだ時点でサーバの記憶を出し直している)。 */
+export function needsResetMark(transcript: readonly AiTranscriptEntry[]): boolean {
+  const last = transcript.at(-1)
+  return last !== undefined && last.kind !== 'reset'
 }
 
 /** 札は数枚が重なる(`Toast.svelte`)ので、会話欄より短く切る[文字]。 */

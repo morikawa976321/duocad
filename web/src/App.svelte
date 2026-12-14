@@ -585,6 +585,7 @@
     onAiToolCall: ai.onToolCall,
     onAiResult: ai.onResult,
     onAiError: ai.onError,
+    onAiHistory: ai.onHistory,
     onFemStatus: (next) => (femStatus = next),
     onOptimizeConditions: (report) => (optimizeConditions = report),
     onOptimizeResolution: (payload) => {
