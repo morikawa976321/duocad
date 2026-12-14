@@ -400,7 +400,6 @@ Claude Code の会話ログ（`~/.claude/projects/<cwd>/*.jsonl`。往復ごと�
   打ち切られた依頼は実行したツール名だけが履歴に残るので、続きを頼んでも引数と ID は引き継がれない。
 - **MCP は選択・可視性・起動中コマンドの変化を照合しない**（照合は文書の世代だけ）: MCP で選択した後に別の操作で選び直すと、
   `fillet` は選び直した側に掛かる。
-- **ハンドラ内の TypeError のコードが違う**: MCP は `internal`、アプリ内AIは `invalid_argument`。
 
 ## MCP verb の設計原則
 

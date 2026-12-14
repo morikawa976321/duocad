@@ -660,7 +660,9 @@ class DocumentTools:
         # 起動中のコマンドが無い(`ValueError` の派生なので先に見る)。引数を直しても通らない —— 先に `begin_command`。
         if isinstance(error, NoCommand):
             return {**base, "code": "no_command", "hint": "begin_command(verb) で起動してから set_command_args / apply_command を呼ぶ"}
-        if isinstance(error, ValueError):
+        # `TypeError` はハンドラの中で引数の型が食い違った形(`positions: [null]` 等)。`internal` に落とすとモデルが
+        # 諦めるので、直せる誤りとして返す。
+        if isinstance(error, (ValueError, TypeError)):
             return {**base, "code": "invalid_argument"}
         return {**base, "code": "internal"}
 

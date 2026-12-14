@@ -558,10 +558,6 @@ class AgentLoop:
             raise error
         if error is None:
             return payload, True, seq_after
-        if isinstance(error, TypeError):
-            # ハンドラの中での引数の食い違い(必須・未知キー・型はスキーマ検査が先に `invalid_argument` の封筒にする)。
-            # `internal` に落とすとモデルが諦めるので「直せる誤り」として返す。
-            return _failure(call.name, "invalid_argument", str(error), type(error).__name__), False, seq_after
         return {"error": self.tools.error_envelope(call.name, error)}, False, seq_after
 
     def _notify(self, name: str, arguments: dict, result: Any, ok: bool) -> None:
