@@ -32,6 +32,8 @@
         {"type": "ai_tool_call", "name": str, "arguments": {...}, "result": {...}, "ok": bool}
         {"type": "ai_result", "status", "text", "detail", "turns", "tool_calls": [...], "usage": {...}}
         {"type": "ai_error", "message": str}
+        {"type": "ai_history", "requests": [{"prompt": str, "reply": str|None, "ran"?: int}], "running_prompt": str|None}
+            (接続した直後に、覚えている依頼があるときだけ送る。`reply` が null の依頼は最後まで進まなかったもので、`ran` は実行できた呼び出しの数)
         {"type": "fem_status", "device", "cupy_installed", "gpu_name", "gpu_problem", "error"?}
 
 `ai_*` はverbではない(`ai_get_status` / `ai_configure` / `ai_set_thinking` / `ai_set_api_key` / `ai_reset` / `ai_prepare` /
@@ -348,6 +350,9 @@ class Server:
         self._ai_loop: Optional[AgentLoop] = None
         self._ai_cancellation = Cancellation()
         self._ai_running = False
+        #: 実行中に繋いだ画面へ出す控え: 始めた時点で覚えていた依頼と、走っている依頼の発話(`_ai_history`)。
+        self._ai_history_at_start: list = []
+        self._ai_running_prompt: Optional[str] = None
         #: ウォームアップを始めた会話と、その終わりを待つための印(`_ai_prepare`)。
         self._ai_prepared_loop: Optional[AgentLoop] = None
         self._ai_prepare_done: Optional[threading.Event] = None
@@ -433,6 +438,10 @@ class Server:
         self.clients.add(connection)
         try:
             try:
+                # 控えは繋いだ直後に取って最初に送る。ここから後の AI の出来事はイベントで届くので、間に await を挟むと二重になる。
+                history = self._ai_history()
+                if history["requests"] or history["running_prompt"] is not None:
+                    await _send(connection, history)
                 await self._push(connection, applied=None, only=connection)
                 # 最適化が走っているかも最初に知らせる(開始・終了・中断のときにしか配らないので、再読み込みした画面は中断ボタンを失い、終わる瞬間に切れていた画面は実行中のまま固まる)。
                 await _send(connection, {"type": "optimize_status", **self._optimize_status()})
@@ -986,6 +995,17 @@ class Server:
             "thinking_choices": list(THINKING_CHOICES),
         }
 
+    def _ai_history(self) -> dict:
+        """繋いだ画面が会話欄を出し直すための `ai_history`(AIが覚えている発話と最終返答)。
+
+        実行中は始めた時点の控えと走っている依頼の発話。`AgentLoop` の履歴は実行器スレッドが書き換えているので読まない。
+        """
+        if self._ai_running:
+            requests, prompt = self._ai_history_at_start, self._ai_running_prompt
+        else:
+            requests, prompt = self._ai_loop.remembered() if self._ai_loop is not None else [], None
+        return {"type": "ai_history", "requests": requests, "running_prompt": prompt}
+
     def _ai_set_thinking(self, thinking: Any) -> dict:
         """llama-server へ送る思考の設定を差し替える。**会話は作り直さない**(`_ai_configure` と違い、次の往復から効く)。
 
@@ -1180,6 +1200,8 @@ class Server:
             await _send(connection, {"type": "ai_error", "message": str(error)})
             return
 
+        self._ai_history_at_start = loop_obj.remembered()
+        self._ai_running_prompt = prompt
         self._ai_running = True
         self._ai_cancellation.clear()
         await self._broadcast({"type": "ai_status", **self._ai_status()})
@@ -1201,12 +1223,13 @@ class Server:
             self._ai_running = False
             if not fut.cancelled():
                 error = fut.exception()
-                if error is not None:
-                    self._emit_event(
-                        {"type": "ai_error", "message": f"{type(error).__name__}: {error}"}
-                    )
-                else:
-                    self._emit_event({"type": "ai_result", **fut.result().to_dict()})
+                outcome = (
+                    {"type": "ai_error", "message": f"{type(error).__name__}: {error}"}
+                    if error is not None
+                    else {"type": "ai_result", **fut.result().to_dict()}
+                )
+                # 宛先はここで固める。配る前に繋いだ画面は、この依頼を `ai_history` で受け取っている。
+                self._spawn(self._broadcast(outcome, list(self.clients)), "イベントの配信に失敗")
             self._emit_event({"type": "ai_status", **self._ai_status()})
 
         future.add_done_callback(finished)
@@ -1527,9 +1550,9 @@ class Server:
     def _spawn_broadcast(self, payload: dict) -> None:
         self._spawn(self._broadcast(payload), "イベントの配信に失敗")
 
-    async def _broadcast(self, payload: dict) -> None:
-        """イベントを全接続へ配る(進捗・結果はどの画面から見ても同じ1つの出来事)。"""
-        for target in list(self.clients):
+    async def _broadcast(self, payload: dict, targets: Optional[list] = None) -> None:
+        """イベントを全接続へ配る(進捗・結果はどの画面から見ても同じ1つの出来事)。`targets` を渡すと、その接続だけ。"""
+        for target in list(self.clients) if targets is None else targets:
             await self._send_or_drop(target, payload)
 
     #: 同じ接続へ「送れない値があった」を知らせる最短の間隔(秒)。配信のたびに失敗するとき、知らせが画面を埋めないように。

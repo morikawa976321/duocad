@@ -508,6 +508,8 @@ three.js / Svelte / DOM の罠は [docs/WEB_PITFALLS.md](WEB_PITFALLS.md)。
 - 中断は `ai_cancel`。反映は次のチェックポイントまで遅れうる。「どこまでやったか」は `ai_result.tool_calls`
 - 会話はサーバに1つで、画面を再読込しても残る。捨てるのは `ai_reset`(AIパネルの「新しい会話」)と、設定・キーの変更(`ai_configure` / `ai_set_api_key`)。
   入力欄の `/clear` のようなスラッシュコマンドは解釈せず、そのままモデルへ送る
+- 会話欄は画面のメモリで、接続した直後に届く `ai_history`(AIが覚えている発話と最終返答。最後まで進まなかった依頼はその旨の1行)から出し直す。
+  ツール行・使用量・エラーの行は再読込で消える。足すのは会話欄が空のときだけ(繋ぎ直しでは残っている)
 
 契約は `tests/test_agent_*.py`（偽プロバイダで決定的に検査）。実機のClaudeは `tests/test_agent_claude_api.py`（課金されるので
 `DUOCAD_LIVE_CLAUDE=1` のときだけ）、llama-server は `tools/llm_probe.py` と `tools/llm_tasks.py` で測る。

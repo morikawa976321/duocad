@@ -271,3 +271,18 @@ def test_the_note_for_an_unfinished_request_is_cut_short():
 
     assert len(note) < 5000 and "x" * 500 not in note
     assert "省いた" in note, "省いた件があることを言っていない"
+
+
+def test_what_is_remembered_says_which_requests_did_not_finish():
+    """落ちたら、画面の出し直しに未完の注記(モデル向けの文)が返答として出る。後の依頼を挟むと化けるのも同じ。"""
+    provider = RecordedProvider(
+        [spoke("ボディは無い"), tool_use("describe_document", {}), ProviderError("HTTP 500"), spoke("はい")]
+    )
+    loop = AgentLoop(tools(), provider, first_look=FIRST_LOOK)
+    loop.run("調べて")
+    loop.run("作って")
+    before = loop.remembered()
+    loop.run("もう一度")
+
+    assert before == [{"prompt": "調べて", "reply": "ボディは無い"}, {"prompt": "作って", "reply": None, "ran": 1}]
+    assert loop.remembered() == before + [{"prompt": "もう一度", "reply": "はい"}]

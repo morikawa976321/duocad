@@ -212,6 +212,8 @@ class AssistantTurn:
     #: プロバイダが返した生の本文。`anthropic` はこれを**そのまま送り返す**(thinkingブロックを
     #: 壊さない)。`openai_compat` は使わず組み直す。
     raw: Any = None
+    #: 本文がモデル向けの「未完の依頼の注記」なら、実行できた呼び出しの数(`AgentLoop.remembered` は本文の代わりにこれを返す)。
+    unfinished_ran: Optional[int] = None
 
 
 @dataclass(frozen=True)

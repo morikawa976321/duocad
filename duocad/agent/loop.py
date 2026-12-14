@@ -264,6 +264,19 @@ class AgentLoop:
         """会話を捨てる(文書は触らない)。"""
         self.turns = []
 
+    def remembered(self) -> list[dict]:
+        """覚えている依頼ごとの `{prompt, reply}`。最後まで進まなかった依頼は `reply` が `None` で、実行できた呼び出しの数 `ran` を持つ。
+
+        `run()` が走っている間は呼ばない(履歴を書き換えている)。
+        """
+        settled = _settled(self.turns)
+        return [
+            {"prompt": prompt.text, "reply": reply.text}
+            if reply.unfinished_ran is None
+            else {"prompt": prompt.text, "reply": None, "ran": reply.unfinished_ran}
+            for prompt, reply in zip(settled[::2], settled[1::2])
+        ]
+
     def prepare(self) -> dict:
         """system + tools を先に読ませておく(会話には何も足さない)。
 
@@ -497,22 +510,8 @@ class AgentLoop:
         return seq_after
 
     def _settle_history(self) -> None:
-        """済んだ依頼を「人の発話 + AIの最終返答」の2つへ畳む(ツールの往復は捨てる)。
-
-        ツールの結果は量の大半を占め、文書が変わると古い(残すとモデルが今は無い状態を信じる)。人の発話は残す(「反対側も同じように」は
-        前の依頼を指す)。
-        最後まで進まなかった依頼には返答の代わりに注記を置く(発話が2つ続く履歴を作らない。役割の交互を要求するチャットテンプレートがある)。
-        注記は実行できた呼び出しの引数と ID を持つ(畳むと消えるので、無いと続きの依頼が寸法と対象を引き継げない)。
-        """
-        settled: list[Turn] = []
-        for request in _requests(self.turns):
-            if not isinstance(request[0], UserTurn):
-                continue
-            last = request[-1]
-            answered = isinstance(last, AssistantTurn) and not last.tool_calls and last.text
-            settled.append(request[0])
-            settled.append(AssistantTurn(text=last.text if answered else _unfinished_note(request)))
-        self.turns = settled
+        """済んだ依頼を「人の発話 + AIの最終返答」の2つへ畳む(`_settled`)。"""
+        self.turns = _settled(self.turns)
 
     def _drop_oldest_half(self) -> bool:
         """済んだ依頼の古い側半分を捨てる。捨てるものが無ければ `False`。
@@ -633,19 +632,48 @@ def _requests(turns: Sequence[Turn]) -> list[list[Turn]]:
     return requests
 
 
-def _unfinished_note(request: Sequence[Turn]) -> str:
-    """最後まで進まなかった依頼の代わりに残す注記: 実行できた呼び出しの引数と ID。上限を超えたら古い呼び出しから省く。"""
+def _settled(turns: Sequence[Turn]) -> list[Turn]:
+    """依頼ごとに「人の発話 + AIの最終返答」の2つへ畳んだ履歴。
+
+    ツールの結果は量の大半を占め、文書が変わると古い(残すとモデルが今は無い状態を信じる)。人の発話は残す(「反対側も同じように」は
+    前の依頼を指す)。
+    最後まで進まなかった依頼には返答の代わりに注記を置く(発話が2つ続く履歴を作らない。役割の交互を要求するチャットテンプレートがある)。
+    注記は実行できた呼び出しの引数と ID を持つ(畳むと消えるので、無いと続きの依頼が寸法と対象を引き継げない)。
+    """
+    settled: list[Turn] = []
+    for request in _requests(turns):
+        if not isinstance(request[0], UserTurn):
+            continue
+        last = request[-1]
+        answered = isinstance(last, AssistantTurn) and not last.tool_calls and last.text
+        settled.append(request[0])
+        settled.append(
+            AssistantTurn(text=last.text, unfinished_ran=last.unfinished_ran)
+            if answered
+            else AssistantTurn(text=_unfinished_note(request), unfinished_ran=len(_ran_calls(request)))
+        )
+    return settled
+
+
+def _ran_calls(request: Sequence[Turn]) -> list[tuple[ToolResult, dict]]:
+    """依頼の中でモデルが呼んで成功した呼び出しの `(結果, 引数)`。"""
     arguments: dict = {}
-    lines: list[str] = []
+    ran: list[tuple[ToolResult, dict]] = []
     for turn in request:
         if isinstance(turn, AssistantTurn):
             arguments = {call.id: call.arguments for call in turn.tool_calls}
         elif isinstance(turn, ToolResultTurn):
-            lines.extend(
-                _ran_line(result, arguments.get(result.call_id, {}))
+            ran.extend(
+                (result, arguments.get(result.call_id, {}))
                 for result in turn.results
                 if result.ok and not result.call_id.startswith(FIRST_LOOK_ID)
             )
+    return ran
+
+
+def _unfinished_note(request: Sequence[Turn]) -> str:
+    """最後まで進まなかった依頼の代わりに残す注記: 実行できた呼び出しの引数と ID。上限を超えたら古い呼び出しから省く。"""
+    lines = [_ran_line(result, arguments) for result, arguments in _ran_calls(request)]
     if not lines:
         return "(この依頼は最後まで進まなかった。ツールは実行していない)"
     size, first = 0, len(lines)
