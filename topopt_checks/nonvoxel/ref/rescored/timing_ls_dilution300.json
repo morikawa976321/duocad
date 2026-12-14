@@ -1,0 +1,27 @@
+{
+  "case": "dilution300",
+  "valid": false,
+  "reasons": [
+    "sf_fine_below_target",
+    "width"
+  ],
+  "volume_mm3": 15063.610040107511,
+  "triangles": 27988,
+  "cavities": 0,
+  "outside_design_space_cells": 0,
+  "safety_factor": 2.0622828179076467,
+  "top_area_mpa": 19.395981798744387,
+  "peak_mpa": 23.851916280941627,
+  "spacing_mm": 0.6666666666666666,
+  "sf_tilt15_worst": 1.2990227192462374,
+  "min_width_requested_mm": 4.0,
+  "min_width_mm": 2.0,
+  "width_status": "thin",
+  "thin_points": 4,
+  "medial_points": 4107,
+  "neck_suspects": 0,
+  "referee_seconds": 23.0,
+  "safety_factor_fine": 1.9316780931671074,
+  "spacing_fine_mm": 0.5,
+  "keepout_mm3": 0.0
+}

@@ -1,0 +1,150 @@
+{
+ "case": "dilution120",
+ "volume_mm3": null,
+ "volume_before_remesh_mm3": null,
+ "internal_face_points": 0,
+ "levels": [
+  {
+   "tetgen": "pq2.0a3.18198Q",
+   "h0": 3.0,
+   "surface_triangles": 37768,
+   "mesh_seconds": 1.7,
+   "extra_points": 0,
+   "tets": 159173,
+   "dof": 817251,
+   "top4_junction_share": 0.03299977511776374,
+   "fixed_nodes": 4926,
+   "load_nodes": 1097,
+   "residual": 8.423150571955669e-10,
+   "sigma4_mpa": 20.002333099915244,
+   "sigma1_mpa": 22.2886595519649,
+   "max_mpa": 48.99808761707828,
+   "max_at": [
+    19.14,
+    8.55,
+    12.17
+   ],
+   "sf": 1.999766717222077,
+   "top4_centroid": [
+    32.73,
+    12.73,
+    16.13
+   ],
+   "top4_spread_mm": 27.26586947902538,
+   "top4_triangles": 184,
+   "top4_mean_tri_area": 0.021765931009378032,
+   "member_area_mm2": 3614.225178435746,
+   "tip_compliance": 135.73960609317413,
+   "seconds": 104.8,
+   "peak_mb": 3608,
+   "sigma4_pm_mpa": 13.903380003598222,
+   "sf_pm": 2.8769982543559856,
+   "pm_max_at": [
+    19.13,
+    8.73,
+    12.17
+   ],
+   "sigma4_hotspot_mpa": 17.34037519033295,
+   "sigma4_depth025_mpa": 15.162774071037402,
+   "hotspot_unlocated": 325,
+   "sf_hotspot": 2.3067551630774124,
+   "spacing": 3.0
+  },
+  {
+   "tetgen": "pq2.0a3.18198Q",
+   "h0": 3.0,
+   "surface_triangles": 38042,
+   "mesh_seconds": 1.6,
+   "extra_points": 2776,
+   "tets": 169504,
+   "dof": 859110,
+   "top4_junction_share": 0.04074782142469414,
+   "fixed_nodes": 4892,
+   "load_nodes": 1098,
+   "residual": 7.957784455700909e-10,
+   "sigma4_mpa": 19.901211907932215,
+   "sigma1_mpa": 22.209682773564502,
+   "max_mpa": 49.05334135299744,
+   "max_at": [
+    19.14,
+    8.55,
+    12.17
+   ],
+   "sf": 2.0099278468592567,
+   "top4_centroid": [
+    32.57,
+    12.69,
+    16.07
+   ],
+   "top4_spread_mm": 27.386433640641588,
+   "top4_triangles": 190,
+   "top4_mean_tri_area": 0.021248220006647948,
+   "member_area_mm2": 3614.3145583147248,
+   "tip_compliance": 136.09024285130062,
+   "seconds": 91.1,
+   "peak_mb": 3775,
+   "sigma4_pm_mpa": 14.035489233976053,
+   "sf_pm": 2.8499184697581486,
+   "pm_max_at": [
+    19.13,
+    8.73,
+    12.17
+   ],
+   "sigma4_hotspot_mpa": 17.42061488233112,
+   "sigma4_depth025_mpa": 15.203458644676822,
+   "hotspot_unlocated": 307,
+   "sf_hotspot": 2.296130203794933,
+   "spacing": 1.0
+  },
+  {
+   "tetgen": "pq2.0a3.18198Q",
+   "h0": 3.0,
+   "surface_triangles": 46456,
+   "mesh_seconds": 1.7,
+   "extra_points": 9382,
+   "tets": 220018,
+   "dof": 1084500,
+   "top4_junction_share": 0.05166894509320932,
+   "fixed_nodes": 4761,
+   "load_nodes": 1134,
+   "residual": 7.800266388880167e-10,
+   "sigma4_mpa": 19.87758064121075,
+   "sigma1_mpa": 22.26437511735251,
+   "max_mpa": 49.661586920461666,
+   "max_at": [
+    19.14,
+    8.55,
+    12.17
+   ],
+   "sf": 2.0123173298600987,
+   "top4_centroid": [
+    30.86,
+    12.69,
+    15.82
+   ],
+   "top4_spread_mm": 12.982745421346598,
+   "top4_triangles": 213,
+   "top4_mean_tri_area": 0.018882659411902487,
+   "member_area_mm2": 3613.564225145783,
+   "tip_compliance": 135.95758732459464,
+   "seconds": 120.4,
+   "peak_mb": 4669,
+   "sigma4_pm_mpa": 13.8940521837206,
+   "sf_pm": 2.8789297370616795,
+   "pm_max_at": [
+    20.1,
+    10.75,
+    12.45
+   ],
+   "sigma4_hotspot_mpa": 17.416858931292538,
+   "sigma4_depth025_mpa": 15.238108515559194,
+   "hotspot_unlocated": 305,
+   "sf_hotspot": 2.2966253649866086,
+   "spacing": 0.5
+  }
+ ],
+ "sf": 2.0123173298600987,
+ "sigma4_mpa": 19.87758064121075,
+ "sigma4_change_last": -0.0011874285260008444,
+ "mesh": "rounded/levelset2_dilution120_r05k.npz"
+}

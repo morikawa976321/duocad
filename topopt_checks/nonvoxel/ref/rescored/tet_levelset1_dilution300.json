@@ -1,0 +1,88 @@
+{
+ "case": "dilution300",
+ "volume_mm3": null,
+ "internal_face_points": 0,
+ "levels": [
+  {
+   "tetgen": "pYa3.18198Q",
+   "h0": 3.0,
+   "surface_triangles": 32352,
+   "mesh_seconds": 3.7,
+   "extra_points": 0,
+   "tets": 120837,
+   "dof": 575172,
+   "top4_junction_share": 0.9985878654467142,
+   "fixed_nodes": 2128,
+   "load_nodes": 76,
+   "residual": 7.722604515128195e-07,
+   "sigma4_mpa": 40.8988324966403,
+   "sigma1_mpa": 50.448454849525426,
+   "max_mpa": 113.45736250836175,
+   "max_at": [
+    37.64,
+    15.89,
+    6.11
+   ],
+   "sf": 0.9780230279992922,
+   "top4_centroid": [
+    32.2,
+    14.53,
+    8.51
+   ],
+   "top4_spread_mm": 20.907381916650305,
+   "top4_triangles": 33,
+   "top4_mean_tri_area": 0.1230666283441886,
+   "member_area_mm2": 4768.7038557829055,
+   "tip_compliance": 486.2174106365186,
+   "seconds": 35.5,
+   "peak_mb": 5284,
+   "sigma4_hotspot_mpa": 41.24007772441939,
+   "sigma4_depth025_mpa": 39.38742768885353,
+   "hotspot_unlocated": 18,
+   "sf_hotspot": 0.9699302767393887,
+   "spacing": 3.0
+  },
+  {
+   "tetgen": "pYa3.18198Q",
+   "h0": 3.0,
+   "surface_triangles": 33560,
+   "mesh_seconds": 4.8,
+   "extra_points": 1484,
+   "tets": 128691,
+   "dof": 609459,
+   "top4_junction_share": 0.9985441245155413,
+   "fixed_nodes": 2311,
+   "load_nodes": 75,
+   "residual": 4.1002227202235595e-07,
+   "sigma4_mpa": 43.216304109358035,
+   "sigma1_mpa": 54.03587746402504,
+   "max_mpa": 84.3452547204391,
+   "max_at": [
+    45.0,
+    16.11,
+    6.33
+   ],
+   "sf": 0.9255766041163714,
+   "top4_centroid": [
+    21.07,
+    13.06,
+    10.86
+   ],
+   "top4_spread_mm": 29.812741430451858,
+   "top4_triangles": 84,
+   "top4_mean_tri_area": 0.047971746426938834,
+   "member_area_mm2": 4768.6207900720165,
+   "tip_compliance": 486.20694192654025,
+   "seconds": 39.2,
+   "peak_mb": 6018,
+   "sigma4_hotspot_mpa": 42.389597831240515,
+   "sigma4_depth025_mpa": 39.898370321799426,
+   "hotspot_unlocated": 50,
+   "sf_hotspot": 0.9436277305400756,
+   "spacing": 1.0
+  }
+ ],
+ "sf": 0.9255766041163714,
+ "sigma4_mpa": 43.216304109358035,
+ "sigma4_change_last": 0.05666351509931489
+}

@@ -1,0 +1,9 @@
+# 走らせると出来るもの。生データは再実行で作り直す
+*.npz
+*.npy
+*.stl
+*.log
+*.jsonl
+logs/
+*_out*/
+ref/rebuild_r2/

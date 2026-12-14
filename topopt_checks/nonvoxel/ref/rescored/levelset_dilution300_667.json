@@ -1,0 +1,20 @@
+{
+ "case": "dilution300",
+ "valid": true,
+ "reasons": [],
+ "volume_mm3": 15342.251049730641,
+ "triangles": 32352,
+ "cavities": 0,
+ "outside_design_space_cells": 0,
+ "safety_factor": 2.007331693139185,
+ "top_area_mpa": 19.926950855563696,
+ "peak_mpa": 26.265800643680855,
+ "sf_tilt15_worst": 1.3453036427925495,
+ "min_width_requested_mm": 4.0,
+ "min_width_mm": 4.038870416178545,
+ "width_status": "pass",
+ "thin_points": 0,
+ "medial_points": 3261,
+ "neck_suspects": 0,
+ "referee_seconds": 33.5
+}
