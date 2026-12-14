@@ -96,7 +96,7 @@ def resolve_targets(document: Document) -> Targets:
     visible = [body.id for body in candidates if body.visible]
     hidden = len(candidates) - len(visible)
     owners: List[str] = []
-    for item in selection.get_selection(document).items:
+    for item in selection.selected_items(document):
         owner = item.get("body")
         if owner is not None and owner in visible and owner not in owners:
             owners.append(owner)

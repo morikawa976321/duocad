@@ -38,9 +38,11 @@ class ToolsOnLoop:
         # `descriptors()` と同じく静的な引き当てなので投げ返さない。
         return self._tools.descriptor(name)
 
-    def call(self, name: str, arguments: dict, expected_generation: Optional[int] = None) -> dict:
-        # 世代の照合も実行と同じ1回の投げ返しに入れる(`DocumentTools.call` の docstring)。
-        return self._run_on_loop(self._tools.call, name, arguments, expected_generation)
+    def call(
+        self, name: str, arguments: dict, expected_generation: Optional[int] = None, seen_selection: Any = None
+    ) -> dict:
+        # 世代と選択の照合も実行と同じ1回の投げ返しに入れる(`DocumentTools.call` の docstring)。
+        return self._run_on_loop(self._tools.call, name, arguments, expected_generation, seen_selection)
 
     def call_and_seq(self, name: str, arguments: dict, expected_seq: Any = None) -> tuple:
         # 実行と直後の版の読み取りを1回の投げ返しで行う。別々だと間に人の操作が割り込み、その変更が

@@ -31,18 +31,16 @@ def test_degenerate_edges_remain_indexed_and_are_marked_in_delivery_and_measurem
         assert polyline["degenerate"] is expected
         if expected:
             degenerate.append(edge["index"])
-            session.modify_selection(add=[{"body": "body", "kind": "edge", "index": edge["index"]}], remove=[])
+            call(server, "set_selection", {"refs": [{"body": "body", "kind": "edge", "index": edge["index"]}]})
             item = call(server, "measure")["items"][0]
             assert item["degenerate"] is True
             assert item["length"] == pytest.approx(0.0, abs=1e-12)
             assert "radius" not in item
-            session.clear_selection()
         elif edge["kind"] == "circle":
-            session.modify_selection(add=[{"body": "body", "kind": "edge", "index": edge["index"]}], remove=[])
+            call(server, "set_selection", {"refs": [{"body": "body", "kind": "edge", "index": edge["index"]}]})
             item = call(server, "measure")["items"][0]
             assert item["degenerate"] is False
             assert item["radius"] == pytest.approx(10.0)
-            session.clear_selection()
     assert degenerate
 
 

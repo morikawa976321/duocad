@@ -35,6 +35,8 @@ from __future__ import annotations
 import json
 import math
 import numbers
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, NoReturn, Optional, Sequence
 
@@ -77,6 +79,47 @@ class SelectionAmbiguous(ValueError):
     def __init__(self, message: str, kind: str) -> None:
         super().__init__(message)
         self.kind = kind
+
+
+class SelectionChanged(ValueError):
+    """操作者が最後に見た(作った)ものと違う選択を使おうとした(`require_seen`)。"""
+
+
+class SeenSelection:
+    """操作者が最後に見た(作った)選択の指紋。`None` はまだ見ていない(照合しない)。持ち主は MCP サーバ。"""
+
+    def __init__(self) -> None:
+        self.fingerprint: Optional[str] = None
+
+
+#: 照合中の `SeenSelection`(`checking` の間だけ立つ)。**スレッドごと**で、呼び出しの中で同期に走る読み取りにだけ効く
+#: (後からイベントループで走る配信には持ち越さない)。
+_checking = threading.local()
+
+
+def current_seen() -> Optional[SeenSelection]:
+    return getattr(_checking, "seen", None)
+
+
+@contextmanager
+def checking(seen: SeenSelection):
+    """この間の「選択を対象に取る読み取り」を `seen` と照合する。"""
+    previous = current_seen()
+    _checking.seen = seen
+    try:
+        yield
+    finally:
+        _checking.seen = previous
+
+
+def require_seen(doc: Document) -> None:
+    """選択を対象に取る口が通る照合。`checking` の外(画面・アプリ内AI)では何もしない。"""
+    seen = current_seen()
+    if seen is not None and seen.fingerprint is not None and fingerprint(doc) != seen.fingerprint:
+        raise SelectionChanged(
+            "選択が、このクライアントが最後に見た(作った)ものから変わっている(人が画面で選び直した可能性がある)。"
+            "選択を使う操作は実行しなかった。get_selection で今の選択を確かめてから続けること。"
+        )
 
 
 SHAPE_KINDS = ("face", "edge", "vertex")
@@ -200,6 +243,7 @@ def modify_selection(
     重複は `ref_key` の集合引きで落とす(総当たりだと画面全体のドラッグ(実測2835面)で約0.8秒)。
     不正な参照は落ちて、選択を変更しない。
     """
+    require_seen(doc)
     add_list = expand_grouped_refs(add)
     remove_list = expand_grouped_refs(remove)
     # 全参照を検査してから書き換える(途中で落ちると選択が壊れる)。`bodies`/`counts` は add/remove で共有する。
@@ -240,6 +284,7 @@ def toggle_selection(doc: Document, refs: Iterable[dict]) -> Selection:
     - 足す側(選択に無い参照)は `modify_selection` の `add` と同じ門を通る。外す側(選択に入っている参照)は通さない
       (隠したボディの面も外せる)。並びの規則・失敗の契約は `modify_selection` と同じ。
     """
+    require_seen(doc)
     ref_list = expand_grouped_refs(refs)
     for ref in ref_list:
         _check_form(ref)
@@ -408,7 +453,9 @@ def selected_items(doc: Document, kind: Optional[str] = None) -> List[dict]:
     """選択の項目を返す。`kind` を指定するとその種別だけに絞る。
 
     `kind` は `SELECTABLE_KINDS`。未知の名前は ValueError(綴り間違いが「0件」になると verb が黙って何もしない)。
+    **選択を対象に取る側はここ(か `require_*`)を通る**。`get_selection` を直に読むと照合(`require_seen`)が抜ける。
     """
+    require_seen(doc)
     selection = get_selection(doc)
     if kind is not None and kind not in SELECTABLE_KINDS:
         raise ValueError(f"unknown selectable kind: {kind!r}")

@@ -375,12 +375,12 @@ def measure_selection(session: Any) -> dict:
     `between`(`between()`)と `between_error`(測れない理由。測れたなら None)と `between_error_items`
     (測れない項目の `items` での添字。測れたなら空)が加わる。
     """
-    current = selection.get_selection(session.document)
+    refs = selection.selected_items(session.document)
     items: list[dict] = []
     measurables: list[Union[Measurable, str]] = []
     total_area = 0.0
     total_length = 0.0
-    for ref in current.items:
+    for ref in refs:
         kind = selection.ref_kind(ref)
         item, measurable = _measure_item(session, ref, kind)
         items.append(item)
