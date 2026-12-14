@@ -13,6 +13,7 @@ from duocad.agent.providers import (
     ANTHROPIC_API_KEY_ENV,
     ANTHROPIC_MAX_TOKENS,
     DEFAULT_ANTHROPIC_MODEL,
+    UserTurn,
     load_api_key,
     save_api_key,
 )
@@ -118,6 +119,44 @@ def test_ai_configure_is_rejected_while_running(box_session: Session):
     assert "error" in status
     assert server._ai_model is None, "実行中なのにモデルが変わっている"
     assert server._ai_base_url is None, "実行中なのにエンドポイントが変わっている"
+
+
+def test_ai_reset_drops_what_the_ai_remembers(monkeypatch, box_session: Session):
+    """落ちたら、「新しい会話」を押してもAIが前の依頼を覚えている(または画面の会話欄が区切られない)。"""
+    provider = RecordedProvider([spoke("一つ目の返答"), spoke("二つ目の返答")])
+    monkeypatch.setattr("duocad.server.build_provider", lambda *a, **k: provider)
+
+    async def scenario():
+        server = build_server(box_session, asyncio.get_running_loop())
+        connection = FakeConnection()
+        server.clients.add(connection)
+        await server._dispatch(connection, json.dumps({"cmd": "ai_send", "message": "一つ目の依頼"}))
+        await _settle(server)
+        await server._dispatch(connection, json.dumps({"cmd": "ai_reset"}))
+        reset_status = connection.of_type("ai_status")[-1]
+        await server._dispatch(connection, json.dumps({"cmd": "ai_send", "message": "二つ目の依頼"}))
+        await _settle(server)
+        return reset_status
+
+    reset_status = asyncio.run(scenario())
+    assert reset_status["conversation_reset"] is True
+    asked = [turn.text for turn in provider.requests[-1]["turns"] if isinstance(turn, UserTurn)]
+    assert asked == ["二つ目の依頼"]
+
+
+def test_ai_reset_is_rejected_while_running(box_session: Session):
+    """落ちたら、応答中のリセットが通り、中断ボタンが効かなくなる(`_ai_configure` と同じ理由)。"""
+
+    async def scenario():
+        server = build_server(box_session, asyncio.get_running_loop())
+        server._ai_running = True
+        cancellation = server._ai_cancellation
+        status = server._ai_reset()
+        return status, server._ai_cancellation is cancellation, cancellation.cancelled
+
+    status, kept, cancelled = asyncio.run(scenario())
+    assert "error" in status and "conversation_reset" not in status
+    assert kept and not cancelled
 
 
 def test_only_a_change_that_drops_the_conversation_says_so(box_session: Session):

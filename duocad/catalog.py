@@ -2580,6 +2580,14 @@ COMMANDS: tuple[Command, ...] = (
         changes_document=False,
     ),
     Command(
+        name="ai_reset",
+        category="protocol",
+        ws="special",
+        mcp=False,
+        changes_document=False,
+        note="AIの会話を捨てる(文書は触らない)。`conversation_reset` 付きの `ai_status` を全接続へ配る",
+    ),
+    Command(
         name="ai_prepare",
         category="protocol",
         ws="special",

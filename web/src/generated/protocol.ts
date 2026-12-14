@@ -86,6 +86,7 @@ export const COMMAND_CATEGORY = {
   ai_configure: 'protocol',
   ai_set_thinking: 'protocol',
   ai_set_api_key: 'protocol',
+  ai_reset: 'protocol',
   ai_prepare: 'protocol',
   ai_send: 'protocol',
   ai_cancel: 'protocol',
@@ -187,6 +188,7 @@ export const COMMAND_PARAMS: Record<CommandName, readonly string[]> = {
   ai_configure: ['provider', 'model', 'base_url'],
   ai_set_thinking: ['thinking'],
   ai_set_api_key: ['key'],
+  ai_reset: [],
   ai_prepare: [],
   ai_send: ['message'],
   ai_cancel: [],
@@ -286,6 +288,7 @@ export interface CommandArguments {
   ai_configure: { provider: string; model?: string; base_url?: string }
   ai_set_thinking: { thinking: string }
   ai_set_api_key: { key: string | null }
+  ai_reset: Record<string, never>
   ai_prepare: Record<string, never>
   ai_send: { message: string }
   ai_cancel: Record<string, never>

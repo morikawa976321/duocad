@@ -495,13 +495,15 @@ three.js / Svelte / DOM の罠は [docs/WEB_PITFALLS.md](WEB_PITFALLS.md)。
 - **llama-server へは思考の設定とサンプリングを送る**（AIパネルの見出しで 思考なし / low / high / xhigh、既定 low。Qwen4-35B-A3B の chat template が受ける値で、medium などは HTTP 500 になる。`THINKING_PAYLOAD`）。打ち切りは `AI_LIMITS` の `openai_compat`（60往復・16,384トークン・2時間）。根拠は [docs/LOCAL_LLM_QWEN38.md](LOCAL_LLM_QWEN38.md)
 - 依存は増やしていない（公式SDKを入れず標準ライブラリで素のHTTP）
 
-**WebSocketへの配線**: `duocad/net/ws.py` の `ai_get_status` / `ai_configure` / `ai_set_thinking` / `ai_set_api_key` / `ai_prepare` / `ai_send` / `ai_cancel`。
+**WebSocketへの配線**: `duocad/net/ws.py` の `ai_get_status` / `ai_configure` / `ai_set_thinking` / `ai_set_api_key` / `ai_reset` / `ai_prepare` / `ai_send` / `ai_cancel`。
 
 - **`ai_*` はverbではない**（操作ログに載らずundoの単位でもない）ので、`catalog.COMMANDS` には `category="protocol"`・`ws="special"`・`mcp=False` で宣言する（ソケットが受け取る名前を宣言で尽くすため）が、verb にも MCPツールにもしない。
   `tests/test_ui_command_wiring.py::test_ai_commands_are_declared_but_are_neither_tools_nor_verbs` が固定する
 - **`ai_send` はモデルへのHTTPを待たずに返る**（`run_in_executor`）。進捗 `ai_tool_call` と最終 `ai_result` は別イベント
 - **`Session` に触るのはイベントループのスレッドだけ** —— `ToolsOnLoop`(`duocad/net/tools_on_loop.py`)が `.call()` 等をイベントループへ投げ返す
 - 中断は `ai_cancel`。反映は次のチェックポイントまで遅れうる。「どこまでやったか」は `ai_result.tool_calls`
+- 会話はサーバに1つで、画面を再読込しても残る。捨てるのは `ai_reset`(AIパネルの「新しい会話」)と、設定・キーの変更(`ai_configure` / `ai_set_api_key`)。
+  入力欄の `/clear` のようなスラッシュコマンドは解釈せず、そのままモデルへ送る
 
 契約は `tests/test_agent_*.py`（偽プロバイダで決定的に検査）。実機のClaudeは `tests/test_agent_claude_api.py`（課金されるので
 `DUOCAD_LIVE_CLAUDE=1` のときだけ）、llama-server は `tools/llm_probe.py` と `tools/llm_tasks.py` で測る。
