@@ -16,9 +16,9 @@
    * 作成日時を持たない既存ファイルは「—」(docs/UI.md)。
    *
    * 複製・削除(issue #17)はディスク上のファイルの整理で、いま編集している文書は変わらない。複製先は行の直下の欄に `<元の名前>-copy` を
-   * 先埋めして Enter で確定(既にあればサーバが拒否)。削除は2段階(「削除」→ 行の直下に「本当に削除」。モーダルは出さない):
-   * 「開くのに確認を挟まない」の根拠は「消えるのは未保存の編集だけ」で、ディスクの保存済みファイルには当たらない(本人判断 2026-09-16)。
-   * 編集中のファイルも削除でき、消すと文書は閉じてトップ画面へ戻る(`Session.delete_document`)ので確認の文言でそれを言う。
+   * 先埋めして Enter で確定(既にあればサーバが拒否)。削除は `models/.trash/` への移動(`Session.delete_document`)で、
+   * 画面から戻す口は無いので2段階で聞く(「削除」→ 行の直下に「本当に削除」。モーダルは出さない)。
+   * 編集中のファイルも削除でき、文書は閉じてトップ画面へ戻るので確認の文言でそれを言う。
    *
    * 一覧の下は書き出し(STEP・STL)だけ。文書を変えない(操作ログに載らず undo の対象でもない)ので、ここでよい。
    * STEP/SVG 読み込みは文書を変えるverbなのでここには無い(`commands/files.ts` の `IMPORT_STEP`、`commands/sketch.ts` の `IMPORT_SVG`)。
@@ -393,8 +393,8 @@
           <button
             class="row-action"
             onclick={() => startDelete(file.name)}
-            title="ディスクから削除"
-            aria-label="{file.name} をディスクから削除"
+            title="ゴミ箱へ移す"
+            aria-label="{file.name} をゴミ箱へ移す"
           >
             <svg class="row-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path
@@ -410,15 +410,15 @@
       </div>
       {#if deletingName === file.name}
         <div class="new-row confirm-row">
-          <!-- 幅240pxの行に収まる長さにする(長いと末尾が切れて「戻せない」が読めない)。 -->
-          <span class="confirm-text" title={file.name === currentName ? '開いている文書。削除すると閉じて戻せない' : undefined}>
-            {file.name === currentName ? '閉じて削除' : '削除は戻せない'}
+          <!-- 幅240pxの行に収まる長さにする(長いと末尾が切れて読めない)。 -->
+          <span class="confirm-text" title={file.name === currentName ? '開いている文書。閉じてゴミ箱へ移す' : undefined}>
+            {file.name === currentName ? '閉じて削除' : 'ゴミ箱へ移す'}
           </span>
           <button
             class="files-delete-confirm"
             onclick={confirmDelete}
             onkeydown={onConfirmKey}
-            title="ディスクから削除(戻せない)"
+            title="models/.trash へ移す(画面からは戻せない)"
           >
             本当に削除
           </button>

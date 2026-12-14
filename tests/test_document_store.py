@@ -92,7 +92,7 @@ def test_copy_refuses_an_existing_target_and_refreshes_only_the_copys_created_ti
     with pytest.raises(ValueError, match="b.json は既にある"):
         store.copy_document_file(source, target)
     assert target.read_bytes() == before
-    store.delete_document_file(target)
+    store.trash_document_file(target)
     reply = store.copy_document_file(source, target)
     assert reply == {"action": "copy", "path": str(target), "name": "b.json", "source": "a.json"}
     assert store.read_document_file(source)["created"] == 1.0
@@ -112,7 +112,7 @@ def test_missing_documents_report_the_operation(store, operation, message):
         elif operation == "copy":
             store.copy_document_file(absent, store.resolve_writable_name("b.json"))
         else:
-            store.delete_document_file(absent)
+            store.trash_document_file(absent)
 
 
 def test_export_paths_stay_in_the_export_directory_and_reject_a_document_hard_link(store):
