@@ -445,8 +445,8 @@ class AgentLoop:
                 results.extend(
                     self._unrun_results(
                         reply.tool_calls[stale_at:],
-                        "文書または選択が変わった(起動中のコマンドや引数の変更を含む)ため実行しなかった"
-                        f"(seq {expected_seq!r} -> {stale_seq!r})。"
+                        # 版は載せない: 選択の指紋は全項目の JSON で、大きい選択では1件が1万字を超える。
+                        "文書または選択が変わった(起動中のコマンドや引数の変更を含む)ため実行しなかった。"
                         "describe_document / get_selection / get_command で最新の状態を確認し、"
                         "選択をやり直してから再試行すること。",
                     )
