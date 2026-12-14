@@ -572,7 +572,7 @@ export interface AiStatus {
   /** llama-server へ送る思考の設定(Claude には送らない)。 */
   thinking: AiThinking
   thinkingChoices: AiThinking[]
-  /** サーバがこの変更で会話を捨てた(設定の適用・キーの保存と削除。`Server._reset_ai_conversation`)。 */
+  /** サーバがこの変更で会話を捨てた(「新しい会話」・設定の適用・キーの保存と削除。`Server._reset_ai_conversation`)。 */
   conversationReset: boolean
   /** `ai_configure` / `ai_set_thinking` を拒否したときだけ入る(例: 実行中/未知のプロバイダ)。 */
   error?: string
@@ -1115,6 +1115,8 @@ export interface Session {
   aiSetThinking(thinking: AiThinking): void
   /** ClaudeのAPIキーを書く(`null` なら消す)。返事は `ai_status`(値は載らない)。書くと Claude に切り替わる。 */
   aiSetApiKey(key: string | null): void
+  /** AIの会話を捨てる(文書は触らない)。返事は全接続への `ai_status`(`conversationReset`)。応答中は断られる。 */
+  aiReset(): void
   /** ツール定義を先に読ませておく(返事は無い。1つの会話につき1回だけ効く)。 */
   aiPrepare(): void
   /** 1つの発話でエージェントを起こす。**待たずに返る** —— 進捗は `onAiToolCall`、
@@ -1732,6 +1734,9 @@ export function createSession(hooks: SessionHooks): Session {
     },
     aiSetApiKey(key) {
       send({ cmd: 'ai_set_api_key', key })
+    },
+    aiReset() {
+      send({ cmd: 'ai_reset' })
     },
     aiPrepare() {
       send({ cmd: 'ai_prepare' })

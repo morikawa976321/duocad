@@ -69,18 +69,6 @@ def test_a_memory_bomb_is_stopped_by_the_memory_limit(code):
     assert outcome.kind in ("memory", "died") and outcome.line in (1, None)
 
 
-def test_a_check_before_a_tool_call_stops_the_whole_script():
-    seen = []
-
-    def check(name, kwargs):
-        seen.append(name)
-        return "止めた" if kwargs.get("x") == 3 else None
-
-    outcome = run("for i in range(10):\n    echo(x=i)", check=check)
-    assert outcome.kind == "guard" and outcome.guard == "止めた"
-    assert outcome.calls == {"echo": 3}  # 止めた呼び出しは数えない(走っていない)
-
-
 def test_the_child_process_is_gone_after_the_run(monkeypatch):
     """落ちたら、子が残って実行のたびに増える。"""
     started = []

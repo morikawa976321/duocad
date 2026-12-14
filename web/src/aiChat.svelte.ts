@@ -48,8 +48,8 @@ export function createAiChat(deps: {
       status = next
       // 繋がらない理由(`ai_configure` の拒否)を黙って捨てない。
       if (next.error) deps.fail(`AI設定: ${next.error}`)
-      const last = transcript.at(-1)
-      if (next.conversationReset && last !== undefined && last.kind !== 'reset') push({ kind: 'reset' })
+      // 会話欄が空でも区切りを出す: 再読込の直後は欄が空でもサーバは会話を覚えているので、捨てたことが画面に出る必要がある。
+      if (next.conversationReset && transcript.at(-1)?.kind !== 'reset') push({ kind: 'reset' })
     },
     onToolCall(call) {
       push({ kind: 'tool', call })

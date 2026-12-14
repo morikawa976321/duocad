@@ -98,8 +98,8 @@ def test_the_mcp_tool_table_matches_the_tools_that_are_actually_published():
     )
 
 
-def _error_codes_from_source() -> set[str]:
-    """`duocad/mcp_server.py` が実際に返しうる `code` の語彙をソースから読む。"""
+def _loop_failure_codes() -> set[str]:
+    """`duocad/agent/loop.py` が `_failure` で作る `code`。"""
     codes = set()
     loop_tree = ast.parse((REPO_ROOT / "duocad" / "agent" / "loop.py").read_text(encoding="utf-8"))
     for node in ast.walk(loop_tree):
@@ -109,6 +109,12 @@ def _error_codes_from_source() -> set[str]:
             and len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
         ):
             codes.add(node.args[1].value)
+    return codes
+
+
+def _error_codes_from_source() -> set[str]:
+    """`duocad/mcp_server.py` とアプリ内AIのループが返しうる `code` の語彙をソースから読む。"""
+    codes = _loop_failure_codes()
     tree = ast.parse(MCP_SERVER_PY.read_text(encoding="utf-8"))
     envelope = next(
         node for node in ast.walk(tree)
@@ -145,9 +151,11 @@ def test_the_error_vocabulary_is_readable_from_the_source():
     """先に**走査そのものが効いている**ことを見る(0件なら下の検査は常に緑になる)。"""
     codes = _error_codes_from_source()
     assert len(codes) >= 6, f"error_envelope の語彙を読めていない: {sorted(codes)}"
-    assert "internal" in codes and "invalid_predicate" in codes and "dimension_not_given" in codes, (
-        f"3経路(封筒のリテラル・ToolError・ループの _failure)のどれかが読めていない: {sorted(codes)}"
+    assert "internal" in codes and "invalid_predicate" in codes and "script_error" in codes, (
+        f"封筒のリテラルか ToolError が読めていない: {sorted(codes)}"
     )
+    # ループの語は他の経路と重なるので、合わせた集合では走査が空でも気づけない
+    assert _loop_failure_codes(), "ループの _failure が読めていない"
 
 
 def test_the_vocabulary_accepted_by_call_error_matches_the_source():

@@ -971,8 +971,7 @@ OCCT が輪になった丸めを外せるようになる、または丸めを1�
    ここで本書の合成形状の判定表と同じ数値を再現できることを確かめる。
 3. **verb** `duocad/verbs/delete_faces.py` / `offset_faces.py`(`shell_body.py` と同じ形: 純関数・`_do_*`・`register_verb(do=, undo=undo_shape)`・`@entry`)、
    `duocad/verbs/__init__.py` の import と `__all__`。**受入テストの `pytestmark` を消す**(32件が本物の検査になる)。
-4. **公開面**: catalog に `Command`(category `feature`、`resets_selection=True`、`previewable=True`、`session` は Session のメソッド名、`offset_faces` の `distance` は
-   `dimension=True`。説明文は「いつ使うか」)、MCP.md「公開ツール」の表(`tests/test_doc_code_agreement.py`)、`python tools/generate_protocol_ts.py`、
+4. **公開面**: catalog に `Command`(category `feature`、`resets_selection=True`、`previewable=True`、`session` は Session のメソッド名、説明文は「いつ使うか」)、MCP.md「公開ツール」の表(`tests/test_doc_code_agreement.py`)、`python tools/generate_protocol_ts.py`、
    `tests/test_protocol.py` の `_runner`、`docs/contracts/verbs.md` の節、docs/CAD_LIBRARY_PITFALLS.md に罠の索引(本書「OCCT の罠」を指す)。
    引っかかる契約テスト: `test_mcp_verbs`(登録と catalog の一致・引数と入口の一致)、`test_doc_code_agreement`、`test_protocol`、`test_ui_command_wiring`、`test_boundaries`。
 5. **画面**: カード a(「削除する」の呼び分け)・d(押し出しへの統合か別コマンド)・e(「中止」)・b(連なりの選択の補助)。`web/src/commands/features.ts` の

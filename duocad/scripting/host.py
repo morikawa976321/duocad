@@ -35,7 +35,7 @@ class CallFailed(Exception):
 
 @dataclass
 class Outcome:
-    """スクリプト1回の結果。`kind`: done / error / timeout / memory / guard / died。"""
+    """スクリプト1回の結果。`kind`: done / error / timeout / memory / died。"""
 
     kind: str
     value: Any = None
@@ -44,8 +44,6 @@ class Outcome:
     line: Optional[int] = None
     #: 呼んだツールの名前 -> 回数(失敗した呼び出しも数える)。
     calls: dict = field(default_factory=dict)
-    #: `kind == "guard"` のとき、検査が止めた理由。
-    guard: str = ""
 
 
 def _interpreter() -> str:
@@ -169,14 +167,12 @@ def run(
     tools: dict[str, list[str]],
     call: Callable[[str, dict], Any],
     *,
-    check: Optional[Callable[[str, dict], Optional[str]]] = None,
     seconds: float = EXECUTION_SECONDS,
     megabytes: int = MEMORY_MB,
     ticks: int = MAX_TICKS,
 ) -> Outcome:
     """スクリプトを子で走らせる。`tools` は呼べるツール(名前 -> 引数名の順)、`call` はその実行(失敗は例外。文言を子へ返したいときは `CallFailed`)。
 
-    `check(名前, 引数)` はツールを呼ぶ**前**に呼ばれ、文字列を返すとスクリプト全体をそこで止める(`kind="guard"`)。
     **期限は呼び出しの途中では切れない**: `call` が返らない間は親が塞がっている(文書の変更は1つずつしか走らせられない)。返ったあとに期限を見る。
     """
     started = time.monotonic()
@@ -204,10 +200,6 @@ def run(
             name, kwargs = message["call"], message["kwargs"]
             if time.monotonic() > deadline:
                 outcome.kind, outcome.message = "timeout", f"実行が {seconds:g} 秒を超えたので止めた"
-                return outcome
-            stop = check(name, kwargs) if check is not None and name in tools else None
-            if stop:
-                outcome.kind, outcome.guard = "guard", stop
                 return outcome
             outcome.calls[name] = outcome.calls.get(name, 0) + 1
             outgoing.put(_reply(call, tools, name, kwargs))
