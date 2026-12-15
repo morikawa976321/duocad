@@ -1,0 +1,605 @@
+{
+ "case": "path600",
+ "iters": 35,
+ "step": 0.3,
+ "h": 0.5,
+ "sf_goal": 2.05,
+ "best_it": 4,
+ "history": [
+  {
+   "it": 0,
+   "volume": 10835.178185916897,
+   "sf": 3.116733173849857,
+   "sf_nominal": 3.116733173849857,
+   "sf_tilt": null,
+   "sigma_ref": 15.609756097560979,
+   "factor": 3,
+   "peak_pos": [
+    47.7,
+    4.0,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 15.7
+  },
+  {
+   "it": 1,
+   "volume": 10040.303310240895,
+   "sf": 2.812761625975033,
+   "sf_nominal": 2.812761625975033,
+   "sf_tilt": null,
+   "sigma_ref": 16.702439024390248,
+   "factor": 3,
+   "peak_pos": [
+    55.0,
+    16.0,
+    15.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 31.7
+  },
+  {
+   "it": 2,
+   "volume": 9526.86429312317,
+   "sf": 2.6716987471220874,
+   "sf_nominal": 2.6716987471220874,
+   "sf_tilt": null,
+   "sigma_ref": 17.871609756097566,
+   "factor": 3,
+   "peak_pos": [
+    55.7,
+    15.3,
+    14.3
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 47.9
+  },
+  {
+   "it": 3,
+   "volume": 9079.22488795151,
+   "sf": 2.419942637604999,
+   "sf_nominal": 2.419942637604999,
+   "sf_tilt": null,
+   "sigma_ref": 19.122622439024397,
+   "factor": 3,
+   "peak_pos": [
+    49.0,
+    4.7,
+    27.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 65.1
+  },
+  {
+   "it": 4,
+   "volume": 8714.393719870326,
+   "sf": 2.1940910073957443,
+   "sf_nominal": 2.1940910073957443,
+   "sf_tilt": null,
+   "sigma_ref": 20.09846146391107,
+   "factor": 3,
+   "peak_pos": [
+    48.0,
+    5.0,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 80.7
+  },
+  {
+   "it": 5,
+   "volume": 8502.236584827178,
+   "sf": 2.003147977530894,
+   "sf_nominal": 2.003147977530894,
+   "sf_tilt": null,
+   "sigma_ref": 20.51223797552335,
+   "factor": 3,
+   "peak_pos": [
+    21.7,
+    11.3,
+    17.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 95.2
+  },
+  {
+   "it": 6,
+   "volume": 8421.555768476608,
+   "sf": 1.6928966969482933,
+   "sf_nominal": 1.6928966969482933,
+   "sf_tilt": null,
+   "sigma_ref": 20.370458204449964,
+   "factor": 3,
+   "peak_pos": [
+    49.7,
+    5.3,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 114.4
+  },
+  {
+   "it": 7,
+   "volume": 8394.115340759905,
+   "sf": 1.6432532392380612,
+   "sf_nominal": 1.6432532392380612,
+   "sf_tilt": null,
+   "sigma_ref": 19.233741590906217,
+   "factor": 3,
+   "peak_pos": [
+    49.7,
+    5.3,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 130.2
+  },
+  {
+   "it": 8,
+   "volume": 8386.017390834317,
+   "sf": 1.6675719986585147,
+   "sf_nominal": 1.6675719986585147,
+   "sf_tilt": null,
+   "sigma_ref": 17.99902448336001,
+   "factor": 3,
+   "peak_pos": [
+    51.3,
+    6.3,
+    15.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 144.6
+  },
+  {
+   "it": 9,
+   "volume": 8381.418844295777,
+   "sf": 1.6912545778586054,
+   "sf_nominal": 1.6912545778586054,
+   "sf_tilt": null,
+   "sigma_ref": 16.917967549214076,
+   "factor": 3,
+   "peak_pos": [
+    52.3,
+    6.0,
+    15.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 164.2
+  },
+  {
+   "it": 10,
+   "volume": 8404.85481412045,
+   "sf": 1.6709174758511267,
+   "sf_nominal": 1.6709174758511267,
+   "sf_tilt": null,
+   "sigma_ref": 15.969257536391973,
+   "factor": 3,
+   "peak_pos": [
+    49.7,
+    14.0,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 179.5
+  },
+  {
+   "it": 11,
+   "volume": 8434.562614518232,
+   "sf": 1.744537336724932,
+   "sf_nominal": 1.744537336724932,
+   "sf_tilt": null,
+   "sigma_ref": 15.019140045674392,
+   "factor": 3,
+   "peak_pos": [
+    54.7,
+    14.3,
+    13.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 196.1
+  },
+  {
+   "it": 12,
+   "volume": 8463.423443911226,
+   "sf": 1.692118947742745,
+   "sf_nominal": 1.692118947742745,
+   "sf_tilt": null,
+   "sigma_ref": 14.309451571450237,
+   "factor": 3,
+   "peak_pos": [
+    55.7,
+    14.7,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 214.3
+  },
+  {
+   "it": 13,
+   "volume": 8519.03954226557,
+   "sf": 1.7364831917966608,
+   "sf_nominal": 1.7364831917966608,
+   "sf_tilt": null,
+   "sigma_ref": 13.509090074182566,
+   "factor": 3,
+   "peak_pos": [
+    53.7,
+    6.0,
+    12.3
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 231.9
+  },
+  {
+   "it": 14,
+   "volume": 8574.111664121885,
+   "sf": 1.8323306471427758,
+   "sf_nominal": 1.8323306471427758,
+   "sf_tilt": null,
+   "sigma_ref": 12.85289957666709,
+   "factor": 3,
+   "peak_pos": [
+    52.3,
+    6.0,
+    13.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 248.7
+  },
+  {
+   "it": 15,
+   "volume": 8622.743208067493,
+   "sf": 1.8850081722859058,
+   "sf_nominal": 1.8850081722859058,
+   "sf_tilt": null,
+   "sigma_ref": 12.427280746147467,
+   "factor": 3,
+   "peak_pos": [
+    55.3,
+    14.3,
+    12.3
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 267.6
+  },
+  {
+   "it": 16,
+   "volume": 8700.6447389328,
+   "sf": 1.904206737263769,
+   "sf_nominal": 1.904206737263769,
+   "sf_tilt": null,
+   "sigma_ref": 12.118362026100165,
+   "factor": 3,
+   "peak_pos": [
+    51.3,
+    5.7,
+    14.3
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 284.6
+  },
+  {
+   "it": 17,
+   "volume": 8766.818783138295,
+   "sf": 2.067131550328129,
+   "sf_nominal": 2.067131550328129,
+   "sf_tilt": null,
+   "sigma_ref": 11.853101229738588,
+   "factor": 3,
+   "peak_pos": [
+    52.0,
+    5.7,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 301.6
+  },
+  {
+   "it": 18,
+   "volume": 8817.562068664636,
+   "sf": 2.0187719765471166,
+   "sf_nominal": 2.0187719765471166,
+   "sf_tilt": null,
+   "sigma_ref": 11.882731111879796,
+   "factor": 3,
+   "peak_pos": [
+    49.7,
+    13.7,
+    28.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 323.1
+  },
+  {
+   "it": 19,
+   "volume": 8817.487536842827,
+   "sf": 2.053698984056091,
+   "sf_nominal": 2.053698984056091,
+   "sf_tilt": null,
+   "sigma_ref": 11.82813551883243,
+   "factor": 3,
+   "peak_pos": [
+    52.3,
+    4.7,
+    11.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 340.1
+  },
+  {
+   "it": 20,
+   "volume": 8820.183187276827,
+   "sf": 1.9912608234932718,
+   "sf_nominal": 1.9912608234932718,
+   "sf_tilt": null,
+   "sigma_ref": 11.834534223514211,
+   "factor": 3,
+   "peak_pos": [
+    54.3,
+    16.0,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 357.1
+  },
+  {
+   "it": 21,
+   "volume": 8825.749501095672,
+   "sf": 2.067350075812846,
+   "sf_nominal": 2.067350075812846,
+   "sf_tilt": null,
+   "sigma_ref": 11.731767739289369,
+   "factor": 3,
+   "peak_pos": [
+    49.0,
+    14.0,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 376.8
+  },
+  {
+   "it": 22,
+   "volume": 8723.737575135634,
+   "sf": 2.0780100355980466,
+   "sf_nominal": 2.0780100355980466,
+   "sf_tilt": null,
+   "sigma_ref": 11.761467298253061,
+   "factor": 3,
+   "peak_pos": [
+    52.3,
+    4.0,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 393.8
+  },
+  {
+   "it": 23,
+   "volume": 8733.957831192427,
+   "sf": 2.012878475849006,
+   "sf_nominal": 2.012878475849006,
+   "sf_tilt": null,
+   "sigma_ref": 11.809449116825112,
+   "factor": 3,
+   "peak_pos": [
+    49.0,
+    14.7,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 410.5
+  },
+  {
+   "it": 24,
+   "volume": 8740.448836095478,
+   "sf": 2.1311079988890027,
+   "sf_nominal": 2.1311079988890027,
+   "sf_tilt": null,
+   "sigma_ref": 11.744884431288728,
+   "factor": 3,
+   "peak_pos": [
+    49.0,
+    14.7,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 431.2
+  },
+  {
+   "it": 25,
+   "volume": 8765.063452740935,
+   "sf": 2.1764144882055927,
+   "sf_nominal": 2.1764144882055927,
+   "sf_tilt": null,
+   "sigma_ref": 11.882401617014425,
+   "factor": 3,
+   "peak_pos": [
+    48.7,
+    15.0,
+    27.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 447.9
+  },
+  {
+   "it": 26,
+   "volume": 8850.67370045219,
+   "sf": 2.224510715107094,
+   "sf_nominal": 2.224510715107094,
+   "sf_tilt": null,
+   "sigma_ref": 12.097637064937624,
+   "factor": 3,
+   "peak_pos": [
+    53.3,
+    16.3,
+    11.7
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 462.8
+  },
+  {
+   "it": 27,
+   "volume": 8911.427062775843,
+   "sf": 2.0215486785422008,
+   "sf_nominal": 2.0215486785422008,
+   "sf_tilt": null,
+   "sigma_ref": 12.397803355046845,
+   "factor": 3,
+   "peak_pos": [
+    49.0,
+    15.0,
+    28.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 483.1
+  },
+  {
+   "it": 28,
+   "volume": 8920.137406481765,
+   "sf": 2.151442455893432,
+   "sf_nominal": 2.151442455893432,
+   "sf_tilt": null,
+   "sigma_ref": 12.345931026542537,
+   "factor": 3,
+   "peak_pos": [
+    54.7,
+    3.7,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 499.2
+  },
+  {
+   "it": 29,
+   "volume": 8931.611087616218,
+   "sf": 2.0824846751023895,
+   "sf_nominal": 2.0824846751023895,
+   "sf_tilt": null,
+   "sigma_ref": 12.526121167996411,
+   "factor": 3,
+   "peak_pos": [
+    49.0,
+    15.0,
+    28.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 518.1
+  },
+  {
+   "it": 30,
+   "volume": 8940.535378179518,
+   "sf": 2.123391618845719,
+   "sf_nominal": 2.123391618845719,
+   "sf_tilt": null,
+   "sigma_ref": 12.585341205174503,
+   "factor": 3,
+   "peak_pos": [
+    50.7,
+    4.3,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 538.5
+  },
+  {
+   "it": 31,
+   "volume": 8961.166738673472,
+   "sf": 2.1586390842844367,
+   "sf_nominal": 2.1586390842844367,
+   "sf_tilt": null,
+   "sigma_ref": 12.718850591049534,
+   "factor": 3,
+   "peak_pos": [
+    52.7,
+    16.3,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 555.5
+  },
+  {
+   "it": 32,
+   "volume": 8981.610543546909,
+   "sf": 2.097591082423123,
+   "sf_nominal": 2.097591082423123,
+   "sf_tilt": null,
+   "sigma_ref": 12.91741814507099,
+   "factor": 3,
+   "peak_pos": [
+    50.7,
+    4.3,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 571.2
+  },
+  {
+   "it": 33,
+   "volume": 8995.422179726427,
+   "sf": 2.1359061700713102,
+   "sf_nominal": 2.1359061700713102,
+   "sf_tilt": null,
+   "sigma_ref": 13.006660615297298,
+   "factor": 3,
+   "peak_pos": [
+    52.7,
+    16.3,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 592.4
+  },
+  {
+   "it": 34,
+   "volume": 8944.020050141815,
+   "sf": 2.0826237872231754,
+   "sf_nominal": 2.0826237872231754,
+   "sf_tilt": null,
+   "sigma_ref": 13.16783272894251,
+   "factor": 3,
+   "peak_pos": [
+    52.7,
+    16.3,
+    11.0
+   ],
+   "mesh_failed": [],
+   "cavities": 0,
+   "seconds": 608.9
+  }
+ ]
+}

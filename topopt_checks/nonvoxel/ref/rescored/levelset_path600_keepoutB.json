@@ -1,0 +1,9 @@
+{
+ "case": "path600",
+ "valid": false,
+ "reasons": [
+  "error:ValueError: 最終メッシュが成果物の条件(接続6項目・単一ソリッド・float32・自己交差)に不合格: ['single_solid'], solids=2, cavities=0, topology={'triangles': 14440, 'vertices': 7224, 'boundary_edges': 0, 'nonmanifold_edges': 0, 'inconsistent_edges': 0, 'nonmanifold_vertices': 0, 'degenerate_triangles': 0, 'duplicate_triangles': 0"
+ ],
+ "referee_seconds": 2.6,
+ "removed_mm3": null
+}

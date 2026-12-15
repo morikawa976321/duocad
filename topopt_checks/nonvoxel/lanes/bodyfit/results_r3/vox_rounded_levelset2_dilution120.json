@@ -1,0 +1,13 @@
+{
+  "case": "dilution120",
+  "valid": false,
+  "reasons": [
+    "error:ValueError: 平滑化後の表面が集合演算の入力条件(開口・不正な接続・向き・自己交差)に不合格: ['self_intersections'], topology={'triangles': 37768, 'vertices': 18884, 'boundary_edges': 0, 'nonmanifold_edges': 0, 'inconsistent_edges': 0, 'nonmanifold_vertices': 0, 'degenerate_triangles': 0, 'duplicate_triangles': 0, 'boundary_componen",
+    "sf_fine_below_target",
+    "width"
+  ],
+  "referee_seconds": 1.7,
+  "safety_factor_fine": null,
+  "spacing_fine_mm": null,
+  "keepout_mm3": 0.0
+}

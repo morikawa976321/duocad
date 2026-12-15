@@ -1,0 +1,82 @@
+# 非ボクセル形状最適化の試作と検算（2026-12-14）
+
+「ボクセルの材料削除」以外の方式で形状最適化を作れるかを、方式ごとに別の担当（Claude Opus 5.5）が並行して試作した記録。
+結果と判断は [docs/TOPOPT_SDF_REMODEL.md](../../docs/TOPOPT_SDF_REMODEL.md) にある（事前の調査が8節、試作の結果と四面体での検算が9節）。
+
+製品のコードではなく、pytest はここを走らせない。
+
+## 結論
+
+体積 mm³（小さいほど軽い）。今の方式（除外つき）と同じ合否を通った形の中で一番軽いもの。
+
+| 条件 | 今の方式 | 試作で一番軽い合格 |
+|---|---|---|
+| `dilution 120N` | 15,091 | 10,624（レベルセット1回目） |
+| `dilution 300N` | 19,524 | 18,423（レベルセット2回目） |
+| `path 600N` | 10,403 | 10,365（レベルセット1回目） |
+| `path 3000N` | 解なし | 合格なし |
+| 実機モデル 90N | 142,418 | 合格なし（今の方式も最小幅は不合格） |
+
+- 軽くなるのはレベルセットの `dilution` だけで、幅は設定しだい（`dilution 120N` は条件ごとに手を入れると −30%、全条件を同じ設定にすると −12%）。
+- ボクセルの安全率と、体に合わせた四面体の網目で解いた表面の値の差は1割ほど（9.6 節）。
+
+## 方式ごとのコードと報告
+
+| フォルダ | 方式 | 報告 | 追加で要る部品 |
+|---|---|---|---|
+| `lanes/levelset/` | 境界をレベルセットで持つ（解析は格子）。`ls/` が2回目、`ls_round1/` が1回目 | [1回目](lanes/levelset/REPORT.md)・[2回目](lanes/levelset/REPORT2.md) | pypardiso、pyamg |
+| `lanes/neural/` | ニューラルネットの陰関数 | [REPORT](lanes/neural/REPORT.md) | torch、pypardiso |
+| `lanes/designer/` | LLM が設計者として CAD コードを直し続ける | [REPORT](lanes/designer/REPORT.md) | なし |
+| `lanes/groundstructure/` | 骨組み配置（LP）→肉付け→境界の仕上げ | [1回目](lanes/groundstructure/REPORT.md)・[2回目](lanes/groundstructure/REPORT2.md) | なし |
+| `lanes/surface/` | 表面を成長・削り（生物成長法） | [REPORT](lanes/surface/REPORT.md) | なし |
+| `lanes/components/` | 棒の位置と太さを変数にする | [REPORT](lanes/components/REPORT.md) | なし |
+| `lanes/cadparam/` | CAD の寸法を CMA-ES で最適化 | [REPORT](lanes/cadparam/REPORT.md) | cma、matplotlib |
+| `lanes/tetdensity/` | 四面体の密度法（解析もボクセルを使わない） | [REPORT](lanes/tetdensity/REPORT.md) | tetgen、pypardiso、pyamg |
+| `lanes/bodyfit/` | 完成形を2次四面体で解き直す検算 | [REPORT2](lanes/bodyfit/REPORT2.md) | tetgen、pytetwild、pyvista、pymeshlab、fast-simplification、pypardiso、pyamg |
+
+- 報告は担当が書いたまま。担当の結論を親が採らなかった所は 9 節に書いてある。
+- `lanes/bodyfit/REPORT2.md` の3・4章の四面体の値は誤りを含む（同じ報告の 9-1 節）。使える値は `results_r3/`。
+- **tetgen は AGPL、pymeshlab は GPL。** 製品に持ち込まない。
+
+## 共通の道具
+
+| 場所 | 中身 |
+|---|---|
+| `ref/score.py` | 1回目の採点（製品の `finalize` → `final_check`） |
+| `ref/score2.py` | 2回目の採点（除外・0.5 mm 格子・最小幅・実機モデルを追加） |
+| `ref/keepout.py` | ボルト穴・座面・固定端面の向こうの除外 |
+| `ref/*_check.py`、`ref/peak_compare.py` | 細かい格子・すき間・連結成分・コンプライアンスの確かめ |
+| `ref/baseline*/`、`ref/rescored/` | 今の方式の基準値と、各提出物の採点結果（JSON） |
+| `briefs/`、`shared/` | 担当に渡した指示と、担当どうしの共有メモ |
+| `run.py`、`progress.py`、`audit.py` | 担当を API キーの課金で並列に走らせ、進みと操作を確かめる |
+
+## 走らせ方
+
+リポジトリの根から、`duocad` と `bench_common` を読めるようにして走らせる。
+
+```powershell
+$env:PYTHONPATH = "$PWD;$PWD\topopt_checks\sdf_remodel"
+```
+
+採点（追加の部品なし）:
+
+```powershell
+.\.venv\Scripts\python.exe topopt_checks\nonvoxel\ref\score2.py dilution120 <形.npz>
+```
+
+レベルセット2回目（pypardiso と pyamg を足した venv で、約2分）:
+
+```powershell
+python topopt_checks\nonvoxel\lanes\levelset\ls\run2.py dilution120 --out <形.npz>
+```
+
+1回目の `dilution 120N`（10,624 mm³）は `lanes\levelset\ls_round1\lsopt.py dilution120` で作り直せる（約7分。形は `lanes\levelset\ls_out\` に出る）。
+
+## 残していないもの・作り直せないもの
+
+- **形のデータ（`.npz`）・ログ・会話記録は入れていない。** 形はコードを走らせて作り直す。
+- 1回目の `path 600N`（10,365）と `dilution 300N`（15,342）は、担当が途中でコードを直したので同じ形にならない（9.4 節）。
+- `.sh` と一部の探り用スクリプトは、担当の作業用 clone（`lanes/<名前>/` に `.venv` がある形）を前提にした当時の記録。
+- 文章と JSON の中の `<lab>` は作業フォルダ、`<mf>` はその親を指す。
+- コードは `d9768125` の `duocad` に対して書いた。今後の `duocad` の変更で動かなくなりうる。
+- `run.py` を使うには `claude` CLI と、API キー1行のファイルを指す環境変数 `NONVOXEL_KEY_FILE` が要る。**実費がかかる。**

@@ -1,0 +1,24 @@
+{
+ "case": "path600",
+ "valid": false,
+ "reasons": [
+  "sf_below_target"
+ ],
+ "volume_mm3": 8465.634938959343,
+ "triangles": 9248,
+ "cavities": 0,
+ "outside_design_space_cells": 0,
+ "safety_factor": 0.44010637849356066,
+ "top_area_mpa": 90.88711719406551,
+ "peak_mpa": 103.17410359596583,
+ "spacing_mm": 0.6666666666666666,
+ "sf_tilt15_worst": 0.2941084721212586,
+ "min_width_requested_mm": 6.0,
+ "min_width_mm": 1.5,
+ "width_status": "thin",
+ "thin_points": 102,
+ "medial_points": 596,
+ "neck_suspects": 0,
+ "referee_seconds": 20.1,
+ "removed_mm3": 285.65866099191044
+}

@@ -1,0 +1,23 @@
+{
+  "case": "hanger90",
+  "valid": true,
+  "reasons": [],
+  "volume_mm3": 142417.65589170106,
+  "triangles": 57588,
+  "cavities": 0,
+  "outside_design_space_cells": 0,
+  "safety_factor": 2.7770351352350295,
+  "top_area_mpa": 13.414010689294711,
+  "peak_mpa": 14.343940365475735,
+  "spacing_mm": 0.7937683456712906,
+  "sf_tilt15_worst": 1.4227741082653909,
+  "min_width_requested_mm": 11.9,
+  "min_width_mm": 2.842016569556252,
+  "width_status": "thin",
+  "thin_points": 2292,
+  "medial_points": 3210,
+  "neck_suspects": 0,
+  "referee_seconds": 1480.9,
+  "search_seconds": 2033.3,
+  "evaluations": 27
+}
