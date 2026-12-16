@@ -1,0 +1,28 @@
+# dev2: slp の安定化(総数の上限 cap・有限差分から決めた a,b・歩ごとの当てはめ・信頼領域・0.667 mm の較正)。探索段だけ
+dev2_shift_path600 path600 --update quant --shift 0.5 0.5 0.5 --search-only
+dev2_v1_path600 path600 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --search-only
+dev2_v1_dilution120 dilution120 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --search-only
+dev2_v2_path600 path600 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --search-only
+dev2_v2_dilution120 dilution120 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --search-only
+dev2_v3_path600 path600 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --calib-its 8 14 20 --search-only
+dev2_v3_dilution120 dilution120 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --calib-its 8 14 20 --search-only
+dev2_v4_path600 path600 --update slp --slp-cap 0.06 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --relax 0.6 --search-only
+dev2_v4_dilution120 dilution120 --update slp --slp-cap 0.06 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --relax 0.6 --search-only
+dev2_v5_path600 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --search-only
+dev2_v5_dilution120 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --search-only
+dev2_v6_path600 path600 --update slp --slp-cap 0.03 --slp-a 2.4 --slp-b 0.15 --slp-fit --search-only
+dev2_v6_dilution120 dilution120 --update slp --slp-cap 0.03 --slp-a 2.4 --slp-b 0.15 --slp-fit --search-only
+dev2_q3_path600 path600 --update quant --iters3 6 --search-only
+dev2_q3_dilution120 dilution120 --update quant --iters3 6 --search-only
+dev2_s3_path600 path600 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --iters3 6 --search-only
+dev2_s3_dilution120 dilution120 --update slp --slp-cap 0.10 --slp-a 2.4 --slp-b 0.15 --slp-fit --slp-tr --iters3 6 --search-only
+dev2_v7_path600 path600 --update slp --slp-cap 0.05 --slp-a 1 --slp-b 1 --slp-fit --slp-tr --search-only
+dev2_v7_dilution120 dilution120 --update slp --slp-cap 0.05 --slp-a 1 --slp-b 1 --slp-fit --slp-tr --search-only
+dev2_v8_path600 path600 --update slp --slp-cap 0.03 --slp-a 1 --slp-b 1 --slp-fit --slp-tr --relax 0.6 --search-only
+dev2_v8_dilution120 dilution120 --update slp --slp-cap 0.03 --slp-a 1 --slp-b 1 --slp-fit --slp-tr --relax 0.6 --search-only
+dev2_v9_path600 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --relax 0.5 --search-only
+dev2_v9_dilution120 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --relax 0.5 --search-only
+dev2_v10_path600 path600 --update slp --slp-a 1 --slp-b 1 --slp-fit --relax 0.5 --search-only
+dev2_v10_dilution120 dilution120 --update slp --slp-a 1 --slp-b 1 --slp-fit --relax 0.5 --search-only
+dev2_v11_path600 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --relax 0.5 --goalx 0.95 --search-only
+dev2_v11_dilution120 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --relax 0.5 --goalx 0.95 --search-only

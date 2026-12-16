@@ -1,0 +1,10 @@
+# path600 と dilution300 でも「T を上げるだけ」と円錐を比べる点と、path600 のばらつき(stf 2.2 / 2.6)
+peel path600 --alpha 0 --target 2.5 --tag p_path600_a0_t2.5 --noscore2
+peel path600 --alpha 0 --target 3.0 --tag p_path600_a0_t3 --noscore2
+peel path600 --alpha 0 --stf 2.2 --tag p_path600_a0_t2_stf2.2 --noscore2
+peel path600 --alpha 0 --stf 2.6 --tag p_path600_a0_t2_stf2.6 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.5 --stf 2.2 --tag p_path600_a10_t1.5_stf2.2 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.5 --stf 2.6 --tag p_path600_a10_t1.5_stf2.6 --noscore2
+peel dilution300 --alpha 0 --target 2.5 --tag p_dilution300_a0_t2.5 --noscore2
+peel dilution300 --alpha 10 --solver pardiso --target 1.5 --tag p_dilution300_a10_t1.5 --noscore2
+peel dilution300 --alpha 0 --target 3.0 --tag p_dilution300_a0_t3 --noscore2

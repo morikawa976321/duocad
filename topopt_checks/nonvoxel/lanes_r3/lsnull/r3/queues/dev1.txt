@@ -1,0 +1,5 @@
+# 開発: 探索段だけ(仕上げ・採点なし)。slp が目標に収束するか、予測と実測が合うかを見る
+dev_slp_path600 path600 --update slp --search-only
+dev_quant_path600 path600 --update quant --search-only
+dev_slp_dilution120 dilution120 --update slp --search-only
+dev_quant_dilution120 dilution120 --update quant --search-only

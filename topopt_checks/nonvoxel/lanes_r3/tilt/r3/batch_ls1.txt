@@ -1,0 +1,35 @@
+# レベルセット 2 回目(円錐入り)と、削る順位の変え方(円錐の平均エネルギー)。目標安全率 2.0、探索の円錐は 5° 刻みのリング x 8 方位
+ls dilution120 --alpha 15 --tag ls_dilution120_a15_t2
+ls dilution120 --alpha 0 --tag ls_dilution120_a0_t2
+peel dilution120 --alpha 15 --solver pardiso --energy mean --tag p_dilution120_a15_t2_emean --noscore2
+peel dilution120 --alpha 10 --solver pardiso --energy mean --tag p_dilution120_a10_t2_emean --noscore2
+ls dilution120 --alpha 10 --tag ls_dilution120_a10_t2
+ls dilution120 --alpha 5 --tag ls_dilution120_a5_t2
+ls path600 --alpha 15 --tag ls_path600_a15_t2
+ls path600 --alpha 0 --tag ls_path600_a0_t2
+ls path600 --alpha 10 --tag ls_path600_a10_t2
+ls path600 --alpha 5 --tag ls_path600_a5_t2
+peel dilution120 --alpha 15 --solver pardiso --energy max --tag p_dilution120_a15_t2_emax --noscore2
+# 2 本目の消費者: tilt-m1 が前から食べるので、その後ろの群(目標 1.5/1.2 の dilution120、path600 の代わり・曲線)を食べる。claim で重ならない
+peel dilution120 --alpha 15 --solver pardiso --target 1.5 --tag p_dilution120_a15_t1.5 --noscore2
+peel dilution120 --alpha 0 --target 1.5 --tag p_dilution120_a0_t1.5 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --target 1.5 --tag p_dilution120_a10_t1.5 --noscore2
+peel dilution120 --alpha 5 --solver pardiso --target 1.5 --tag p_dilution120_a5_t1.5 --noscore2
+peel dilution120 --alpha 15 --solver pardiso --target 1.2 --tag p_dilution120_a15_t1.2 --noscore2
+peel dilution120 --alpha 0 --target 1.2 --tag p_dilution120_a0_t1.2 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --target 1.2 --tag p_dilution120_a10_t1.2 --noscore2
+peel dilution120 --alpha 5 --solver pardiso --target 1.2 --tag p_dilution120_a5_t1.2 --noscore2
+peel path600 --alpha 0 --target 4.0 --tag s_path600_a_t4 --noscore2
+peel path600 --alpha 0 --target 6.0 --tag s_path600_a_t6 --noscore2
+peel path600 --alpha 0 --lateral x:0.268 --tag s_path600_b_x --noscore2
+peel path600 --alpha 0 --lateral x:0.268 y:0.268 --tag s_path600_b_xy --noscore2
+peel path600 --alpha 0 --min-width 8 --tag s_path600_c_w8 --noscore2
+peel path600 --alpha 0 --min-width 10 --tag s_path600_c_w10 --noscore2
+peel path600 --alpha 15 --solver pardiso --target 1.5 --tag p_path600_a15_t1.5 --noscore2
+peel path600 --alpha 0 --target 1.5 --tag p_path600_a0_t1.5 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.5 --tag p_path600_a10_t1.5 --noscore2
+peel path600 --alpha 5 --solver pardiso --target 1.5 --tag p_path600_a5_t1.5 --noscore2
+peel path600 --alpha 15 --solver pardiso --target 1.2 --tag p_path600_a15_t1.2 --noscore2
+peel path600 --alpha 0 --target 1.2 --tag p_path600_a0_t1.2 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.2 --tag p_path600_a10_t1.2 --noscore2
+peel path600 --alpha 5 --solver pardiso --target 1.2 --tag p_path600_a5_t1.2 --noscore2

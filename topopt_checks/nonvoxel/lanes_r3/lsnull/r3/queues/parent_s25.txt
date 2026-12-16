@@ -1,0 +1,3 @@
+pq3s25_dilution120 dilution120 --update quant --iters3 6 --shift 0.25 0.25 0.25
+pq3s25_path600 path600 --update quant --iters3 6 --shift 0.25 0.25 0.25
+pq3s25_dilution300 dilution300 --update quant --iters3 6 --shift 0.25 0.25 0.25

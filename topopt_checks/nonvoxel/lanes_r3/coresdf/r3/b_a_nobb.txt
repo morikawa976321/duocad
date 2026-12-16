@@ -1,0 +1,3 @@
+a-nobb dilution120 --module sdf_v2 --opt backbone_on=false
+a-nobb dilution300 --module sdf_v2 --opt backbone_on=false
+a-nobb path600 --module sdf_v2 --opt backbone_on=false

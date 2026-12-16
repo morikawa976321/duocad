@@ -1,0 +1,6 @@
+peel path600 --alpha 15 --solver pardiso --tag p_path600_a15_t2
+peel dilution300 --alpha 15 --solver pardiso --tag p_dilution300_a15_t2
+peel path600 --alpha 10 --solver pardiso --tag p_path600_a10_t2
+peel path600 --alpha 5 --solver pardiso --tag p_path600_a5_t2
+peel dilution300 --alpha 10 --solver pardiso --tag p_dilution300_a10_t2
+peel dilution300 --alpha 5 --solver pardiso --tag p_dilution300_a5_t2

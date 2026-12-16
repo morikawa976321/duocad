@@ -1,0 +1,24 @@
+v2b dilution120 --module sdf_v2
+v2b dilution300 --module sdf_v2
+v2b path600 --module sdf_v2
+v2b path3000 --module sdf_v2
+v2c dilution120 --module sdf_v2
+v2c dilution300 --module sdf_v2
+v2c path600 --module sdf_v2
+a-h8 dilution120 --module sdf_v2 --opt element=h8
+tcpu dilution120 --module sdf_v2 --cpu --no-score
+tcpu path600 --module sdf_v2 --cpu --no-score
+a-h8 dilution300 --module sdf_v2 --opt element=h8
+a-h8 path600 --module sdf_v2 --opt element=h8
+a-nocone dilution120 --module sdf_v2 --opt lateral_eps=0
+a-nocone dilution300 --module sdf_v2 --opt lateral_eps=0
+a-nocone path600 --module sdf_v2 --opt lateral_eps=0
+a-nofin dilution120 --module sdf_v2 --opt finish=false
+a-nofin dilution300 --module sdf_v2 --opt finish=false
+a-nofin path600 --module sdf_v2 --opt finish=false
+a-nowf dilution120 --module sdf_v2 --opt width_fix=false
+a-nowf dilution300 --module sdf_v2 --opt width_fix=false
+pf dilution120 --peelfix
+pf dilution300 --peelfix
+pf path600 --peelfix
+a-nowf path600 --module sdf_v2 --opt width_fix=false

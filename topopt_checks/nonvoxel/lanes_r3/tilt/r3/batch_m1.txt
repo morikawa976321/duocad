@@ -1,0 +1,35 @@
+pycpu r3/bench_final.py dilution120 <lab>/ref/baseline_keepout/A_dilution120.npz --json r3/out/bench_final_dilution120_cpu.json --tag bench_final_d120_cpu
+# 優先順: 評価時間の計測(課題 2)→ 今の方式の形の 0.667/1.0 mm 分離(課題 1)→ 簡単な代わり(課題 5)→ 目標 1.5/1.2 の曲線(課題 3)
+pycpu r3/bench_eval.py dilution120 <lab>/ref/baseline_keepout/A_dilution120.npz --json r3/out/bench_eval_dilution120.json --tag bench_dilution120
+py r3/tiltscore.py path600 <lab>/ref/baseline_keepout/A_path600.npz --factors 3 2 --solver pardiso --json r3/out/t1_path600.json --tag t1_path600
+pycpu r3/bench_eval.py path600 <lab>/ref/baseline_keepout/A_path600.npz --json r3/out/bench_eval_path600.json --tag bench_path600
+py r3/tiltscore.py dilution300 <lab>/ref/baseline_keepout/A_dilution300.npz --factors 3 2 --solver pardiso --json r3/out/t1_dilution300.json --tag t1_dilution300
+peel dilution120 --alpha 0 --target 3.0 --tag s_dilution120_a_t3 --noscore2
+peel dilution120 --alpha 0 --target 2.5 --tag s_dilution120_a_t2.5 --noscore2
+peel dilution120 --alpha 0 --target 3.5 --tag s_dilution120_a_t3.5 --noscore2
+peel dilution120 --alpha 0 --lateral x:0.268 --tag s_dilution120_b_x --noscore2
+peel dilution120 --alpha 0 --lateral x:0.268 y:0.268 --tag s_dilution120_b_xy --noscore2
+peel dilution120 --alpha 0 --min-width 6 --tag s_dilution120_c_w6 --noscore2
+peel dilution120 --alpha 0 --min-width 8 --tag s_dilution120_c_w8 --noscore2
+peel dilution120 --alpha 15 --solver pardiso --target 1.5 --tag p_dilution120_a15_t1.5 --noscore2
+peel dilution120 --alpha 0 --target 1.5 --tag p_dilution120_a0_t1.5 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --target 1.5 --tag p_dilution120_a10_t1.5 --noscore2
+peel dilution120 --alpha 5 --solver pardiso --target 1.5 --tag p_dilution120_a5_t1.5 --noscore2
+peel dilution120 --alpha 15 --solver pardiso --target 1.2 --tag p_dilution120_a15_t1.2 --noscore2
+peel dilution120 --alpha 0 --target 1.2 --tag p_dilution120_a0_t1.2 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --target 1.2 --tag p_dilution120_a10_t1.2 --noscore2
+peel dilution120 --alpha 5 --solver pardiso --target 1.2 --tag p_dilution120_a5_t1.2 --noscore2
+peel path600 --alpha 0 --target 4.0 --tag s_path600_a_t4 --noscore2
+peel path600 --alpha 0 --target 6.0 --tag s_path600_a_t6 --noscore2
+peel path600 --alpha 0 --lateral x:0.268 --tag s_path600_b_x --noscore2
+peel path600 --alpha 0 --lateral x:0.268 y:0.268 --tag s_path600_b_xy --noscore2
+peel path600 --alpha 0 --min-width 8 --tag s_path600_c_w8 --noscore2
+peel path600 --alpha 0 --min-width 10 --tag s_path600_c_w10 --noscore2
+peel path600 --alpha 15 --solver pardiso --target 1.5 --tag p_path600_a15_t1.5 --noscore2
+peel path600 --alpha 0 --target 1.5 --tag p_path600_a0_t1.5 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.5 --tag p_path600_a10_t1.5 --noscore2
+peel path600 --alpha 5 --solver pardiso --target 1.5 --tag p_path600_a5_t1.5 --noscore2
+peel path600 --alpha 15 --solver pardiso --target 1.2 --tag p_path600_a15_t1.2 --noscore2
+peel path600 --alpha 0 --target 1.2 --tag p_path600_a0_t1.2 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.2 --tag p_path600_a10_t1.2 --noscore2
+peel path600 --alpha 5 --solver pardiso --target 1.2 --tag p_path600_a5_t1.2 --noscore2

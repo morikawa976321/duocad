@@ -1,0 +1,4 @@
+# 順位づけの違い(円錐の平均/最大のエネルギー)
+peel dilution120 --alpha 15 --solver pardiso --energy mean --tag p_dilution120_a15_t2_emean
+peel dilution120 --alpha 15 --solver pardiso --energy max --tag p_dilution120_a15_t2_emax
+peel path600 --alpha 15 --solver pardiso --energy mean --tag p_path600_a15_t2_emean

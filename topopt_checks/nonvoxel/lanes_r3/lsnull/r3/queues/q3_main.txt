@@ -1,0 +1,13 @@
+# q3 = 2回目の更新のまま、0.667 mm 格子でも 6 反復してから仕上げる
+q3_dilution120_S0 dilution120 --update quant --iters3 6
+q3_path600_S0 path600 --update quant --iters3 6
+q3_dilution300_S0 dilution300 --update quant --iters3 6
+q3_dilution120_S1 dilution120 --update quant --iters3 6 --dt 0.45
+q3_path600_S1 path600 --update quant --iters3 6 --dt 0.45
+q3_dilution300_S1 dilution300 --update quant --iters3 6 --dt 0.45
+q3_dilution120_S2 dilution120 --update quant --iters3 6 --pnorm 6
+q3_path600_S2 path600 --update quant --iters3 6 --pnorm 6
+q3_dilution300_S2 dilution300 --update quant --iters3 6 --pnorm 6
+q3_dilution120_S3 dilution120 --update quant --iters3 6 --shift 0.5 0.5 0.5
+q3_path600_S3 path600 --update quant --iters3 6 --shift 0.5 0.5 0.5
+q3_dilution300_S3 dilution300 --update quant --iters3 6 --shift 0.5 0.5 0.5

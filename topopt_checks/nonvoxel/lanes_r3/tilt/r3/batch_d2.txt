@@ -1,0 +1,9 @@
+# 目標安全率 1.5 と 1.2 の曲線(path600)
+peel path600 --alpha 15 --solver pardiso --target 1.5 --tag p_path600_a15_t1.5 --noscore2
+peel path600 --alpha 0 --target 1.5 --tag p_path600_a0_t1.5 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.5 --tag p_path600_a10_t1.5 --noscore2
+peel path600 --alpha 5 --solver pardiso --target 1.5 --tag p_path600_a5_t1.5 --noscore2
+peel path600 --alpha 15 --solver pardiso --target 1.2 --tag p_path600_a15_t1.2 --noscore2
+peel path600 --alpha 0 --target 1.2 --tag p_path600_a0_t1.2 --noscore2
+peel path600 --alpha 10 --solver pardiso --target 1.2 --tag p_path600_a10_t1.2 --noscore2
+peel path600 --alpha 5 --solver pardiso --target 1.2 --tag p_path600_a5_t1.2 --noscore2

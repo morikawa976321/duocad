@@ -1,0 +1,6 @@
+# レベルセット 2 回目(円錐入り)の残りの 2 条件。今の方式が解なしの path3000 でも円錐が入るかを見る
+ls dilution300 --alpha 15 --tag ls_dilution300_a15_t2
+ls dilution300 --alpha 0 --tag ls_dilution300_a0_t2
+ls path3000 --alpha 15 --tag ls_path3000_a15_t2
+ls path3000 --alpha 0 --tag ls_path3000_a0_t2
+ls dilution300 --alpha 10 --tag ls_dilution300_a10_t2

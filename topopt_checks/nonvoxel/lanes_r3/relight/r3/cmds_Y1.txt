@@ -1,0 +1,13 @@
+r3/repair_batch.py idx:27 levelset:dilution300:none neural:dilution120:thicken:shrink neural:dilution300:thicken:shrink
+r3/repair_batch.py surface:path600:thicken:shrink groundstructure:path600:thicken:shrink tetdensity:dilution120:none tetdensity:path600:thicken:shrink
+r3/repair_batch.py cadparam:path600:thicken:shrink components:path600:thicken:shrink groundstructure:dilution300:thicken:shrink components:dilution120:thicken:shrink
+r3/repair_batch.py levelset:path600:none:shrink levelset:dilution120:none:shrink designer:dilution300:thicken:shrink components:dilution300:thicken:shrink
+r3/repair_batch.py neural:path600:thicken:shrink
+r3/score_designs.py r3/design/plan_SX.json relight-X
+r3/cao/cao3.py path600 --iters 30 --sf-goal 2.12 --out r3/out/cao3
+r3/repair_batch.py cao3:path600:thicken:shrink
+r3/cao/cao3.py dilution120 --iters 30 --sf-goal 2.12 --out r3/out/cao3
+r3/repair_batch.py cao3:dilution120:thicken:shrink
+r3/cao/cao3.py dilution300 --iters 30 --sf-goal 2.12 --out r3/out/cao3
+r3/repair_batch.py cao3:dilution300:thicken:shrink
+r3/score_designs.py r3/design/plan_SX2.json relight-X
