@@ -1,0 +1,70 @@
+{
+ "reference": {
+  "dilution120": [
+   12.11,
+   150812.0,
+   18872
+  ],
+  "dilution300": [
+   4.85,
+   150812.0,
+   18872
+  ],
+  "path600": [
+   5.16,
+   137392.0,
+   17174
+  ]
+ },
+ "goal": 6.717049175681102,
+ "cases": {
+  "shelf4": {
+   "model": "shelf4.json",
+   "kw": {
+    "element_size_mm": 2.0,
+    "min_width_mm": 4.0,
+    "load_scale": 1.0
+   },
+   "load": 750.0,
+   "solid_sf": 6.724282870902842,
+   "solid_mm3": 173076.42996900497,
+   "elements": 22778
+  },
+  "hook4": {
+   "model": "hook4.json",
+   "kw": {
+    "element_size_mm": 2.0,
+    "min_width_mm": 4.0,
+    "load_scale": 1.0
+   },
+   "load": 100.0,
+   "solid_sf": 6.7397970422962485,
+   "solid_mm3": 102510.0586843378,
+   "elements": 13595
+  },
+  "stand4": {
+   "model": "stand4.json",
+   "kw": {
+    "element_size_mm": 2.0,
+    "min_width_mm": 4.0,
+    "load_scale": 1.0
+   },
+   "load": 3900.0,
+   "solid_sf": 6.722086676653638,
+   "solid_mm3": 178359.6487680001,
+   "elements": 23688
+  },
+  "twist4": {
+   "model": "twist4.json",
+   "kw": {
+    "element_size_mm": 2.0,
+    "min_width_mm": 4.0,
+    "load_scale": 1.0
+   },
+   "load": 200.0,
+   "solid_sf": 6.86600293208112,
+   "solid_mm3": 134463.99999999997,
+   "elements": 16904
+  }
+ }
+}
