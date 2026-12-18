@@ -1,0 +1,42 @@
+{
+ "case": "path600",
+ "mesh": "<lab>/lanes/coresdf/r3/out/v2c_path600.npz",
+ "t": {
+  "sf": 3.1130860699167804,
+  "sf_pm": 3.772473660548767,
+  "top": 12.848986215491719,
+  "dof": 100836,
+  "tets": 21267,
+  "surface_triangles": 4804,
+  "volume": 10027.931492155893,
+  "residual": 3.303029688461987e-13,
+  "pardiso_mb": 544,
+  "top4_at": [
+   52.32,
+   17.44,
+   30.06
+  ],
+  "solver": "pardiso",
+  "seconds": 15.6,
+  "peak_mb": 1776
+ },
+ "fine": {
+  "sf": 2.5053537453352606,
+  "sf_pm": 3.8475079594942296,
+  "top": 15.965809249283195,
+  "dof": 113952,
+  "tets": 24410,
+  "surface_triangles": 4950,
+  "volume": 10027.844686826727,
+  "residual": 2.953765261598567e-13,
+  "pardiso_mb": 657,
+  "top4_at": [
+   47.76,
+   -0.32,
+   30.75
+  ],
+  "solver": "pardiso",
+  "seconds": 20.4,
+  "peak_mb": 1776
+ }
+}

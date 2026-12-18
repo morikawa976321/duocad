@@ -1,0 +1,26 @@
+{
+ "case": "dilution300",
+ "mesh": "<lab>/lanes/lsnull/r3/out/q3_dilution300_S4.npz",
+ "t": {
+  "sf": 2.414233656598024,
+  "sf_pm": 2.990733545148809,
+  "top": 16.568404591113737,
+  "dof": 347736,
+  "tets": 70703,
+  "surface_triangles": 20326,
+  "volume": 18709.955033609982,
+  "residual": 8.7800134586433e-10,
+  "pardiso_mb": 3023,
+  "top4_at": [
+   28.97,
+   23.02,
+   13.06
+  ],
+  "solver": "amg_cg",
+  "seconds": 256.0,
+  "peak_mb": 5071
+ },
+ "fine": {
+  "error": "'centroids'"
+ }
+}

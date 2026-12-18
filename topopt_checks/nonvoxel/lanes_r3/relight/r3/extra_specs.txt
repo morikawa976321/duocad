@@ -1,0 +1,4 @@
+# repair_batch.py が引数より先に回す仕様。path3000 の1回目の形の修理(1回目の最良はレベルセット 16,781、安全率 1.94/1.95)
+levelset:path3000:none
+designer:path3000:none
+groundstructure:path3000:thicken

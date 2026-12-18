@@ -1,0 +1,7 @@
+# ばらつきの見積もり: 探索の目標の係数 stf(既定 2.4)を 2.2 と 2.6 に振った同じ条件。体積と 15° の安全率が方式の差より揺れるかを見る
+peel dilution120 --alpha 0 --stf 2.2 --tag p_dilution120_a0_t2_stf2.2 --noscore2
+peel dilution120 --alpha 0 --stf 2.6 --tag p_dilution120_a0_t2_stf2.6 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --stf 2.2 --tag p_dilution120_a10_t2_stf2.2 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --stf 2.6 --tag p_dilution120_a10_t2_stf2.6 --noscore2
+peel dilution120 --alpha 15 --solver pardiso --stf 2.2 --tag p_dilution120_a15_t2_stf2.2 --noscore2
+peel dilution120 --alpha 15 --solver pardiso --stf 2.6 --tag p_dilution120_a15_t2_stf2.6 --noscore2

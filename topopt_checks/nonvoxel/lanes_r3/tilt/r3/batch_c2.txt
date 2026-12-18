@@ -1,0 +1,7 @@
+# 簡単な代わり(path600)
+peel path600 --alpha 0 --target 4.0 --tag s_path600_a_t4 --noscore2
+peel path600 --alpha 0 --target 6.0 --tag s_path600_a_t6 --noscore2
+peel path600 --alpha 0 --lateral x:0.268 --tag s_path600_b_x --noscore2
+peel path600 --alpha 0 --lateral x:0.268 y:0.268 --tag s_path600_b_xy --noscore2
+peel path600 --alpha 0 --min-width 8 --tag s_path600_c_w8 --noscore2
+peel path600 --alpha 0 --min-width 10 --tag s_path600_c_w10 --noscore2

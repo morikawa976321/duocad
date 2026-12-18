@@ -1,0 +1,6 @@
+r3/cao/cao3.py path600 --iters 36 --sf-goal 2.12 --out r3/out/cao3
+r3/repair_batch.py cao3:path600:thicken:shrink
+r3/cao/cao3.py dilution120 --iters 36 --sf-goal 2.12 --out r3/out/cao3
+r3/repair_batch.py cao3:dilution120:thicken:shrink
+r3/cao/cao3.py dilution300 --iters 36 --sf-goal 2.12 --out r3/out/cao3
+r3/repair_batch.py cao3:dilution300:thicken:shrink

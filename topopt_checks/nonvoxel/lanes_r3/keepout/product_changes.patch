@@ -1,0 +1,687 @@
+diff --git a/duocad/optimize_finish.py b/duocad/optimize_finish.py
+index 5d56400b..454c1ff2 100644
+--- a/duocad/optimize_finish.py
++++ b/duocad/optimize_finish.py
+@@ -111,6 +111,11 @@ def complete_step(index: int, plan: FinishPlan, *, pump: "_ProgressPump", dbg: "
+     if final_sf is None:
+         final_warning = adapter._join_warnings(final_warning, "完成形の安全率を測れなかった(拘束・荷重の節点が完成形に載らないか、解けなかった)")
+     final_vertices, final_faces, surface = done.final_vertices, done.final_faces, done.surface
++    if plan.inputs.warn_zones:
++        from .topopt import auto_keepout
++
++        volumes = auto_keepout.overlap_volumes(final_vertices, final_faces, plan.inputs.warn_zones)
++        final_warning = adapter._join_warnings(final_warning, auto_keepout.warning_text(volumes))
+     positions = final_vertices.ravel().tolist()
+     indices = final_faces.ravel().tolist()
+     events.final_mesh(surface.verts_raw, surface.verts_smooth, surface.faces, space_grid,
+diff --git a/duocad/optimize_pipeline.py b/duocad/optimize_pipeline.py
+index 980143f4..9c6dfb87 100644
+--- a/duocad/optimize_pipeline.py
++++ b/duocad/optimize_pipeline.py
+@@ -194,7 +194,7 @@ def resolve_conditions(doc: Document, options: OptimizeOptions | None, events: R
+     opts = replace(options) if options is not None else adapter.OptimizeOptions()
+     search_target = adapter._search_target_safety_factor(opts)
+     factor = float(opts.search_target_factor)
+-    bundle = adapter.build_conditions(doc)
++    bundle = adapter.build_conditions(doc, opts.auto_keepout, opts.auto_keepout_mode)
+     limits = adapter.resolution_limits(doc)
+     # 梯子の外の値を渡されても、`derive` が実際に作る格子の要素サイズ(要求値以下)に揃える。
+     spacing = adapter._snap_to_grid(
+@@ -401,8 +401,9 @@ def make_finish_plan(doc: Document, prepared: PreparedSearch, result: SearchResu
+         target_safety_factor=float(resolved.options.target_safety_factor),
+         search_target_safety_factor=float(resolved.search_target),
+         keep_shapes=tuple(doc.get_body(bid).shape for bid in bundle.keep_body_ids),
+-        exclude_shapes=tuple(doc.get_body(bid).shape for bid in bundle.exclude_body_ids),
+-        anchor_soup=space.soup, search_status=result.status, search_termination=result.termination)
++        exclude_shapes=tuple(shape for _, shape in bundle.exclude_shapes(doc)),
++        anchor_soup=space.soup, search_status=result.status, search_termination=result.termination,
++        warn_zones=tuple(bundle.warn_zones))
+     accepted = tuple(result.accepted) or (AcceptedShape.of(result.best_feasible),)
+     best = result.best_feasible
+     shape = FinishingShape(best.mask, float(best.safety_factor), float(best.material_mm3))
+diff --git a/duocad/optimize_plan.py b/duocad/optimize_plan.py
+index 2bbab522..5f4e318f 100644
+--- a/duocad/optimize_plan.py
++++ b/duocad/optimize_plan.py
+@@ -46,6 +46,8 @@ class CompletionInputs:
+     anchor_soup: TriangleSoup
+     search_status: str
+     search_termination: str | None
++    #: 引かずに完成形の検査だけに使う自動の域(`topopt.auto_keepout.AutoZone`)。
++    warn_zones: tuple = ()
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/duocad/optimize_run.py b/duocad/optimize_run.py
+index 1e6f54c0..9342c153 100644
+--- a/duocad/optimize_run.py
++++ b/duocad/optimize_run.py
+@@ -115,6 +115,10 @@ class OptimizeOptions:
+     min_width_mm: Optional[float] = None
+     #: 形状探索の評価予算(`binary_search.find_best_feasible` の `max_evaluations`。段階3・4通しの1本)。
+     max_evaluations: Optional[int] = None
++    #: 条件面から置けない所を自動で除外にする規則(`topopt.auto_keepout.Rules`)。None なら自動の除外はしない。
++    auto_keepout: Any = None
++    #: `auto_keepout` の域の使い方。"exclude" = 除外ソリッドとして引く、"warn" = 引かず、完成形が域の中に持つ体積を警告に出す。
++    auto_keepout_mode: str = "exclude"
+ 
+ 
+ # --------------------------------------------------------------------------------------
+@@ -244,9 +248,19 @@ class ConditionBundle:
+     exclude_body_ids: List[str]
+     #: 荷重面と同じ並びの力ベクトル[N]。`load_faces[i]` に `forces[i]`。
+     forces: tuple
++    #: 条件面から自動で決めた除外のソリッド `(名前, 形)`(`topopt.auto_keepout`)。利用者の除外ソリッドとは別に持つ。
++    auto_excludes: tuple = ()
++    auto_zones: tuple = ()
++    auto_notes: tuple = ()
++    #: 引かずに完成形の検査だけに使う域(`auto_keepout_mode == "warn"`)。
++    warn_zones: tuple = ()
+ 
++    def exclude_shapes(self, doc: "Document") -> tuple:
++        """利用者の除外ソリッドと自動の除外を並べた `(名前, 形)`。"""
++        return tuple((bid, doc.get_body(bid).shape) for bid in self.exclude_body_ids) + tuple(self.auto_excludes)
+ 
+-def build_conditions(doc: "Document") -> ConditionBundle:
++
++def build_conditions(doc: "Document", auto_rules: Any = None, auto_mode: str = "exclude") -> ConditionBundle:
+     """4条件を `duocad.topopt.design_space.Conditions` へ翻訳する。
+ 
+     - 保持ソリッド → `keep`(複数なら `kernel.make_compound`)、除外ソリッド → `obstacle`(空なら `None`)
+@@ -283,6 +297,18 @@ def build_conditions(doc: "Document") -> ConditionBundle:
+     obstacle_shape = None
+     if exclude_ids:
+         obstacle_shape, _ = _compound_with_offsets(doc, exclude_ids)
++    auto_zones: list = []
++    auto_notes: list = []
++    auto_excludes: tuple = ()
++    if auto_rules is not None:
++        from . import kernel
++        from .topopt import auto_keepout
++
++        auto_zones, auto_notes = auto_keepout.auto_zones(doc, auto_rules)
++        auto_excludes = tuple(auto_keepout.zone_shapes(auto_zones)) if auto_mode == "exclude" else ()
++        if auto_excludes:
++            pieces = ([obstacle_shape] if obstacle_shape is not None else []) + [shape for _, shape in auto_excludes]
++            obstacle_shape = pieces[0] if len(pieces) == 1 else kernel.make_compound(pieces)
+ 
+     fixed_faces = tuple(
+         offsets[item["body"]] + int(item["index"]) for item in fixtures
+@@ -320,6 +346,10 @@ def build_conditions(doc: "Document") -> ConditionBundle:
+         keep_body_ids=keep_ids,
+         exclude_body_ids=exclude_ids,
+         forces=forces,
++        auto_excludes=auto_excludes,
++        auto_zones=tuple(auto_zones),
++        auto_notes=tuple(auto_notes),
++        warn_zones=tuple(auto_zones) if auto_mode == "warn" else (),
+     )
+ 
+ 
+@@ -1084,7 +1114,7 @@ def _build_search_conditions(doc: "Document", space, bundle: ConditionBundle,
+     if table is None:
+         table, mapping = _map_boundary_conditions(space, bundle)
+     preserves = tuple((bid, doc.get_body(bid).shape) for bid in bundle.keep_body_ids)
+-    excludes = tuple((bid, doc.get_body(bid).shape) for bid in bundle.exclude_body_ids)
++    excludes = bundle.exclude_shapes(doc)
+     return binary_search.SearchConditions(
+         grid=space.grid,
+         table=table,
+diff --git a/duocad/topopt/auto_keepout.py b/duocad/topopt/auto_keepout.py
+new file mode 100644
+index 00000000..39872058
+--- /dev/null
++++ b/duocad/topopt/auto_keepout.py
+@@ -0,0 +1,385 @@
++"""拘束面・荷重面から「材料を置けない所」を自動で決める(試作。3回目 keepout 担当)。
++
++設計空間は凸包の余白つきの塊で、保持ボディの穴の中も、拘束面の向こう(壁の中)も、除外ソリッドを置かない限り材料になれる。
++ここは条件面の形だけから除外の域(OCCT のソリッド)を作る。規則は面の種類で決まる:
++
++- 平面の拘束面: 面の向こうの半空間(壁)。保持ボディや他の条件面がその半空間に入っているときは使わず、面の輪郭を外向きに
++  `depth_mm` だけ押し出した柱に落とす。
++- 内向きの回転面の拘束面(円筒・円環の穴の内壁): 穴の半径の円柱を軸の両側へ延ばす(ボルトが通る)。穴を持つ保持ボディの両端面から
++  先は半径 `seat_ratio` 倍(ボルト頭・ナット・座金・工具の逃げ)。
++- 内向きの回転面の荷重面(アイボルトの輪の内面など): 穴の半径の円柱を軸の両側へ延ばす(相手の棒・ピンが通る。座面は付けない)。
++- 平面の荷重面: 面の輪郭を外向きに `load_depth_mm`(None なら無限)押し出した柱(荷重を掛ける相手の居場所。材料で面を覆わせない)。
++- 外向きの回転面・球・自由曲面などは扱わない(`notes` に残す)。
++
++設計理由・実測は keepout 担当の報告(`LAB/lanes/keepout/REPORT_r3.md` 相当)。
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass, field
++from typing import Any, Optional, Sequence
++
++import numpy as np
++
++from .. import brep_geometry as _bg
++from .. import brep_topology as _bt
++from .. import kernel
++
++#: 保持ボディの両端面から先の座面の半径が、穴の半径の何倍か。M5 の穴(Ø5.2)に頭 Ø8.7 の逃げが1.67、M8 の穴(Ø8)に座金 Ø16 が 2.0。
++DEFAULT_SEAT_RATIO = 2.0
++DEFAULT_DEPTH_MM = 4.0
++#: 回転面がこの角度以上回っていれば全周(穴)とみなす。それ未満(溝・半円の切り欠き)は円柱を足すと保持の肉に食い込むので扱わない。
++FULL_REVOLVE_DEGREES = 350.0
++
++
++@dataclass(frozen=True)
++class Rules:
++    """規則の選び方。`"off"` で個別に止められる(測定用)。"""
++
++    fixed_plane: str = "wall"        # "off" | "wall"(半空間、ダメなら柱) | "prism"(柱だけ)
++    fixed_hole: str = "seat"         # "off" | "hole"(穴の円柱だけ) | "seat"(穴の円柱 + 保持の外の座面)
++    seat_ratio: float = DEFAULT_SEAT_RATIO
++    load_hole: str = "axis"          # "off" | "axis"
++    load_plane: str = "off"          # "off" | "prism"
++    load_depth_mm: Optional[float] = DEFAULT_DEPTH_MM   # None = 無限
++    fixed_depth_mm: float = DEFAULT_DEPTH_MM            # 半空間が使えないときの柱の深さ
++    keep_holes: bool = False         # 条件面でない穴も、保持ボディの中の穴の円柱だけは除外にする
++    infer_wall: bool = False         # 穴を持つ保持の片側にだけ他の保持・条件がある向きなら、反対側の端面から先を壁とみなす
++
++
++@dataclass
++class FaceGeom:
++    kind: str                         # plane | hole | boss | other
++    surface: str                      # plane | cylinder | torus | cone | ...
++    normal: Optional[np.ndarray] = None   # plane: 外向き単位法線
++    origin: Optional[np.ndarray] = None   # plane: 面上の点 / revolved: 軸上の点
++    axis: Optional[np.ndarray] = None
++    radius: float = 0.0               # hole: 面の軸からの最小距離
++    t_range: tuple = (0.0, 0.0)       # hole: 面の軸方向の範囲(origin 基準)
++    face: Any = None
++
++
++@dataclass
++class AutoZone:
++    name: str
++    rule: str
++    source: str
++    shapes: list = field(repr=False)     # 重なり合う別々のソリッド(まとめない。finalize は1つずつ引く)
++    params: dict = field(default_factory=dict)
++
++
++def _unit(v) -> np.ndarray:
++    v = np.asarray(v, float)
++    return v / np.linalg.norm(v)
++
++
++def analyze_face(face: Any) -> FaceGeom:
++    """面の種類と、穴・平面の幾何(軸・半径・法線)を取る。"""
++    from OCP.BRepAdaptor import BRepAdaptor_Surface
++    from OCP.BRepGProp import BRepGProp_Face
++    from OCP.BRepTools import BRepTools
++    from OCP.GeomAbs import GeomAbs_SurfaceType as ST
++    from OCP.TopoDS import TopoDS
++    from OCP.gp import gp_Pnt, gp_Vec
++
++    topo = TopoDS.Face_s(face)
++    adaptor = BRepAdaptor_Surface(topo)
++    kind = adaptor.GetType()
++    if kind == ST.GeomAbs_Plane:
++        _, centre = _bg._face_props(topo)
++        return FaceGeom("plane", "plane", normal=np.asarray(_bg._face_normal(topo), float),
++                        origin=np.asarray(centre, float), face=topo)
++    if kind == ST.GeomAbs_Cylinder:
++        position, name = adaptor.Cylinder().Position(), "cylinder"
++    elif kind == ST.GeomAbs_Torus:
++        position, name = adaptor.Torus().Position(), "torus"
++    elif kind == ST.GeomAbs_Cone:
++        position, name = adaptor.Cone().Position(), "cone"
++    else:
++        return FaceGeom("other", str(kind), face=topo)
++    loc, direction = position.Location(), position.Direction()
++    origin = np.array([loc.X(), loc.Y(), loc.Z()])
++    axis = _unit([direction.X(), direction.Y(), direction.Z()])
++    u0, u1, v0, v1 = BRepTools.UVBounds_s(topo)
++    if math.degrees(u1 - u0) < FULL_REVOLVE_DEGREES:
++        return FaceGeom("other", name + "(一部の円弧)", face=topo)
++    gface = BRepGProp_Face(topo)
++    rho_all, t_all, inward = [], [], 0
++    samples = 0
++    for iu in range(9):
++        for iv in range(5):
++            u = u0 + (u1 - u0) * (iu + 0.5) / 9
++            v = v0 + (v1 - v0) * (iv / 4 if (u1 - u0) > 0 else 0.5)
++            point, normal = gp_Pnt(), gp_Vec()
++            gface.Normal(u, v, point, normal)
++            if normal.Magnitude() <= 0:
++                continue
++            p = np.array([point.X(), point.Y(), point.Z()])
++            n = np.array([normal.X(), normal.Y(), normal.Z()]) / normal.Magnitude()
++            rel = p - origin
++            t = float(rel @ axis)
++            radial = rel - t * axis
++            rho = float(np.linalg.norm(radial))
++            if rho < 1e-9:
++                continue
++            samples += 1
++            t_all.append(t)
++            rho_all.append(rho)
++            if float(n @ (radial / rho)) < 0:
++                inward += 1
++    if not samples:
++        return FaceGeom("other", name, face=topo)
++    surface_kind = "hole" if inward * 2 > samples else "boss"
++    return FaceGeom(surface_kind, name, origin=origin, axis=axis, radius=float(min(rho_all)),
++                    t_range=(float(min(t_all)), float(max(t_all))), face=topo)
++
++
++def _body_axial_range(shape: Any, origin: np.ndarray, axis: np.ndarray) -> tuple:
++    payload = kernel.tessellate(shape, deviation=0.1, angular_deflection=0.35)
++    chunks = [np.asarray(f["positions"], float).reshape(-1, 3) for f in payload["faces"] if f["positions"]]
++    pts = np.vstack(chunks)
++    t = (pts - origin) @ axis
++    return float(t.min()), float(t.max())
++
++
++def _cylinder(origin, axis, radius: float, t0: float, t1: float):
++    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
++    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
++
++    start = np.asarray(origin, float) + np.asarray(axis, float) * t0
++    ax = gp_Ax2(gp_Pnt(*start.tolist()), gp_Dir(*np.asarray(axis, float).tolist()))
++    return BRepPrimAPI_MakeCylinder(ax, float(radius), float(t1 - t0)).Shape()
++
++
++def _slab(point, normal, half_width: float, depth: float):
++    """`point` を通り法線 `normal` の平面から、法線の向きへ `depth` の板(横は ±half_width)。"""
++    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
++    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
++
++    n = _unit(normal)
++    ref = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
++    x = _unit(np.cross(ref, n))
++    y = np.cross(n, x)
++    corner = np.asarray(point, float) - half_width * x - half_width * y
++    ax = gp_Ax2(gp_Pnt(*corner.tolist()), gp_Dir(*n.tolist()), gp_Dir(*x.tolist()))
++    return BRepPrimAPI_MakeBox(ax, 2 * half_width, 2 * half_width, float(depth)).Shape()
++
++
++def _prism(face: Any, normal, depth: float):
++    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
++    from OCP.gp import gp_Vec
++
++    n = _unit(normal) * float(depth)
++    return BRepPrimAPI_MakePrism(face, gp_Vec(*n.tolist())).Shape()
++
++
++def _trim_at_keeps(origin, axis, radius: float, start: float, direction: int, reach: float, others: Sequence[Any]) -> float:
++    """軸上の `start` から `direction`(+1/-1)へ半径 `radius` の円柱を延ばすとき、他の保持ボディに最初に当たる手前までの長さ。
++    当たらなければ `reach`。保持と除外が重なると設計空間の導出が止まるので、当たる所で止める。"""
++    import manifold3d as m3
++
++    from . import finalize
++
++    origin = np.asarray(origin, float)
++    axis = np.asarray(axis, float) * float(direction)
++    ref = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
++    x = _unit(np.cross(ref, axis))
++    y = np.cross(axis, x)
++    base = origin + np.asarray(axis, float) * float(direction) * start
++    frame = np.column_stack([x, y, axis, base])
++    cylinder = m3.Manifold.cylinder(float(reach), float(radius), float(radius), 96).transform(frame)
++    nearest = float(reach)
++    for shape in others:
++        v, f, _ = finalize.tessellate_body(shape)
++        body = m3.Manifold(m3.Mesh64(vert_properties=np.ascontiguousarray(v, dtype=np.float64),
++                                     tri_verts=np.ascontiguousarray(f, dtype=np.uint64)))
++        hit = cylinder ^ body
++        if hit.is_empty():
++            continue
++        pts = np.asarray(hit.to_mesh64().vert_properties, float)[:, :3]
++        nearest = min(nearest, max(float(((pts - base) @ axis).min()), 0.0))
++    return nearest
++
++
++def _bbox_corners(shape: Any) -> np.ndarray:
++    box = kernel.bounding_box(shape)
++    lo, hi = np.asarray(box["min"], float), np.asarray(box["max"], float)
++    return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
++
++
++def _infer_wall(doc: Any, body_id: str, keep_shapes: dict, origin, axis, lo: float, hi: float, reach: float,
++                tol: float = 1e-6):
++    """穴を持つ保持ボディ(軸方向の範囲 lo..hi)の、片方の端面から先を壁とみなす半空間。
++
++    他の保持ボディ・条件面が軸方向の両側にあるなら壁は無い。片側(端面の外)にだけあり、反対の端面の外には何も無いなら、
++    その反対側が壁(板を壁に当てて、構造は反対へ伸びる)。他が板の厚みの中にしか無いなら決めない(板に穴を通しただけ)。
++    戻り `(半空間のソリッド, 軸に対する壁の向き +1 or -1, (法線, 面上の点))` か None。
++    """
++    setup = doc.optimize
++    pts = []
++    for bid, shape in keep_shapes.items():
++        if bid != body_id:
++            pts.append(_bbox_corners(shape))
++    for kind in ("fixtures", "loads"):
++        for item in getattr(setup, kind):
++            if item["body"] != body_id:
++                pts.append(np.asarray(item["center"], float)[None, :])
++    if not pts:
++        return None
++    t = (np.vstack(pts) - origin) @ axis
++    beyond_hi = bool((t > hi + tol).any())
++    beyond_lo = bool((t < lo - tol).any())
++    if beyond_hi and not beyond_lo:
++        point = origin + axis * lo
++        return _slab(point, -axis, reach, reach), -1, (-axis, point)
++    if beyond_lo and not beyond_hi:
++        point = origin + axis * hi
++        return _slab(point, axis, reach, reach), +1, (axis, point)
++    return None
++
++
++def auto_zones(doc: Any, rules: Rules = Rules()) -> tuple[list[AutoZone], list[str]]:
++    """文書の4条件から除外の域を作る。戻りは (域のリスト, 扱えなかった・使わなかった理由のリスト)。"""
++    setup = doc.optimize
++    keep_ids = list(setup.preserve_bodies)
++    notes: list[str] = []
++    zones: list[AutoZone] = []
++    keep_shapes = {bid: doc.get_body(bid).shape for bid in keep_ids}
++    corners = [_bbox_corners(s) for s in keep_shapes.values()]
++    cloud = np.vstack(corners)
++    diag = float(np.linalg.norm(cloud.max(axis=0) - cloud.min(axis=0)))
++    reach = 3.0 * diag
++    keep_points = np.vstack(corners)
++    walls_seen: set = set()
++
++    def condition_points(skip: tuple) -> np.ndarray:
++        pts = []
++        for kind in ("fixtures", "loads"):
++            for i, item in enumerate(getattr(setup, kind)):
++                if (kind, i) != skip:
++                    pts.append(np.asarray(item["center"], float))
++        return np.array(pts) if pts else np.zeros((0, 3))
++
++    for kind, items in (("fixed", setup.fixtures), ("load", setup.loads)):
++        for index, item in enumerate(items):
++            source = f"{kind}{index}"
++            body = doc.get_body(item["body"])
++            geom = analyze_face(_bt.face_of(body.shape, int(item["index"])))
++            skip = ("fixtures" if kind == "fixed" else "loads", index)
++            if geom.kind == "plane":
++                if kind == "fixed" and rules.fixed_plane != "off":
++                    n, o = geom.normal, geom.origin
++                    others = condition_points(skip)
++                    beyond = float(((keep_points - o) @ n).max())
++                    beyond_c = float(((others - o) @ n).max()) if len(others) else -1.0
++                    if rules.fixed_plane == "wall" and beyond <= 1e-6 and beyond_c <= 1e-6:
++                        zones.append(AutoZone(f"auto:{source}:wall", "wall", source,
++                                              [_slab(o, n, reach, reach)], {"normal": n.tolist(), "origin": o.tolist()}))
++                    else:
++                        if rules.fixed_plane == "wall":
++                            notes.append(f"{source}: 平面の向こうに保持ボディか他の条件面があるので半空間にせず、深さ {rules.fixed_depth_mm} mm の柱にした")
++                        zones.append(AutoZone(f"auto:{source}:prism", "prism", source,
++                                              [_prism(geom.face, n, rules.fixed_depth_mm)],
++                                              {"depth_mm": rules.fixed_depth_mm}))
++                elif kind == "load" and rules.load_plane != "off":
++                    depth = reach if rules.load_depth_mm is None else float(rules.load_depth_mm)
++                    zones.append(AutoZone(f"auto:{source}:front", "front", source, [_prism(geom.face, geom.normal, depth)],
++                                          {"depth_mm": rules.load_depth_mm}))
++            elif geom.kind == "hole":
++                mode = rules.fixed_hole if kind == "fixed" else rules.load_hole
++                if mode == "off":
++                    continue
++                o, a, r = geom.origin, geom.axis, geom.radius
++                shapes = [_cylinder(o, a, r, -reach, reach)]
++                params = {"radius": r, "axis": a.tolist(), "origin": o.tolist()}
++                lo, hi = _body_axial_range(body.shape, o, a) if kind == "fixed" else (0.0, 0.0)
++                if kind == "fixed" and mode == "seat" and rules.seat_ratio > 1.0:
++                    rho = r * rules.seat_ratio
++                    others = [sh for bid, sh in keep_shapes.items() if bid != item["body"]]
++                    up = _trim_at_keeps(o, a, rho, hi, +1, reach, others)
++                    down = _trim_at_keeps(o, a, rho, lo, -1, reach, others)
++                    if up > 0:
++                        shapes.append(_cylinder(o, a, rho, hi, hi + up))
++                    if down > 0:
++                        shapes.append(_cylinder(o, a, rho, lo - down, lo))
++                    if up < reach or down < reach:
++                        notes.append(f"{source}: 座面の円柱は他の保持ボディに当たるので、手前で止めた(上 {up:.1f} mm・下 {down:.1f} mm)")
++                    params.update(seat_radius=rho, body_axial=[lo, hi])
++                if kind == "fixed" and rules.infer_wall:
++                    wall = _infer_wall(doc, item["body"], keep_shapes, o, a, lo, hi, reach)
++                    if wall is not None:
++                        side = wall[1]
++                        wn, wp = wall[2]
++                        plane = (tuple(np.round(wn, 4)), round(float(wn @ wp), 3))
++                        if plane not in walls_seen:
++                            walls_seen.add(plane)
++                            shapes.append(wall[0])
++                        params.update(wall_side=side)
++                zones.append(AutoZone(f"auto:{source}:hole", "hole" if kind == "fixed" else "axis", source,
++                                      shapes, params))
++            else:
++                notes.append(f"{source}: 面の種類 {geom.surface}/{geom.kind} は規則が無い")
++
++    if rules.keep_holes:
++        seen = {(z.params.get("origin") and tuple(np.round(z.params["origin"], 3))) for z in zones if z.rule in ("hole", "axis")}
++        for bid, shape in keep_shapes.items():
++            for fi in range(1, _bt.face_count(shape) + 1):
++                geom = analyze_face(_bt.face_of(shape, fi))
++                if geom.kind != "hole" or geom.surface != "cylinder":
++                    continue
++                key = tuple(np.round(geom.origin, 3))
++                if key in seen:
++                    continue
++                lo, hi = _body_axial_range(shape, geom.origin, geom.axis)
++                zones.append(AutoZone(f"auto:{bid}#{fi}:keephole", "keephole", f"{bid}#{fi}",
++                                      [_cylinder(geom.origin, geom.axis, geom.radius, lo, hi)],
++                                      {"radius": geom.radius, "axis": geom.axis.tolist()}))
++    return zones, notes
++
++
++def zone_shapes(zones: Sequence[AutoZone]) -> list:
++    """(名前, ソリッド) の並び。1つの域が複数のソリッドなら `名前#i` で分ける。"""
++    out = []
++    for z in zones:
++        for i, shape in enumerate(z.shapes):
++            out.append((z.name if len(z.shapes) == 1 else f"{z.name}#{i}", shape))
++    return out
++
++
++def overlap_volumes(vertices: np.ndarray, faces: np.ndarray, zones: Sequence[AutoZone]) -> dict:
++    """完成形のメッシュが各域の中に持つ体積 [mm3](域の名前 → 体積)。自動で消す代わりに警告を出す案の下地。
++
++    メッシュは水密な外向きの三角形(`finalize` の出力か、保持を足した形)。域は `finalize` が引くときと同じ三角形分割。
++    """
++    import manifold3d as m3
++
++    from . import finalize
++
++    # manifold3d は読み取り専用の配列(別の Mesh64 の view など)を受け付けないので、コピーして渡す
++    shape = m3.Manifold(m3.Mesh64(vert_properties=np.array(vertices, dtype=np.float64, order="C"),
++                                  tri_verts=np.array(faces, dtype=np.uint64, order="C")))
++    out = {}
++    for zone in zones:
++        pieces = []
++        for solid in zone.shapes:
++            v, f, _ = finalize.tessellate_body(solid)
++            pieces.append(m3.Manifold(m3.Mesh64(vert_properties=np.ascontiguousarray(v, dtype=np.float64),
++                                                tri_verts=np.ascontiguousarray(f, dtype=np.uint64))))
++        union = m3.Manifold.batch_boolean(pieces, m3.OpType.Add) if len(pieces) > 1 else pieces[0]
++        out[zone.name] = float((shape ^ union).volume())
++    return out
++
++
++def warning_text(volumes: dict, min_mm3: float = 2.0) -> str:
++    """`overlap_volumes` の結果から利用者に出す文面。`min_mm3` 以下は面分割の誤差として出さない。"""
++    labels = {"hole": "拘束面の穴(ボルトの通り道・座面)", "wall": "拘束面の向こう(壁)", "prism": "拘束面の前",
++              "axis": "荷重面の穴(相手の棒の通り道)", "front": "荷重面の前(荷重を掛ける相手の居場所)"}
++    lines = []
++    for name, volume in volumes.items():
++        if volume > min_mm3:
++            kind = name.split(":")[-1]
++            lines.append(f"{labels.get(kind, kind)}に材料が {volume:.0f} mm³ ある({name})")
++    if not lines:
++        return ""
++    return "実物では塞がる場所に材料を置いている: " + "、".join(lines) + "。除外ソリッドを置いて作り直すこと。"
+diff --git a/tests/topopt/test_auto_keepout.py b/tests/topopt/test_auto_keepout.py
+new file mode 100644
+index 00000000..e25b125d
+--- /dev/null
++++ b/tests/topopt/test_auto_keepout.py
+@@ -0,0 +1,161 @@
++"""条件面から決めた「置けない所」(`duocad/topopt/auto_keepout.py`)の契約。
++
++落ちたら、利用者が除外ソリッドを置き忘れた題材で、ボルト穴の中や壁の中に材料が置かれるか(域が足りない)、
++置いてよい所が消される(域が広すぎる)。手で置いた除外と同じ設計空間のセルを消すことが、最初の守りになる。
++"""
++from __future__ import annotations
++
++import dataclasses
++
++import numpy as np
++import pytest
++
++from duocad import optimize_run, query
++from duocad.server import Session
++from duocad.topopt import auto_keepout as ak
++from duocad.topopt import design_space as ds
++from session_support import cylinder, face_with_normal, four_conditions, pad, select
++
++DEVIATION = 0.2
++
++
++def _inside(zones, point) -> bool:
++    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
++    from OCP.TopAbs import TopAbs_State
++    from OCP.gp import gp_Pnt
++
++    for zone in zones:
++        for shape in zone.shapes:
++            classifier = BRepClass3d_SolidClassifier(shape, gp_Pnt(*point), 1e-6)
++            if classifier.State() == TopAbs_State.TopAbs_IN:
++                return True
++    return False
++
++
++def _hole_face(body) -> int:
++    for face in query.describe_faces(body.shape):
++        if face.get("kind") == "cylinder_full":
++            return int(face["index"])
++    raise AssertionError("穴の面が無い")
++
++
++@pytest.fixture
++def two_walls(tmp_path):
++    session = Session(DEVIATION, models_dir=tmp_path / "models")
++    left, right, fixed, load = four_conditions(session)
++    return session, left, right
++
++
++@pytest.fixture
++def plate_with_bolt_hole(tmp_path):
++    """24 x 24 x 12 の板の中央に半径 4 の貫通穴。穴の内壁を拘束し、離れた台の上面に荷重(`topopt_idle_dilution_small` と同じ形)。"""
++    session = Session(DEVIATION, models_dir=tmp_path / "models")
++    plate = pad(session, 24.0, 24.0, 12.0)
++    cylinder(session, 4.0, 14.0, center=(12.0, 12.0), mode="cut")
++    plate = session.document.get_body(plate.id)
++    block = pad(session, 10.0, 10.0, 12.0, corner=(60.0, 7.0))
++    top = face_with_normal(block, 0.0, 0.0, 1.0)
++    select(session, [{"body": plate.id, "kind": "body"}, {"body": block.id, "kind": "body"}])
++    session.set_preserve_bodies()
++    select(session, [{"body": plate.id, "kind": "face", "index": _hole_face(plate)}])
++    session.set_fixtures()
++    select(session, [{"body": block.id, "kind": "face", "index": top}])
++    session.set_loads(300.0, [0.0, 0.0, -1.0])
++    session.clear_selection()
++    return session
++
++
++def test_a_planar_fixed_face_makes_the_half_space_behind_it_a_wall(two_walls) -> None:
++    """落ちたら、壁の中(拘束面の向こう)に材料が置ける、または面の手前まで消えている。"""
++    session, _, _ = two_walls
++    zones, notes = ak.auto_zones(session.document, ak.Rules())
++    assert not notes
++    assert _inside(zones, (-0.5, 20.0, 20.0)) and _inside(zones, (-30.0, 100.0, -50.0))
++    assert not _inside(zones, (0.5, 20.0, 20.0)) and not _inside(zones, (35.0, 20.0, 20.0))
++
++
++def test_the_wall_is_refused_when_a_keep_body_is_on_the_far_side(two_walls) -> None:
++    """落ちたら、保持ボディを壁に埋める半空間を作っている(拘束面を別の面に替えると保持が除外に食われる)。"""
++    session, left, right = two_walls
++    doc = session.document
++    side = face_with_normal(doc.get_body(left.id), 1.0, 0.0, 0.0)
++    select(session, [{"body": left.id, "kind": "face", "index": side}])
++    session.set_fixtures()
++    session.clear_selection()
++    zones, notes = ak.auto_zones(doc, ak.Rules())
++    assert any("半空間にせず" in note for note in notes)
++    assert _inside(zones, (10.5, 20.0, 20.0))
++    assert not _inside(zones, (35.0, 20.0, 20.0)), "右の保持ボディのある側まで半空間が届いている"
++
++
++def test_a_planar_load_face_keeps_its_front_free_only_when_asked(two_walls) -> None:
++    """荷重面の前は既定では空けない(置き場所が荷重の掛け方しだいで未確定)。頼んだときだけ、面の輪郭の柱を深さ分空ける。"""
++    session, _, right = two_walls
++    doc = session.document
++    default, _ = ak.auto_zones(doc, ak.Rules())
++    asked, _ = ak.auto_zones(doc, ak.Rules(load_plane="prism", load_depth_mm=4.0))
++    top = (65.0, 20.0, 42.0)
++    assert not _inside(default, top) and _inside(asked, top)
++    assert not _inside(asked, (65.0, 20.0, 38.0)) and not _inside(asked, (65.0, 50.0, 42.0))
++    assert not _inside(asked, (65.0, 20.0, 45.0)), "深さ 4 mm を超えて空いている"
++
++
++def test_a_fixed_bolt_hole_keeps_the_hole_and_a_wider_seat_outside_the_plate(plate_with_bolt_hole) -> None:
++    """落ちたら、穴の中や座面に材料が置ける(板の外の半径 8 mm)、または板の肉(穴と座面の間)まで消えて保持と衝突する。"""
++    zones, notes = ak.auto_zones(plate_with_bolt_hole.document, ak.Rules())
++    assert not notes
++    assert _inside(zones, (12.0, 12.0, 6.0)) and _inside(zones, (12.0, 12.0, 100.0))
++    assert _inside(zones, (19.5, 12.0, 20.0)) and _inside(zones, (12.0, 19.5, -20.0))
++    assert not _inside(zones, (21.0, 12.0, 20.0))
++    assert not _inside(zones, (18.0, 12.0, 6.0)), "板の肉(穴と座面の間)が除外に入っている"
++
++
++def test_the_automatic_zones_remove_the_same_design_cells_as_hand_placed_excludes(plate_with_bolt_hole) -> None:
++    """落ちたら、手置きの除外(穴の円柱と座面の円柱)と自動の域が消す設計空間のセルが食い違う。"""
++    session = plate_with_bolt_hole
++    doc = session.document
++    hand_bodies = []
++    for radius, z0, z1 in ((4.0, -30.0, 40.0), (8.0, 12.0, 40.0), (8.0, -30.0, 0.0)):
++        sketch = session.sketch_create("XY")["sketch_id"]
++        session.add_circle(sketch, [12.0, 12.0], 2 * radius)
++        select(session, [{"sketch": sketch, "index": 1}])
++        session.extrude(z1 - z0, mode="new")
++        body = doc.bodies[-1]
++        if z0:
++            select(session, [{"body": body.id, "kind": "body"}])
++            session.move_body(0.0, 0.0, z0)
++        hand_bodies.append(body.id)
++        session.clear_selection()
++    select(session, [{"body": bid, "kind": "body"} for bid in hand_bodies])
++    session.set_exclude_bodies()
++    session.clear_selection()
++    hand = optimize_run.build_conditions(doc)
++    doc.optimize.exclude_bodies = []
++    auto = optimize_run.build_conditions(doc, ak.Rules())
++    assert hand.conditions.obstacle is not None and auto.conditions.obstacle is not None
++    spaces = [ds.derive(b.conditions, spacing=2.0) for b in (hand, auto)]
++    assert spaces[0].grid.shape == spaces[1].grid.shape
++    assert int(spaces[0].mask.sum()) < int(ds.derive(dataclasses.replace(hand.conditions, obstacle=None), spacing=2.0).mask.sum())
++    assert (spaces[0].mask != spaces[1].mask).sum() == 0
++
++
++def test_without_rules_the_bundle_has_no_automatic_excludes(plate_with_bolt_hole) -> None:
++    """落ちたら、自動の除外を頼んでいないのに除外が足されている。"""
++    bundle = optimize_run.build_conditions(plate_with_bolt_hole.document)
++    assert bundle.auto_excludes == () and bundle.conditions.obstacle is None
++    assert bundle.exclude_shapes(plate_with_bolt_hole.document) == ()
++
++
++def test_the_overlap_of_a_finished_mesh_with_the_zones_is_measured_in_mm3(two_walls) -> None:
++    """落ちたら、警告の体積(壁の中の材料)が実際の重なりと合わない。"""
++    import manifold3d as m3
++
++    session, _, _ = two_walls
++    zones, _ = ak.auto_zones(session.document, ak.Rules())
++    cube = m3.Manifold.cube((10.0, 10.0, 10.0)).translate((-2.0, 5.0, 5.0)).to_mesh64()
++    vertices = np.asarray(cube.vert_properties, float)[:, :3]
++    faces = np.asarray(cube.tri_verts, np.int64)
++    volumes = ak.overlap_volumes(vertices, faces, zones)
++    assert volumes["auto:fixed0:wall"] == pytest.approx(200.0, abs=1e-6)
++    assert ak.warning_text({"auto:fixed0:wall": 0.5}) == ""
++    assert "200 mm³" in ak.warning_text(volumes)

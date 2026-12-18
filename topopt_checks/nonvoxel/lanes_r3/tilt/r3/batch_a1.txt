@@ -1,0 +1,4 @@
+# 1 本目: dilution120 の円錐(PARDISO)。T=2.0、探索の順位は公称のエネルギー
+peel dilution120 --alpha 15 --solver pardiso --tag p_dilution120_a15_t2
+peel dilution120 --alpha 10 --solver pardiso --tag p_dilution120_a10_t2
+peel dilution120 --alpha 5 --solver pardiso --tag p_dilution120_a5_t2

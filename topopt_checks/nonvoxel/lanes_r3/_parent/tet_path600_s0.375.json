@@ -1,0 +1,42 @@
+{
+ "case": "path600",
+ "mesh": "<lab>/lanes/surfstress/r3/out/noise_path600_s0.375.npz",
+ "t": {
+  "sf": 2.250231742898527,
+  "sf_pm": 2.6445739203455667,
+  "top": 17.775946911350534,
+  "dof": 96507,
+  "tets": 20416,
+  "surface_triangles": 4520,
+  "volume": 11224.883116727353,
+  "residual": 3.405459018132353e-13,
+  "pardiso_mb": 506,
+  "top4_at": [
+   40.56,
+   9.68,
+   29.47
+  ],
+  "solver": "pardiso",
+  "seconds": 14.5,
+  "peak_mb": 860
+ },
+ "fine": {
+  "sf": 2.1354249356038726,
+  "sf_pm": 2.593211741988864,
+  "top": 18.73163478288619,
+  "dof": 93411,
+  "tets": 19785,
+  "surface_triangles": 4338,
+  "volume": 11226.226579411283,
+  "residual": 3.629123791112658e-13,
+  "pardiso_mb": 491,
+  "top4_at": [
+   41.12,
+   9.49,
+   29.02
+  ],
+  "solver": "pardiso",
+  "seconds": 19.9,
+  "peak_mb": 860
+ }
+}

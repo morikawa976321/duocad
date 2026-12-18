@@ -1,0 +1,29 @@
+v2c5 dilution120 --module sdf_v2 --shift 0.5
+v2c5 dilution300 --module sdf_v2 --shift 0.5
+v2c5 path600 --module sdf_v2 --shift 0.5
+p0s5 dilution120 --module proto --shift 0.5
+p0s5 dilution300 --module proto --shift 0.5
+p0s5 path600 --module proto --shift 0.5
+v2c45 dilution120 --module sdf_v2 --shift 0.45
+v2c45 dilution300 --module sdf_v2 --shift 0.45
+p0s45 dilution120 --module proto --shift 0.45
+p0s45 dilution300 --module proto --shift 0.45
+v2c25 dilution120 --module sdf_v2 --shift 0.25
+v2c25 dilution300 --module sdf_v2 --shift 0.25
+v2c25 path600 --module sdf_v2 --shift 0.25
+a-nobb dilution120 --module sdf_v2 --opt backbone_on=false
+a-nobb dilution300 --module sdf_v2 --opt backbone_on=false
+a-nobb path600 --module sdf_v2 --opt backbone_on=false
+a-mono dilution120 --module sdf_v2 --opt monotone=true
+kw hanger90 --keepwidth r3/out/p0_hanger90.npz
+pf dilution120 --peelfix
+pf dilution300 --peelfix
+pf path600 --peelfix
+a-mono dilution300 --module sdf_v2 --opt monotone=true
+a-mono path600 --module sdf_v2 --opt monotone=true
+pf2 dilution300 --peelfix --peelfix-grow 0.4
+pf2 dilution120 --peelfix --peelfix-grow 0.4
+pf2 path600 --peelfix --peelfix-grow 0.4
+v2c10 dilution120 --module sdf_v2 --shift 0.1
+v2c35 dilution120 --module sdf_v2 --shift 0.35
+pf2w dilution300 --peelfix --peelfix-grow 0.4 --wl

@@ -1,0 +1,42 @@
+{
+ "case": "dilution120",
+ "mesh": "<lab>/lanes/lsnull/r3/out/q3_dilution120_S4.npz",
+ "t": {
+  "sf": 2.138092110677363,
+  "sf_pm": 2.8124455187071216,
+  "top": 18.708267899331855,
+  "dof": 234105,
+  "tets": 48396,
+  "surface_triangles": 12574,
+  "volume": 12752.858873765083,
+  "residual": 3.7475715305058734e-11,
+  "pardiso_mb": 1703,
+  "top4_at": [
+   52.36,
+   12.56,
+   13.85
+  ],
+  "solver": "pardiso",
+  "seconds": 38.9,
+  "peak_mb": 2412
+ },
+ "fine": {
+  "sf": 2.045643708621199,
+  "sf_pm": 2.8281395475198363,
+  "top": 19.553747229502015,
+  "dof": 267483,
+  "tets": 56895,
+  "surface_triangles": 12212,
+  "volume": 12753.226068937625,
+  "residual": 3.6664942147661506e-11,
+  "pardiso_mb": 2056,
+  "top4_at": [
+   52.34,
+   12.79,
+   14.05
+  ],
+  "solver": "pardiso",
+  "seconds": 81.1,
+  "peak_mb": 2539
+ }
+}

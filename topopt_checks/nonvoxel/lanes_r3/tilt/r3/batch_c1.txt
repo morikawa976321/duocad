@@ -1,0 +1,8 @@
+# 簡単な代わり(dilution120): (a) 目標安全率だけ上げる (b) 横荷重を足す (c) 最小幅だけ上げる。傾き円錐は入れない(alpha 0)
+peel dilution120 --alpha 0 --target 3.0 --tag s_dilution120_a_t3 --noscore2
+peel dilution120 --alpha 0 --target 2.5 --tag s_dilution120_a_t2.5 --noscore2
+peel dilution120 --alpha 0 --target 3.5 --tag s_dilution120_a_t3.5 --noscore2
+peel dilution120 --alpha 0 --lateral x:0.268 --tag s_dilution120_b_x --noscore2
+peel dilution120 --alpha 0 --lateral x:0.268 y:0.268 --tag s_dilution120_b_xy --noscore2
+peel dilution120 --alpha 0 --min-width 6 --tag s_dilution120_c_w6 --noscore2
+peel dilution120 --alpha 0 --min-width 8 --tag s_dilution120_c_w8 --noscore2

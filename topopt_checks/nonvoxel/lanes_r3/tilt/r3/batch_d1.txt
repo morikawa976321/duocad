@@ -1,0 +1,9 @@
+# 目標安全率 1.5 と 1.2 の曲線(dilution120)。T=2.0 の行は batch_a1 / batch_b1 にある
+peel dilution120 --alpha 15 --solver pardiso --target 1.5 --tag p_dilution120_a15_t1.5 --noscore2
+peel dilution120 --alpha 0 --target 1.5 --tag p_dilution120_a0_t1.5 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --target 1.5 --tag p_dilution120_a10_t1.5 --noscore2
+peel dilution120 --alpha 5 --solver pardiso --target 1.5 --tag p_dilution120_a5_t1.5 --noscore2
+peel dilution120 --alpha 15 --solver pardiso --target 1.2 --tag p_dilution120_a15_t1.2 --noscore2
+peel dilution120 --alpha 0 --target 1.2 --tag p_dilution120_a0_t1.2 --noscore2
+peel dilution120 --alpha 10 --solver pardiso --target 1.2 --tag p_dilution120_a10_t1.2 --noscore2
+peel dilution120 --alpha 5 --solver pardiso --target 1.2 --tag p_dilution120_a5_t1.2 --noscore2

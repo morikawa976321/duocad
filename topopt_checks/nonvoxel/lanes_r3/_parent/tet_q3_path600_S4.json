@@ -1,0 +1,42 @@
+{
+ "case": "path600",
+ "mesh": "<lab>/lanes/lsnull/r3/out/q3_path600_S4.npz",
+ "t": {
+  "sf": 2.3998970741534746,
+  "sf_pm": 2.855110969300392,
+  "top": 16.667381460144227,
+  "dof": 140370,
+  "tets": 28234,
+  "surface_triangles": 8534,
+  "volume": 10001.826254224208,
+  "residual": 1.6133222403006386e-12,
+  "pardiso_mb": 796,
+  "top4_at": [
+   46.0,
+   14.05,
+   23.88
+  ],
+  "solver": "pardiso",
+  "seconds": 25.3,
+  "peak_mb": 5071
+ },
+ "fine": {
+  "sf": 2.313703586804109,
+  "sf_pm": 2.8347489130877164,
+  "top": 17.288299256713138,
+  "dof": 160899,
+  "tets": 33245,
+  "surface_triangles": 8582,
+  "volume": 10002.487192041197,
+  "residual": 1.5368135414435196e-12,
+  "pardiso_mb": 934,
+  "top4_at": [
+   46.24,
+   14.06,
+   23.79
+  ],
+  "solver": "pardiso",
+  "seconds": 47.3,
+  "peak_mb": 5071
+ }
+}

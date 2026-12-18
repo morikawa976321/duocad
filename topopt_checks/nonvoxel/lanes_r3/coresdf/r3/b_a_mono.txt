@@ -1,0 +1,3 @@
+a-mono dilution120 --module sdf_v2 --opt monotone=true
+a-mono dilution300 --module sdf_v2 --opt monotone=true
+a-mono path600 --module sdf_v2 --opt monotone=true

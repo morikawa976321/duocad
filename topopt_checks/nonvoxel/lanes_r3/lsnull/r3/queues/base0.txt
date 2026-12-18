@@ -1,0 +1,16 @@
+# quant(2回目の制御)の設定表。S0 は 2回目の再現(13,334 / 11,905 / 18,423)。
+quant_dilution120_S0 dilution120 --update quant
+quant_path600_S0 path600 --update quant
+quant_dilution300_S0 dilution300 --update quant
+quant_dilution120_S1 dilution120 --update quant --dt 0.45
+quant_path600_S1 path600 --update quant --dt 0.45
+quant_dilution300_S1 dilution300 --update quant --dt 0.45
+quant_dilution120_S2 dilution120 --update quant --pnorm 6
+quant_path600_S2 path600 --update quant --pnorm 6
+quant_dilution300_S2 dilution300 --update quant --pnorm 6
+quant_dilution120_S3 dilution120 --update quant --shift 0.5 0.5 0.5
+quant_path600_S3 path600 --update quant --shift 0.5 0.5 0.5
+quant_dilution300_S3 dilution300 --update quant --shift 0.5 0.5 0.5
+quant_dilution120_S4 dilution120 --update quant --qmax 0.95
+quant_path600_S4 path600 --update quant --qmax 0.95
+quant_dilution300_S4 dilution300 --update quant --qmax 0.95

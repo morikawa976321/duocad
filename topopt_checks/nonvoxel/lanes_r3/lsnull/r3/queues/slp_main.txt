@@ -1,0 +1,31 @@
+# slp(上限なし・a,b を実測で当てはめ)・q3(2回目の更新のまま 0.667 mm 格子でも 6 反復)・quant S5。12/16 22:35 に並べ替え: q3 が 10% 軽かったので、q3 の dilution300・hanger90・path3000 を先に、slp の dilution300(S0 で 33,685 と合格線を大きく超えた)は後ろへ
+slp_dilution120_S0 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit
+slp_path600_S0 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit
+slp_dilution300_S0 dilution300 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit
+slp_dilution120_S1 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --dt 0.45
+slp_path600_S1 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --dt 0.45
+slp_dilution120_S2 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --pnorm 6
+slp_path600_S2 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --pnorm 6
+slp_dilution120_S3 dilution120 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --shift 0.5 0.5 0.5
+slp_path600_S3 path600 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --shift 0.5 0.5 0.5
+q3_dilution120_S0 dilution120 --update quant --iters3 6
+q3_path600_S0 path600 --update quant --iters3 6
+q3_dilution120_S1 dilution120 --update quant --iters3 6 --dt 0.45
+q3_path600_S1 path600 --update quant --iters3 6 --dt 0.45
+q3_dilution120_S2 dilution120 --update quant --iters3 6 --pnorm 6
+q3_path600_S2 path600 --update quant --iters3 6 --pnorm 6
+q3_dilution120_S3 dilution120 --update quant --iters3 6 --shift 0.5 0.5 0.5
+q3_path600_S3 path600 --update quant --iters3 6 --shift 0.5 0.5 0.5
+q3_dilution300_S0 dilution300 --update quant --iters3 6
+q3_hanger90_S0 hanger90 --update quant --iters3 6
+q3_path3000_S0 path3000 --update quant --iters3 6
+q3_dilution300_S1 dilution300 --update quant --iters3 6 --dt 0.45
+quant_dilution120_S5 dilution120 --update quant --dt 0.2 --pnorm 10 --shift 0.5 0 0
+quant_path600_S5 path600 --update quant --dt 0.2 --pnorm 10 --shift 0.5 0 0
+q3_dilution300_S2 dilution300 --update quant --iters3 6 --pnorm 6
+q3_dilution300_S3 dilution300 --update quant --iters3 6 --shift 0.5 0.5 0.5
+q3_dilution120_S4 dilution120 --update quant --iters3 6 --qmax 0.95
+q3_path600_S4 path600 --update quant --iters3 6 --qmax 0.95
+q3_dilution300_S4 dilution300 --update quant --iters3 6 --qmax 0.95
+slp_dilution300_S1 dilution300 --update slp --slp-a 2.4 --slp-b 0.15 --slp-fit --dt 0.45
+# 12/16 23:10 slp の dilution300 S2・S3 と quant の dilution300 S5 は外した(slp は S0 で 33,580 と quant の 1.8 倍で、結論が変わらない)
