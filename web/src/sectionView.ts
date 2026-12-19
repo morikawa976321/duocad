@@ -9,7 +9,16 @@
  */
 import * as THREE from 'three'
 
-import { arrowScreenSegment, createArrowMesh, hitsArrow, nearestAxisParameter, worldPerPixelOn } from './axisHandle'
+import {
+  arrowMovedOnScreen,
+  arrowScreenSegment,
+  createArrowMesh,
+  fitArrowBase,
+  hitsArrow,
+  nearestAxisParameter,
+  worldPerPixelOn,
+  type ScreenRect,
+} from './axisHandle'
 import type { BasePlaneName } from './session'
 import {
   BASE_PLANES,
@@ -20,18 +29,9 @@ import {
   SECTION_FRAME_COLOR,
   SECTION_FRAME_MARGIN_MIN_MM,
   SECTION_FRAME_MARGIN_RATIO,
-  SECTION_HANDLE,
   withDepthBias,
 } from './viewportConstants'
 import type { SectionState } from './viewportTypes'
-
-/** コンテナ内の画素の矩形(左上原点)。 */
-export interface ScreenRect {
-  left: number
-  top: number
-  right: number
-  bottom: number
-}
 
 export interface SectionViewDeps {
   /** その画素を通るレイ。使い回しの実体なので受け取ったらすぐ読む。 */
@@ -89,36 +89,6 @@ export interface SectionView {
 }
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0)
-/** 寄せ直す回数の上限。透視では寄せた先で矢印の画面上の向きが少し変わるので、1回では縁に掛かることがある。 */
-const FIT_STEPS = 4
-/** 矢印の画面上の長さ[px]。 */
-const ARROW_PX = SECTION_HANDLE.shaftLength + SECTION_HANDLE.coneLength
-/** 毎フレームの寄せ直しで、これより動いたら描き直させる[px]。カメラの行列の 1e-8 ほどの揺れでは描き直さない。 */
-const REDRAW_PX = 0.01
-
-/** 線分を平行移動して [lo, hi] に収める移動量(1軸ぶん)。収まらない長さなら中央に置く。 */
-function shiftInto(a: number, b: number, lo: number, hi: number): number {
-  const low = lo - Math.min(a, b)
-  const high = hi - Math.max(a, b)
-  if (low > high) return (low + high) / 2
-  return Math.min(Math.max(0, low), high)
-}
-
-/**
- * 画面上の線分 `base`→`tip` を平行移動だけで `area` の縁から `margin` 内側へ収めたときの `base` の行き先。
- * 収まっていれば(縁ちょうどを含む)同じ座標を返す。
- */
-export function fitSegmentInRect(
-  base: { x: number; y: number },
-  tip: { x: number; y: number },
-  area: ScreenRect,
-  margin: number,
-): { x: number; y: number } {
-  return {
-    x: base.x + shiftInto(base.x, tip.x, area.left + margin, area.right - margin),
-    y: base.y + shiftInto(base.y, tip.y, area.top + margin, area.bottom - margin),
-  }
-}
 
 function planeSpec(plane: BasePlaneName): (typeof BASE_PLANES)[number] {
   const spec = BASE_PLANES.find((candidate) => candidate.name === plane)
@@ -370,60 +340,11 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     handle.position.copy(base)
   }
 
-  const eye = new THREE.Vector3()
-  const forward = new THREE.Vector3()
-  const scratchC = new THREE.Vector3()
   const previousBase = new THREE.Vector3()
 
   function fitToArea(): void {
-    const camera = deps.camera()
-    eye.setFromMatrixPosition(camera.matrixWorld)
-    forward.setFromMatrixColumn(camera.matrixWorld, 2).negate().normalize()
-    const minDepth = camera.near * 2
-    const maxDepth = camera.far / 2
-    const homeDepth = scratchC.copy(home).sub(eye).dot(forward)
-    // 透視でカメラの裏・手前すぎる根元は、同じ距離だけ前へ出す(横の位置は保つ)
-    let depth =
-      homeDepth >= minDepth && homeDepth <= maxDepth
-        ? homeDepth
-        : THREE.MathUtils.clamp(home.distanceTo(eye), minDepth, maxDepth)
-    base.copy(home).addScaledVector(forward, depth - homeDepth)
-    // カメラを向いた矢印の先が near を越えるなら、越えなくなるまで奥へ下げる(越えると先が切れ、射影できず掴めない)。
-    // 先までの奥行きの差は、透視では根元の奥行きに比例し、正投影では一定。
-    const lean = arrowDir.dot(forward)
-    const scale = lean < 0 ? worldPerPixelAt(base) : null
-    if (scale !== null) {
-      const reach = -lean * ARROW_PX * scale
-      if (depth - reach < minDepth) {
-        const ratio = reach / depth
-        const needed = 'isPerspectiveCamera' in camera ? (ratio < 1 ? minDepth / (1 - ratio) : depth) : minDepth + reach
-        const next = Math.min(needed, maxDepth)
-        base.addScaledVector(forward, next - depth)
-        depth = next
-      }
-    }
-    // 先に根元の点だけを範囲へ入れる。範囲の遠い外では透視で矢印の見かけが大きく歪み、その形で寄せると
-    // 縁から離れすぎるか、反対側へ跳ねて収まらない。
-    const area = deps.handleArea()
-    const start = deps.project(base)
-    if (start === null || !moveTo(fitSegmentInRect(start, start, area, SECTION_HANDLE.edgeMargin), depth)) return
-    for (let step = 0; step < FIT_STEPS; step += 1) {
-      const segment = handleSegment()
-      if (segment === null) return
-      const target = fitSegmentInRect(segment.a, segment.b, area, SECTION_HANDLE.edgeMargin)
-      if (target.x === segment.a.x && target.y === segment.a.y) return
-      if (!moveTo(target, depth)) return
-    }
-  }
-
-  /** 根元を、画素 `target` を通るレイの上で奥行き `depth` の点へ。`fitToArea` が `eye` / `forward` を埋めてから呼ぶ。 */
-  function moveTo(target: { x: number; y: number }, depth: number): boolean {
-    const ray = deps.rayAt(target.x, target.y)
-    const along = ray.direction.dot(forward)
-    if (along <= 0) return false
-    const originDepth = scratchC.copy(ray.origin).sub(eye).dot(forward)
-    base.copy(ray.origin).addScaledVector(ray.direction, (depth - originDepth) / along)
-    return true
+    const view = { camera: deps.camera(), rayAt: deps.rayAt, project: deps.project }
+    fitArrowBase(base, home, arrowDir, view, deps.handleArea())
   }
 
   function handleAt(offsetX: number, offsetY: number): boolean {
@@ -553,7 +474,7 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
       const scale = worldPerPixelAt(base)
       if (scale === null) return false
       handle.scale.setScalar(scale)
-      return base.distanceTo(previousBase) / scale > REDRAW_PX || Math.abs(previousScale - scale) * ARROW_PX > REDRAW_PX * scale
+      return arrowMovedOnScreen(previousBase, base, previousScale, scale)
     },
     dispose() {
       for (const bodyId of [...stencilMeshes.keys()]) disposeStencil(bodyId)

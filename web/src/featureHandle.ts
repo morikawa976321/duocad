@@ -4,11 +4,23 @@
  * `commands/handleValue.ts`。状態の正は数値欄で、ここは写すだけ(動かした値は `onDrag` で返し、欄から戻ってくる)。
  *
  * 置き場は「値0の点 `origin` + 値の正の向き `axis` × 値」。根元が値と一緒に動くので、掴んだ所がカーソルの下に残る。
- * 置き場の求め方(重心・法線・二等分)は docs/VIEWPORT.md「押し出し・フィレットの矢印」。
+ * 画面に収まらなければ断面と同じく寄せる(`fitArrowBase`)。置き場の求め方(重心・法線・二等分)は
+ * docs/VIEWPORT.md「押し出し・フィレットの矢印」。
  */
 import * as THREE from 'three'
 
-import { arrowScreenSegment, createArrowMesh, createAxisDrag, hitsArrow, worldPerPixelOn, type AxisDrag, type ProjectToScreen } from './axisHandle'
+import {
+  arrowMovedOnScreen,
+  arrowScreenSegment,
+  createArrowMesh,
+  createAxisDrag,
+  fitArrowBase,
+  hitsArrow,
+  worldPerPixelOn,
+  type AxisDrag,
+  type ProjectToScreen,
+  type ScreenRect,
+} from './axisHandle'
 import type { BodyMesh, FaceSpan } from './bodyMesh'
 import { draggedHandleValue, type FeatureHandleSpec } from './commands/handleValue'
 import { frameVector } from './planeMath'
@@ -25,8 +37,10 @@ export interface HandleAnchor {
 export interface FeatureHandleDeps {
   /** その画素を通るレイ。使い回しの実体なので受け取ったらすぐ読む。 */
   rayAt(offsetX: number, offsetY: number): THREE.Ray
-  camera(): THREE.Camera
+  camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera
   project: ProjectToScreen
+  /** 矢印を収める範囲。浮いているパネルに覆われて掴めない所は外してある。 */
+  handleArea(): ScreenRect
   /** 対象(選んだ面・領域・辺)から置き場を求める。形がまだ届いていない・求まらないなら null(矢印を出さない)。 */
   anchorOf(spec: FeatureHandleSpec): HandleAnchor | null
   /** 矢印のドラッグで値が変わった。 */
@@ -47,8 +61,8 @@ export interface FeatureHandle {
   pointerUp(): void
   dragging(): boolean
   setHover(hovered: boolean): void
-  /** 毎フレーム。置き場の求め直しと、矢印の見かけの大きさを画素で保つ。 */
-  update(): void
+  /** 毎フレーム。置き場の求め直し、矢印の見かけの大きさを画素で保つことと画面に収めること。描き直しが要るほど動いたら true。 */
+  update(): boolean
   dispose(): void
 }
 
@@ -68,23 +82,35 @@ export function createFeatureHandle(deps: FeatureHandleDeps): FeatureHandle {
   let anchorStale = false
   /** 矢印が表している値(欄が空・読めないときは0の位置に置く)。 */
   let value = 0
+  /** 値の置き場。矢印が画面に収まっていれば根元はここ。 */
+  const home = new THREE.Vector3()
+  /** 矢印の根元。 */
   const base = new THREE.Vector3()
   const direction = new THREE.Vector3()
+  const previousBase = new THREE.Vector3()
   let hovered = false
-  let drag: { axis: AxisDrag; startValue: number } | null = null
+  /** `base` は掴んだときの根元(ドラッグ中の根元はその軸の上を値の差だけ動く)。 */
+  let drag: { axis: AxisDrag; startValue: number; base: THREE.Vector3 } | null = null
 
   function applyLit(): void {
     arrow.setLit(hovered || drag !== null)
   }
 
+  /** 根元を決め直す。`fit` なら画面に収める(カメラを読むので毎フレームの `update` だけ)。 */
+  function position(fit: boolean): void {
+    if (spec === null || anchor === null) return
+    home.copy(anchor.origin).addScaledVector(anchor.axis, value)
+    direction.copy(anchor.axis).multiplyScalar(spec.kind === 'extrude' && value < 0 ? -1 : 1)
+    if (drag !== null) base.copy(drag.base).addScaledVector(anchor.axis, value - drag.startValue)
+    else if (fit) fitArrowBase(base, home, direction, { camera: deps.camera(), rayAt: deps.rayAt, project: deps.project }, deps.handleArea())
+    else base.copy(home)
+    arrow.place(base, direction)
+  }
+
+  /** 値・対象が変わった。 */
   function place(): void {
-    const visible = spec !== null && anchor !== null
-    if (spec !== null && anchor !== null) {
-      base.copy(anchor.origin).addScaledVector(anchor.axis, value)
-      direction.copy(anchor.axis).multiplyScalar(spec.kind === 'extrude' && value < 0 ? -1 : 1)
-      arrow.place(base, direction)
-    }
-    object.visible = visible
+    position(false)
+    object.visible = spec !== null && anchor !== null
     deps.pickChanged()
   }
 
@@ -140,7 +166,7 @@ export function createFeatureHandle(deps: FeatureHandleDeps): FeatureHandle {
     handleAt,
     pointerDown(offsetX, offsetY) {
       if (anchor === null || !handleAt(offsetX, offsetY)) return false
-      drag = { axis: createAxisDrag(base, anchor.axis, deps.rayAt(offsetX, offsetY)), startValue: value }
+      drag = { axis: createAxisDrag(base, anchor.axis, deps.rayAt(offsetX, offsetY)), startValue: value, base: base.clone() }
       applyLit()
       return true
     },
@@ -168,9 +194,17 @@ export function createFeatureHandle(deps: FeatureHandleDeps): FeatureHandle {
     },
     update() {
       if (anchorStale) resolve()
-      if (!object.visible) return
-      const scale = worldPerPixelOn(deps.camera(), deps.project, base)
-      if (scale !== null) object.scale.setScalar(scale)
+      if (!object.visible) return false
+      // 描画より前に呼ばれ、カメラの行列は描画で初めて新しくなるので、先に更新してから読む(読まないと1フレーム遅れる)
+      const camera = deps.camera()
+      camera.updateMatrixWorld()
+      previousBase.copy(base)
+      const previousScale = object.scale.x
+      position(true)
+      const scale = worldPerPixelOn(camera, deps.project, base)
+      if (scale === null) return false
+      object.scale.setScalar(scale)
+      return arrowMovedOnScreen(previousBase, base, previousScale, scale)
     },
     dispose() {
       arrow.dispose()

@@ -88,10 +88,12 @@ const pixelOfZ = (z) => 50 - z
 
 let anchor = { origin: new THREE.Vector3(0, 0, 0), axis: new THREE.Vector3(0, 0, 1) }
 const dragged = []
+// 収める範囲は広く取り、置き場の検査に画面への寄せを混ぜない(寄せは下の段)
 const handle = createFeatureHandle({
   rayAt,
   camera: () => camera,
   project,
+  handleArea: () => ({ left: -1e4, top: -1e4, right: 1e4, bottom: 1e4 }),
   anchorOf: () => anchor,
   onDrag: (value) => dragged.push(value),
   pickChanged() {},
@@ -145,5 +147,47 @@ assert.ok(handle.object.visible)
 handle.setSpec(null)
 assert.ok(!handle.object.visible, 'コマンドが終われば消す')
 handle.dispose()
+
+// ---------------------------------------------------------------- 画面に収める(断面と同じ寄せ。issue #355)
+// 落ちたら、画面の外へ伸びた押し出し・フィレットの矢印が掴めないまま残る。400×400 画素で ±200mm、上が +Z。
+const wide = new THREE.OrthographicCamera(-200, 200, 200, -200, 0.1, 1000)
+wide.position.set(0, -100, 0)
+wide.up.set(0, 0, 1)
+wide.lookAt(0, 0, 0)
+wide.updateMatrixWorld()
+const wideProject = (point) => {
+  const ndc = point.clone().project(wide)
+  return { x: ((ndc.x + 1) / 2) * 400, y: ((1 - ndc.y) / 2) * 400 }
+}
+const wideRayAt = (x, y) => {
+  raycaster.setFromCamera(new THREE.Vector2((x / 400) * 2 - 1, -(y / 400) * 2 + 1), wide)
+  return raycaster.ray
+}
+const fitted = []
+const fitting = createFeatureHandle({
+  rayAt: wideRayAt,
+  camera: () => wide,
+  project: wideProject,
+  handleArea: () => ({ left: 0, top: 0, right: 400, bottom: 400 }),
+  anchorOf: () => ({ origin: new THREE.Vector3(0, 0, 150), axis: new THREE.Vector3(0, 0, 1) }),
+  onDrag: (value) => fitted.push(value),
+  pickChanged() {},
+})
+fitting.setSpec({ kind: 'extrude', targets: face, value: 10 })
+// 値の置き場は z=160(画素 y=40)で、88画素の矢印の先が上の縁を越える
+assert.equal(fitting.update(), true, '寄せたら描き直させる')
+const edgeMargin = 16
+const fittedBase = wideProject(fitting.object.position)
+near(fittedBase.y - 88, edgeMargin, '矢印の先が上の縁の内側に入る')
+near(fittedBase.x, 200, '横には動かさない')
+assert.equal(fitting.update(), false, '収まった後は描き直させない')
+assert.ok(fitting.pointerDown(200, fittedBase.y - 40), '寄せた矢印を掴める')
+fitting.pointerMove(200, fittedBase.y - 50)
+assert.deepEqual(fitted, [20], '寄せた矢印でも、動かした画素ぶん値が変わる')
+near(wideProject(fitting.object.position).y, fittedBase.y - 10, 'ドラッグ中は掴んだ根元から軸に沿って動く(カーソルの下から滑らない)')
+fitting.pointerUp()
+fitting.update()
+near(wideProject(fitting.object.position).y, fittedBase.y, '離すと寄せ直す')
+fitting.dispose()
 
 console.log('feature handle passed')

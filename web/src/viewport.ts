@@ -30,6 +30,7 @@ import { BASE_EXTENT, mmPerPixel, uvBoxOfPoints, type CameraProjection } from '.
 import { createOriginGizmo } from './originGizmo'
 import { DATUM_AXIS_DIRECTIONS } from './commands/command'
 import { createGhostLayer } from './ghostLayer'
+import type { ScreenRect } from './axisHandle'
 import { createFeatureHandle, featureAnchor } from './featureHandle'
 import { createSectionView } from './sectionView'
 import { createSelectionBand, type BandRect } from './selectionBand'
@@ -204,6 +205,12 @@ export function createViewport(container: HTMLElement): Viewport {
   const originGizmo = createOriginGizmo()
   scene.add(originGizmo.object)
 
+  /** 矢印のハンドル(断面・押し出し・フィレット)を収める範囲。verb の引数行と、左上に浮くブラウザの列を除く。 */
+  function handleArea(): ScreenRect {
+    const { width, height } = size()
+    return { left: browserPanelRight(), top: toolbarOverlayOffsetPx(), right: width, bottom: height }
+  }
+
   // ------------------------------------------------------------------ 断面表示(issue #6)
   //
   const section = createSectionView({
@@ -213,10 +220,7 @@ export function createViewport(container: HTMLElement): Viewport {
       const { width, height } = size()
       return projectRaw(point, width, height)
     },
-    handleArea() {
-      const { width, height } = size()
-      return { left: browserPanelRight(), top: toolbarOverlayOffsetPx(), right: width, bottom: height }
-    },
+    handleArea,
     onDrag(position) {
       sectionDragListener?.(position)
     },
@@ -234,6 +238,7 @@ export function createViewport(container: HTMLElement): Viewport {
       const { width, height } = size()
       return projectRaw(point, width, height)
     },
+    handleArea,
     anchorOf: (spec) =>
       featureAnchor(spec, {
         body: (bodyId) => bodies.get(bodyId)?.body,
@@ -2665,8 +2670,10 @@ export function createViewport(container: HTMLElement): Viewport {
     grid.followCursor(hoverAt === null ? null : planePointAt(hoverAt.x, hoverAt.y))
     // グリッドは毎フレームここだけを更新する(段の不透明度とカメラ行列。ジオメトリは無い)。
     grid.updateUniforms()
-    if (section.update()) invalidate()
-    featureHandle.update()
+    // 両方とも呼ぶ(`||` でつなぐと、断面が動いたフレームに矢印の寄せ直しが飛ぶ)
+    const sectionMoved = section.update()
+    const featureHandleMoved = featureHandle.update()
+    if (sectionMoved || featureHandleMoved) invalidate()
     renderIfNeeded()
   }
 

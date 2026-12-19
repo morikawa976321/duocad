@@ -68,7 +68,7 @@ assert.ok(shader.vertexShader.includes('gl_Position = projectionMatrix * biasedP
 assert.doesNotMatch(shader.vertexShader, writesViewPosition, 'mvPosition を書き換えている')
 
 // 矢印を画面に収める寄せ方(issue #355)。落ちたら、縁を越えた矢印が掴めないまま残るか、収まっている矢印が動く。
-const { fitSegmentInRect } = await import('../web/src/sectionView.ts')
+const { fitSegmentInRect } = await import('../web/src/axisHandle.ts')
 const { SECTION_HANDLE } = await import('../web/src/viewportConstants.ts')
 const screen = { left: 0, top: 0, right: 800, bottom: 600 }
 const fit = (base, tip, area = screen) => fitSegmentInRect(base, tip, area, 16)
