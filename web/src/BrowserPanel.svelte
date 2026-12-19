@@ -155,8 +155,6 @@
     return sketch.name ?? `スケッチ(${planeLabel(sketch.plane)})`
   }
 
-  const visibleCount = $derived(bodies.filter((body) => body.visible).length)
-  const visibleSketchCount = $derived(sketches.filter((sketch) => sketch.visible).length)
 
   function hoverBody(node: HTMLElement, bodyId: string | null) {
     let hovered = false
@@ -281,7 +279,6 @@
           >
             {bodiesOpen ? '▾' : '▸'} ボディ
           </button>
-          <span class="meta dim">{visibleCount}/{bodies.length} 表示</span>
         </div>
         {#if bodiesOpen}
           <div class="group-bulk">
@@ -314,7 +311,6 @@
                     />
                   </label>
                   <span class="parts-name">{body.name}</span>
-                  <span class="dim parts-count">{body.face_count}面</span>
                   <button
                     class="row-action"
                     onclick={() => startRename(body.body_id, body.name)}
@@ -343,7 +339,6 @@
           >
             {sketchesOpen ? '▾' : '▸'} スケッチ
           </button>
-          <span class="meta dim">{visibleSketchCount}/{sketches.length} 表示</span>
         </div>
         {#if sketchesOpen}
           <div class="group-bulk">
@@ -399,8 +394,6 @@
                   </button>
                   {#if sketch.sketch_id === activeSketchId}
                     <span class="tag on">編集中</span>
-                  {:else}
-                    <span class="dim sketch-count">{sketch.entities.length}図形</span>
                   {/if}
                   <button
                     class="row-action"
@@ -589,12 +582,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .parts-count,
-  .sketch-count {
-    flex: 0 0 auto;
-    font-size: var(--fs-meta);
   }
 
   .row-action {
