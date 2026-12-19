@@ -37,7 +37,8 @@
   }
 
   function onpointerdown(event: PointerEvent & { currentTarget: HTMLElement }): void {
-    if (event.button !== 0) return
+    // 掴んでいる間に触れた2本目の指で、掴み手を入れ替えない。
+    if (event.button !== 0 || drag !== null) return
     // 文字の範囲選択を始めない。
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -59,6 +60,8 @@
   function onkeydown(event: KeyboardEvent): void {
     const grow = side === 'left' ? 'ArrowRight' : 'ArrowLeft'
     const shrink = side === 'left' ? 'ArrowLeft' : 'ArrowRight'
+    // 修飾キー付き(Alt+← はブラウザの「戻る」)はブラウザのものとして通す。
+    if (event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key !== grow && event.key !== shrink) return
     event.preventDefault()
     onresize(width + (event.key === grow ? KEY_STEP : -KEY_STEP))

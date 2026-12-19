@@ -88,7 +88,6 @@ const PANEL_WIDTH_KEYS: Record<Side, string> = {
 function loadPanelWidth(side: Side): number {
   try {
     const raw = window.localStorage.getItem(PANEL_WIDTH_KEYS[side])
-    // 数でない値・範囲外の値は上下限か初期幅へ倒す(`clampToLimits`)。
     return clampToLimits(side, raw === null ? Number.NaN : Number.parseFloat(raw))
   } catch {
     return PANEL_LIMITS[side].initial

@@ -13,8 +13,9 @@ assert.equal(clampToLimits('right', 1e9), PANEL_LIMITS.right.max)
 // 実機検査の窓(1280px)では初期幅のまま出る(削ると実機検査の射影が変わる)。閉じた側は 0。
 assert.deepEqual(fitPanelWidths(1280, initial, both), initial)
 assert.deepEqual(fitPanelWidths(1280, initial, { left: true, right: false }), { left: initial.left, right: 0 })
-// 測る前(0)は削らない。
+// 測る前(0・数でない値)は削らない。
 assert.deepEqual(fitPanelWidths(0, { left: 600, right: 600 }, both), { left: 600, right: 600 })
+assert.deepEqual(fitPanelWidths(Number.NaN, { left: 600, right: 600 }, both), { left: 600, right: 600 })
 
 // 窓が狭いと、余裕(好み − 下限)の比で削ってビューポートに下限を残す。
 {

@@ -46,15 +46,15 @@ export function clampToLimits(side: Side, width: number): number {
 /**
  * 画面に出す幅。閉じている側は 0(トーストが右端へ寄るのに `--sidebar-w` の 0 を使う)。
  * ビューポートが `VIEWPORT_MIN_WIDTH` を割るぶんは、両方を下限へ向けて余裕(好みの幅 − 下限)の比で削る。
- * 下限より下へは削らない — それでも足りない窓ではビューポートが痩せる(固定幅だったころと同じ)。
- * `mainWidth` が 0 以下(まだ測っていない)なら削らない。
+ * 下限より下へは削らない — それでも足りない窓ではビューポートが痩せる。
+ * `mainWidth` が正の数でない(まだ測っていない)なら削らない。
  */
 export function fitPanelWidths(mainWidth: number, preferred: PanelPair, open: Record<Side, boolean>): PanelPair {
   const shown: PanelPair = {
     left: open.left ? clampToLimits('left', preferred.left) : 0,
     right: open.right ? clampToLimits('right', preferred.right) : 0,
   }
-  if (mainWidth <= 0) return shown
+  if (!(mainWidth > 0)) return shown
   const overflow = shown.left + shown.right + VIEWPORT_MIN_WIDTH - mainWidth
   if (overflow <= 0) return shown
   const slackLeft = open.left ? shown.left - PANEL_LIMITS.left.min : 0
