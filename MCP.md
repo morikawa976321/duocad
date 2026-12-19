@@ -165,6 +165,9 @@ Claude Desktopはstdioで繋ぐので、**あちらがduocadのプロセスを�
 - **ツールの応答は字下げなしの JSON で、数は小数9桁に丸める**（`net/wire.ai_text`。`2.0` は `2`）。保存と計算の値は丸めない。
   **アプリ内AI（`duocad/agent/loop.py`）も同じ関数で書く**ので、MCP とモデルへ渡る本文が同じになる。
   AI が丸めた座標を写し返しても誤差は 5e-10 mm 以下で、図形の端点を同じ点とみなす幅（1e-7 mm）に収まる。
+- **200 件を超える選択は、まとめ書きで返す**（issue #346。`net/wire.ai_text`）。続けて並ぶ同じボディ・スケッチの同じ種別を
+  `{"body": id, "edges": [...]}` など `set_selection` の refs と同じ形にまとめ、並べ替えない。`count` は全項目の数のまま。
+  変わるのは AI へ渡す本文だけで、画面・`run_script` の中の呼び出し・選択の照合は元の1件ずつの項目を読む。200 は測って決めた値ではない。
 - **`.mcp.json` と安定版の登録（`tools/stable/install.ps1`）は `alwaysLoad: true`**。ツールの定義を最初から渡し、使う前にツールを探す往復
   （ToolSearch）を省く（実測は docs/AI_INTEGRATION.md「Claude Code（MCP）経由の待ち時間の内訳」）。
 - **AIへ渡す手順の文（`initialize` の `instructions`）は `catalog.agent_instructions()` の1本**で、アプリ内AIエージェント
