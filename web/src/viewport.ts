@@ -2620,7 +2620,7 @@ export function createViewport(container: HTMLElement): Viewport {
     grid.followCursor(hoverAt === null ? null : planePointAt(hoverAt.x, hoverAt.y))
     // グリッドは毎フレームここだけを更新する(段の不透明度とカメラ行列。ジオメトリは無い)。
     grid.updateUniforms()
-    section.update()
+    if (section.update()) invalidate()
     renderIfNeeded()
   }
 
