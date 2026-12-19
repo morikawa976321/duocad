@@ -222,7 +222,7 @@ export function createViewport(container: HTMLElement): Viewport {
 
   // ------------------------------------------------------------------ 押し出し・フィレットの矢印(issue #356)
   //
-  // 状態の正は数値欄(`CommandHost.svelte`)。`setFeatureHandle` が唯一の書き手で、置き場はいま描いている形から測る。
+  // `setFeatureHandle` が唯一の書き手。
   const featureHandle = createFeatureHandle({
     rayAt,
     camera: () => camera,
@@ -2196,7 +2196,10 @@ export function createViewport(container: HTMLElement): Viewport {
       if (renderer.domElement.hasPointerCapture(event.pointerId)) {
         renderer.domElement.releasePointerCapture(event.pointerId)
       }
-      renderer.domElement.style.cursor = handleUnder(event.offsetX, event.offsetY) !== null ? 'grab' : ''
+      // ドラッグ中はホバーを測り直していない(離した所が矢印の外なら、次に動かすまで明るいまま残る)
+      const under = handleUnder(event.offsetX, event.offsetY)
+      for (const handle of draggables) handle.setHover(handle === under)
+      renderer.domElement.style.cursor = under !== null ? 'grab' : ''
       return
     }
     if (cube.pointerUp(event)) return

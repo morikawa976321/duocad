@@ -431,7 +431,8 @@
     // `cmd` へ一度だけ束ねる(`$derived` の読み直しは同じ値でも別の式として扱われ、TSのnarrowingが効かない)。
     const cmd = command
     // 確定を送った後は出さない(打った値は残すので、消した幽霊を同じ引数で出し直してしまう)。
-    const source = cmd === null || cmd.preview === 'none' || committed ? null : ghostBuilt
+    // `committed` の変化そのものでは読み直さない: 確定を送った瞬間に今の幽霊を消さず、応答までそのまま見せる。
+    const source = cmd === null || cmd.preview === 'none' || untrack(() => committed) ? null : ghostBuilt
     return source === null || cmd === null ? null : {
       verb: cmd.id,
       args: source.args,
@@ -538,8 +539,8 @@
     resetInputs()
   }
 
-  /** 確定を送ったが成否が未確定の間。Enter の二度打ちと幽霊の出し直しを止める。失敗(`commitFailed()`)か終わり(`ended()`)で降りる。 */
-  let committed = false
+  /** 確定を送ったが成否が未確定の間。Enter の二度打ちと幽霊の出し直しを止め、矢印を隠す。失敗(`commitFailed()`)か終わり(`ended()`)で降りる。 */
+  let committed = $state(false)
 
   /** 確定の応答待ちがこれを超えたら、待ちの1行に経過秒を出す。置いた値(実測でない。重いフィレットは最長 20 秒で断られる)。 */
   const LONG_WAIT_MS = 3000
@@ -841,8 +842,8 @@
   /** 矢印のドラッグで決まった値を、その数値欄に打ったことにする(プレビューと共有引数は打鍵と同じ経路で追う)。 */
   export function setHandleValue(value: number): void {
     const declared = command?.handle
-    if (declared === undefined) return
-    numberText = { ...numberText, [declared.arg]: formatHandleValue(value) }
+    if (declared === undefined || committed) return
+    numberText ={ ...numberText, [declared.arg]: formatHandleValue(value) }
     const spec = command?.args.find((candidate) => candidate.name === declared.arg)
     if (spec?.kind === 'number') lastEditedId = spec.inputId
   }

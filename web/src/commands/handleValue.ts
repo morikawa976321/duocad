@@ -41,7 +41,6 @@ export function draggedHandleValue(kind: FeatureHandleKind, start: number, delta
   return Math.max(rounded, HANDLE_VALUE_STEP)
 }
 
-/** 矢印で決めた値を数値欄の文字列へ。 */
 export function formatHandleValue(value: number): string {
   return String(Number(value.toFixed(HANDLE_VALUE_DECIMALS)))
 }

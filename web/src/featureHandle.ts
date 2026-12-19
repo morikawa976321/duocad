@@ -81,7 +81,6 @@ export function createFeatureHandle(deps: FeatureHandleDeps): FeatureHandle {
     const visible = spec !== null && anchor !== null
     if (spec !== null && anchor !== null) {
       base.copy(anchor.origin).addScaledVector(anchor.axis, value)
-      // 押し出しは向きを距離の符号に合わせる(負なら反対側へ伸びる)。半径は正だけ。
       direction.copy(anchor.axis).multiplyScalar(spec.kind === 'extrude' && value < 0 ? -1 : 1)
       arrow.place(base, direction)
     }

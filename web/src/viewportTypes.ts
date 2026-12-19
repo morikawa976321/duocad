@@ -549,7 +549,7 @@ export interface Viewport {
   setSection(state: SectionState): void
   /** ハンドルのドラッグで位置が動いた(App が状態を更新し `setSection` で書き戻す)。 */
   onSectionDrag(listener: (position: number) => void): void
-  /** 押し出し・フィレットの操作中の矢印(issue #356)。対象と値は数値欄が正で、null で消す。 */
+  /** 押し出し・フィレットの操作中の矢印(issue #356)。null で消す。 */
   setFeatureHandle(spec: FeatureHandleSpec | null): void
   /** 矢印のドラッグで値が変わった(App が数値欄へ書き、`setFeatureHandle` で戻ってくる)。 */
   onFeatureHandleDrag(listener: (value: number) => void): void
