@@ -106,7 +106,8 @@ def _content(shape: "TopoDS_Shape") -> bytes:
     return stream.getvalue()
 
 
-def build_boolean(kind: str, first: TopoDS_Shape, second: TopoDS_Shape, fuzzy: float = 0.0):
+def build_boolean(kind: str, first: TopoDS_Shape, second: TopoDS_Shape, fuzzy: float = 0.0, *, non_destructive: bool = False):
+    # `non_destructive`: 文書の形に結果を残さない計算で入力の許容差を書き換えないとき(docs/CAD_LIBRARY_PITFALLS.md の GF と同じ罠)。
     # 外部の罠: 2引数のコンストラクタはその場で演算まで実行する(`IsDone()` が `Build()` の前に真)。続けて `Build()` を呼ぶと
     # 同じ演算が2回走り(`_absorbed_fillet` 1 回が実測 4.0〜4.3 秒 → 2.8〜3.1 秒)、`SetFuzzyValue` は2回目にしか効かない。
     builder = {"fuse": BRepAlgoAPI_Fuse, "cut": BRepAlgoAPI_Cut, "common": BRepAlgoAPI_Common}[kind]()
@@ -117,6 +118,8 @@ def build_boolean(kind: str, first: TopoDS_Shape, second: TopoDS_Shape, fuzzy: f
     builder.SetTools(tools)
     if fuzzy:
         builder.SetFuzzyValue(fuzzy)
+    if non_destructive:
+        builder.SetNonDestructive(True)
     # 実測(2026-12-02、14 コア): フィレットの吸収の最後の和(本体 137 面)が 7.6 → 1.1 秒、実物の歯ブラシ立ての R7 3本同時が 92.5 → 24 秒。
     # 体積と面・辺の並び(添字)は直列と一致した。
     builder.SetRunParallel(True)

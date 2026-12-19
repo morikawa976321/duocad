@@ -881,6 +881,20 @@ def _boolean_bodies(target_shape: Any, tool_shapes: Sequence[Any], mode: str) ->
     }
 
 
+def removed_part(before: Any, after: Any) -> Optional[Any]:
+    """`before` のうち `after` に無い体積(`before − after`)。プレビューが「削られる部分」として見せる。無ければ None。
+
+    `after` は確定でそのまま文書に入る形なので、入力の許容差を書き換えない(`non_destructive`)。
+    """
+    builder = _brep_operations.build_boolean("cut", before, after, non_destructive=True)
+    if not builder.IsDone():
+        return None
+    shape = builder.Shape()
+    if shape is None or _brep_topology.is_null(shape) or not _brep_topology.subshapes(shape, TopAbs_SOLID):
+        return None
+    return shape
+
+
 # --------------------------------------------------------------------------------------
 # フィレット・面取り・円弧の幾何
 # --------------------------------------------------------------------------------------

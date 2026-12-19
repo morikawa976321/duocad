@@ -1,6 +1,7 @@
 /**
  * ボディの幽霊(確定前の姿)。2種類を1つの層に持つ:
  * - サーバの投機実行(`showPreview`): 「別の形」。本物を隠して幽霊を出す(重ねると半透明の中に古い形が透けて読めない)。
+ *   削る操作では、削られる部分(`removal`)を同じ描き方の赤で重ねる。
  * - ローカル幽霊(`showBodyGhosts`): 「同じ形の別の場所」。届いている生メッシュに行列を掛けるだけでサーバへ投げない。
  *   本物は隠さない(隠すと移動前後を見比べられない)。
  * スケッチの幽霊はここに無い。
@@ -28,6 +29,8 @@ import {
   PREVIEW_FILL_OPACITY,
   PREVIEW_GAP_PX,
   PREVIEW_HIDDEN_EDGE_WIDTH_PX,
+  REMOVAL_COLOR,
+  REMOVAL_EDGE_COLOR,
 } from './viewportConstants'
 import {
   bodyGhostMatrix,
@@ -55,7 +58,8 @@ export interface GhostLayerDeps {
 }
 
 export interface GhostLayer {
-  showPreview(entries: BodyGeometryUpdate[], removed?: readonly string[]): void
+  /** `removal` は削られる部分の形(赤で重ねる。本物の表示には触らない)。 */
+  showPreview(entries: BodyGeometryUpdate[], removed?: readonly string[], removal?: readonly GeometryPayload[]): void
   /** 出している投機実行のプレビューが、確定すると消す相手のボディか。 */
   removedByPreview(bodyId: string): boolean
   showBodyGhosts(entries: BodyGhost[]): void
@@ -88,10 +92,10 @@ function srgbVector(hex: number): THREE.Vector3 {
  * 加算なので重なりの順に依らない。出力を色空間の変換に通さないのは意図的: 比較で見た強さ(sRGB の値をそのまま足す)
  * に合わせてあり、変換すると弱い光がガンマで持ち上がって広い面までぼんやり光る。
  */
-function ghostRimMaterial(clippingPlanes: THREE.Plane[]): THREE.ShaderMaterial {
+function ghostRimMaterial(clippingPlanes: THREE.Plane[], color: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
-      color: { value: srgbVector(PREVIEW_COLOR) },
+      color: { value: srgbVector(color) },
       strength: { value: 0.85 },
       sharpness: { value: 5 },
     },
@@ -135,8 +139,7 @@ function ghostRimMaterial(clippingPlanes: THREE.Plane[]): THREE.ShaderMaterial {
   })
 }
 
-function createGhostMaterials(clippingPlanes: THREE.Plane[]) {
-  const resolution = new THREE.Vector2(1, 1)
+function createGhostMaterials(clippingPlanes: THREE.Plane[], resolution: THREE.Vector2, color: number, edgeColor: number) {
   // 全パスを透明物の列に入れる(`transparent: true`)。不透明物の列に置くと、奥行きだけのパスが半透明のグリッドや
   // スケッチの領域より先に奥行きを書き、ゴーストの奥にあるそれらが透けずに消える。
   const depth = new THREE.MeshBasicMaterial({
@@ -150,7 +153,7 @@ function createGhostMaterials(clippingPlanes: THREE.Plane[]) {
   })
   // 奥行きだけのパスより1単位手前: 同じ面だけが `<=` を通り、自分の奥の層は落ちる
   const fill = new THREE.MeshLambertMaterial({
-    color: PREVIEW_COLOR,
+    color,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: PREVIEW_FILL_OPACITY,
@@ -160,10 +163,10 @@ function createGhostMaterials(clippingPlanes: THREE.Plane[]) {
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 0,
   })
-  const rim = ghostRimMaterial(clippingPlanes)
+  const rim = ghostRimMaterial(clippingPlanes, color)
   const visibleEdge = withLineDepthBias(
     new LineMaterial({
-      color: PREVIEW_EDGE_COLOR,
+      color: edgeColor,
       linewidth: PREVIEW_EDGE_WIDTH_PX,
       resolution,
       transparent: true,
@@ -173,7 +176,7 @@ function createGhostMaterials(clippingPlanes: THREE.Plane[]) {
   )
   const hiddenEdge = withLineDepthBias(
     new LineMaterial({
-      color: PREVIEW_COLOR,
+      color,
       linewidth: PREVIEW_HIDDEN_EDGE_WIDTH_PX,
       resolution,
       dashed: true,
@@ -192,7 +195,6 @@ function createGhostMaterials(clippingPlanes: THREE.Plane[]) {
     rim,
     visibleEdge,
     hiddenEdge,
-    resolution,
     dispose() {
       for (const material of [depth, fill, rim, visibleEdge, hiddenEdge]) material.dispose()
     },
@@ -204,10 +206,16 @@ const chainedEdges = new WeakMap<GeometryPayload, Float32Array>()
 
 export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
   const { parent, clippingPlanes, buildShape, rawGeometry, setBodyVisible, pickChanged } = deps
-  const materials = createGhostMaterials(clippingPlanes)
+  const resolution = new THREE.Vector2(1, 1)
+  const materials = createGhostMaterials(clippingPlanes, resolution, PREVIEW_COLOR, PREVIEW_EDGE_COLOR)
+  const removalMaterials = createGhostMaterials(clippingPlanes, resolution, REMOVAL_COLOR, REMOVAL_EDGE_COLOR)
 
   /** 幽霊を1ボディぶん組んで `parent` へ足す(`matrix` はローカル幽霊の変換)。三角形が1つも無ければ null。 */
-  function buildGhost(payload: GeometryPayload, matrix: THREE.Matrix4 | null): GhostBody | null {
+  function buildGhost(
+    payload: GeometryPayload,
+    matrix: THREE.Matrix4 | null,
+    { depth, rim, hiddenEdge, fill, visibleEdge } = materials,
+  ): GhostBody | null {
     const shape = buildShape(payload)
     if (shape.faces.length === 0) {
       shape.dispose()
@@ -226,8 +234,8 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
       object.raycast = () => {} // 幽霊は指せない
       group.add(object)
     }
-    pass(new THREE.Mesh(geometry, materials.depth), 0)
-    pass(new THREE.Mesh(geometry, materials.rim), 1)
+    pass(new THREE.Mesh(geometry, depth), 0)
+    pass(new THREE.Mesh(geometry, rim), 1)
     let lineGeometry: LineSegmentsGeometry | null = null
     const boundary = shape.lines?.geometry.getAttribute('position')
     if (boundary !== undefined) {
@@ -237,12 +245,12 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
         chainedEdges.set(payload, chained)
       }
       lineGeometry = new LineSegmentsGeometry().setPositions(chained)
-      const hidden = new LineSegments2(lineGeometry, materials.hiddenEdge)
+      const hidden = new LineSegments2(lineGeometry, hiddenEdge)
       hidden.computeLineDistances()
       pass(hidden, 2)
     }
-    pass(new THREE.Mesh(geometry, materials.fill), 3)
-    if (lineGeometry !== null) pass(new LineSegments2(lineGeometry, materials.visibleEdge), 4)
+    pass(new THREE.Mesh(geometry, fill), 3)
+    if (lineGeometry !== null) pass(new LineSegments2(lineGeometry, visibleEdge), 4)
     parent.add(group)
     return {
       group,
@@ -257,8 +265,14 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
   /** body_id -> 投機実行の幽霊。三角形の無い形(null)でもキーは残す: `clearPreview` が隠した本物を戻す一覧を兼ねる。 */
   const previewMeshes = new Map<string, GhostBody | null>()
   const removedIds = new Set<string>()
+  /** 削られる部分の幽霊。本物を隠さないので `previewMeshes`(隠した本物を戻す一覧を兼ねる)に入れない。 */
+  let removalGhosts: GhostBody[] = []
 
-  function showPreview(entries: BodyGeometryUpdate[], removed: readonly string[] = []): void {
+  function showPreview(
+    entries: BodyGeometryUpdate[],
+    removed: readonly string[] = [],
+    removal: readonly GeometryPayload[] = [],
+  ): void {
     pickChanged() // 本物のBodyを隠すので、同じ画素が別のもの(または何も)を指す
     clearPreview()
     for (const entry of entries) {
@@ -271,6 +285,15 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
       previewMeshes.set(bodyId, null)
       removedIds.add(bodyId)
     }
+    for (const payload of removal) {
+      const ghost = buildGhost(payload, null, removalMaterials)
+      if (ghost !== null) removalGhosts.push(ghost)
+    }
+  }
+
+  function clearRemovalGhosts(): void {
+    for (const ghost of removalGhosts) ghost.dispose()
+    removalGhosts = []
   }
 
   /** body_id -> ローカル幽霊(変換後の姿)。`previewMeshes` とは別のMap(あちらは本物を隠す)。 */
@@ -320,6 +343,7 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
   function clearPreview(): void {
     // ローカル幽霊も一緒に消す(`update`/`prune`/`App.svelte` の中断が何も足さずに正しく消える)。
     clearBodyGhosts()
+    clearRemovalGhosts()
     removedIds.clear()
     pickChanged() // 隠していた本物が戻る(`showPreview` の対)
     if (previewMeshes.size === 0) return
@@ -356,19 +380,22 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
     clearPreview,
     rebuildAround,
     setLineResolution(width, height) {
-      materials.resolution.set(width, height)
+      resolution.set(width, height)
     },
     setWorldPerPixel(worldPerPixel) {
       // 線の通し距離[mm]を画素へ直す(`dashSize`/`gapSize` は画素で持つ)
       materials.hiddenEdge.dashScale = 1 / worldPerPixel
+      removalMaterials.hiddenEdge.dashScale = 1 / worldPerPixel
     },
     dispose() {
       // 本物の表示とピックは触らない(viewport ごと捨てる途中なので戻す先が無い)
       for (const ghost of [...bodyGhosts.values(), ...previewMeshes.values()]) ghost?.dispose()
       bodyGhosts.clear()
       previewMeshes.clear()
+      clearRemovalGhosts()
       bodyGhostInfo = []
       materials.dispose()
+      removalMaterials.dispose()
     },
   }
 }

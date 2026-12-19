@@ -137,6 +137,9 @@ class Command:
     #: 名前(`previewable=True` と組で使う)。投機実行は verb が失敗すると何も返せないので、失敗の手前の
     #: 形(`envelope_regions` の分裂)も見せたい verb はこちら。
     preview_session: Optional[str] = None
+    #: プレビューの応答に、削られる体積(形が変わったボディの `変える前 − 変えた後`)を `removal` として載せるか。
+    #: 画面はそれを赤いゴーストで重ねる(issue #357)。削れることのある操作でも、フィレット・面取りなど見せないと決めた verb は false。
+    preview_removal: bool = False
     #: 文書を変えるか(= 操作ログに載り、応答が状態配信になるか)。保存・書き出しは文書を
     #: 変えないので、応答は書いた先のパスだけを要求した接続へ返す。
     changes_document: bool = True
@@ -164,6 +167,8 @@ class Command:
             raise ValueError(f"{self.name}: プレビューは `Session` のメソッドを呼ぶ")
         if self.preview_session is not None and not self.previewable:
             raise ValueError(f"{self.name}: `preview_session` は `previewable=True` と組で使う")
+        if self.preview_removal and (not self.previewable or self.preview_session is not None):
+            raise ValueError(f"{self.name}: `preview_removal` は投機実行のプレビュー(`previewable=True`・`preview_session` なし)で使う")
         if self.feature is not None and self.feature not in FEATURES:
             raise ValueError(f"{self.name}: 未知の機能 {self.feature!r}({FEATURES})")
         if self.resets_selection is None:
@@ -894,6 +899,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="extrude",
         previewable=True,
+        preview_removal=True,
         resets_selection=True,
         note=(
             "**`mode` はWSでだけ必須**(既定の join に落ちると「切るつもりで足した」が"
@@ -964,6 +970,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="revolve",
         previewable=True,
+        preview_removal=True,
         resets_selection=True,
         note=(
             "**`mode` はWSでだけ必須**(`extrude` と同じ理由)。**`body_id` はWSのコマンドには無い**(`extrude` と同じ)。"
@@ -1030,6 +1037,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="loft",
         previewable=True,
+        preview_removal=True,
         resets_selection=True,
         note=(
             "**`mode` はWSでだけ必須**、**`body_id` はWSのコマンドには無い**(`extrude` と同じ)。"
@@ -1097,6 +1105,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="shell_body",
         previewable=True,
+        preview_removal=True,
         resets_selection=True,
     ),
     Command(
@@ -1162,6 +1171,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="offset_faces",
         previewable=True,
+        preview_removal=True,
         resets_selection=True,
     ),
     Command(
@@ -1206,6 +1216,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         session="boolean_body",
         previewable=True,
+        preview_removal=True,
         resets_selection=True,
     ),
     Command(

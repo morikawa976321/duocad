@@ -42,6 +42,9 @@ export const REGION_SELECTED_COLOR = 0xffb454
 export const PREVIEW_COLOR = 0x7ee081
 /** ゴーストの見えている辺。半透明の面(`PREVIEW_COLOR`)の上でも、灰色のボディの上でも読める明るさにする。 */
 export const PREVIEW_EDGE_COLOR = 0xc6f8c8
+/** 削る操作のプレビューで削られる部分(`removal`)。描き方は確定前の形のゴーストと同じで、色だけ替える。 */
+export const REMOVAL_COLOR = 0xff5c5c
+export const REMOVAL_EDGE_COLOR = 0xffc4c4
 /** ゴーストの一番手前の面の不透明度。奥の破線と光る輪郭が透けて読める薄さ。 */
 export const PREVIEW_FILL_OPACITY = 0.3
 /** ゴーストの見えている辺・隠れた辺(破線)の太さ[CSS px]。 */

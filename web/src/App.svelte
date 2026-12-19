@@ -1136,6 +1136,7 @@
     viewport?.showPreview(
       payload.bodies.map((body) => ({ bodyId: body.body_id, geometry: body.geometry })),
       payload.removed_bodies,
+      payload.removal.map((part) => part.geometry),
     )
     const ghost = payload.sketch_ghost
     if (ghost !== null) {
