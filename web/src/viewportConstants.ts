@@ -216,7 +216,8 @@ export const SECTION_FRAME_MARGIN_RATIO = 0.08
 export const SECTION_FRAME_MARGIN_MIN_MM = 2
 /**
  * ハンドル(矢印)の画面上の寸法[px]。`worldPerPixel` を掛けて毎フレーム世界寸法へ直す。
- * `pickRadius` は当たり判定だけの筒の半径。
+ * `pickRadius` は当たり判定だけの筒の半径。`edgeMargin` は矢印の軸を画面の縁から離す距離で、
+ * 円錐の半径と当たりの半径より大きく取る(縁に寄せた矢印も、太さごと見えて縁の手前から掴める)。
  */
 export const SECTION_HANDLE = {
   shaftLength: 70,
@@ -224,6 +225,7 @@ export const SECTION_HANDLE = {
   coneLength: 18,
   coneRadius: 7,
   pickRadius: 10,
+  edgeMargin: 16,
 } as const
 
 /**

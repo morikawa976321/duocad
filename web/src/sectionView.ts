@@ -28,13 +28,23 @@ import {
 } from './viewportConstants'
 import type { SectionState } from './viewportTypes'
 
+/** コンテナ内の画素の矩形(左上原点)。 */
+export interface ScreenRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
 export interface SectionViewDeps {
   /** その画素を通るレイ。使い回しの実体なので受け取ったらすぐ読む。 */
   rayAt(offsetX: number, offsetY: number): THREE.Ray
   /** いま使っているカメラ(透視と正投影で差し替わる)。 */
-  camera(): THREE.Camera
+  camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera
   /** 世界座標 → コンテナ内の画素。カメラの裏だけ null(画面外でも返す)。 */
   project(point: THREE.Vector3): { x: number; y: number } | null
+  /** ハンドルを収める範囲。浮いているパネルに覆われて掴めない所は外してある。 */
+  handleArea(): ScreenRect
   /** ハンドルのドラッグで位置が動いた。 */
   onDrag(position: number): void
   /** 「何が指せるか」が変わった(viewport のホバーの世代番号を進める)。 */
@@ -81,6 +91,32 @@ export interface SectionView {
 const Y_AXIS = new THREE.Vector3(0, 1, 0)
 /** 視線と法線のなす角がこれより浅いとドラッグ量が発散するので、その間は動かさない(sin²)。 */
 const DRAG_PARALLEL_LIMIT = 0.01
+/** 寄せ直す回数の上限。透視では寄せた先で矢印の画面上の向きが少し変わるので、1回では縁に掛かることがある。 */
+const FIT_STEPS = 3
+
+/** 線分を平行移動して [lo, hi] に収める移動量(1軸ぶん)。収まらない長さなら中央に置く。 */
+function shiftInto(a: number, b: number, lo: number, hi: number): number {
+  const low = lo - Math.min(a, b)
+  const high = hi - Math.max(a, b)
+  if (low > high) return (low + high) / 2
+  return Math.min(Math.max(0, low), high)
+}
+
+/**
+ * 画面上の線分 `base`→`tip` を平行移動だけで `area` の縁から `margin` 内側へ収めたときの `base` の行き先。
+ * 収まっていれば(縁ちょうどを含む)同じ座標を返す。
+ */
+export function fitSegmentInRect(
+  base: { x: number; y: number },
+  tip: { x: number; y: number },
+  area: ScreenRect,
+  margin: number,
+): { x: number; y: number } {
+  return {
+    x: base.x + shiftInto(base.x, tip.x, area.left + margin, area.right - margin),
+    y: base.y + shiftInto(base.y, tip.y, area.top + margin, area.bottom - margin),
+  }
+}
 
 function planeSpec(plane: BasePlaneName): (typeof BASE_PLANES)[number] {
   const spec = BASE_PLANES.find((candidate) => candidate.name === plane)
@@ -133,7 +169,9 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
   const axisUnit = new THREE.Vector3(0, 0, 1)
   /** ハンドルの向き(切られる側)。 */
   const arrowDir = new THREE.Vector3(0, 0, 1)
-  /** ハンドルの根元(内容の外接箱の中心を平面へ落とした点)。 */
+  /** 内容の外接箱の中心を平面へ落とした点。ハンドルが画面に収まっていれば根元はここ。 */
+  const home = new THREE.Vector3()
+  /** ハンドルの根元(`place`)。 */
   const base = new THREE.Vector3()
   const content = new THREE.Box3()
 
@@ -253,7 +291,8 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
   group.add(handle)
 
   let hovered = false
-  let drag: { startS: number | null; startPosition: number; base: THREE.Vector3 } | null = null
+  /** `base` / `basePosition` は掴んだときの根元と位置(ドラッグ中の根元はその軸の上を動く)。 */
+  let drag: { startS: number | null; startPosition: number; base: THREE.Vector3; basePosition: number } | null = null
 
   function applyHandleColor(): void {
     handleMaterial.color.setHex(
@@ -309,9 +348,9 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     frameGeometry.getAttribute('position').needsUpdate = true
     frameGeometry.computeBoundingSphere()
 
-    content.getCenter(base)
-    base.setComponent(axis, state.position)
-    handle.position.copy(base)
+    content.getCenter(home)
+    home.setComponent(axis, state.position)
+    place(false)
     handle.quaternion.setFromUnitVectors(Y_AXIS, arrowDir)
   }
 
@@ -354,6 +393,48 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     )
     if (a === null || b === null) return null
     return { a, b, scale }
+  }
+
+  /**
+   * 根元を決め直す。`fit` なら矢印が `handleArea` に収まるよう寄せる(カメラを読むので毎フレームの `update` だけ)。
+   * 寄せるのは `home` と同じ奥行きのまま画面上で平行移動する向きで、平面の上ではない。理由は docs/VIEWPORT.md「断面」。
+   */
+  function place(fit: boolean): void {
+    if (drag !== null) base.copy(drag.base).addScaledVector(axisUnit, state.position - drag.basePosition)
+    else if (fit) fitToArea()
+    else base.copy(home)
+    handle.position.copy(base)
+  }
+
+  const eye = new THREE.Vector3()
+  const forward = new THREE.Vector3()
+  const scratchC = new THREE.Vector3()
+
+  function fitToArea(): void {
+    const camera = deps.camera()
+    eye.setFromMatrixPosition(camera.matrixWorld)
+    forward.setFromMatrixColumn(camera.matrixWorld, 2).negate().normalize()
+    // 透視でカメラの裏・手前すぎる根元は、同じ距離だけ前へ出す(横の位置は保つ)。端の2倍は矢印の奥行きの幅の逃げ。
+    const minDepth = camera.near * 2
+    const maxDepth = camera.far / 2
+    const homeDepth = scratchC.copy(home).sub(eye).dot(forward)
+    const depth =
+      homeDepth >= minDepth && homeDepth <= maxDepth
+        ? homeDepth
+        : THREE.MathUtils.clamp(home.distanceTo(eye), minDepth, maxDepth)
+    base.copy(home).addScaledVector(forward, depth - homeDepth)
+    const area = deps.handleArea()
+    for (let step = 0; step < FIT_STEPS; step += 1) {
+      const segment = handleSegment()
+      if (segment === null) return
+      const target = fitSegmentInRect(segment.a, segment.b, area, SECTION_HANDLE.edgeMargin)
+      if (target.x === segment.a.x && target.y === segment.a.y) return
+      const ray = deps.rayAt(target.x, target.y)
+      const along = ray.direction.dot(forward)
+      if (along <= 0) return
+      const originDepth = scratchC.copy(ray.origin).sub(eye).dot(forward)
+      base.copy(ray.origin).addScaledVector(ray.direction, (depth - originDepth) / along)
+    }
   }
 
   function handleAt(offsetX: number, offsetY: number): boolean {
@@ -442,7 +523,12 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     pointerDown(offsetX, offsetY) {
       if (!handleAt(offsetX, offsetY)) return false
       const origin = base.clone()
-      drag = { startS: axisParameter(deps.rayAt(offsetX, offsetY), origin), startPosition: state.position, base: origin }
+      drag = {
+        startS: axisParameter(deps.rayAt(offsetX, offsetY), origin),
+        startPosition: state.position,
+        base: origin,
+        basePosition: state.position,
+      }
       applyHandleColor()
       return true
     },
@@ -476,6 +562,7 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     },
     update() {
       if (!handle.visible) return
+      place(true)
       const scale = worldPerPixelAt(base)
       if (scale !== null) handle.scale.setScalar(scale)
     },

@@ -185,6 +185,7 @@
 
 </script>
 
+<!-- `browser-panel` のクラスは viewport.ts の `browserPanelRight` が探す(断面のハンドルをこの列の外へ出す)。 -->
 <aside class="browser-panel" class:collapsed={!open}>
   <div class="browser-header">
     <button
