@@ -213,6 +213,10 @@ export function createViewport(container: HTMLElement): Viewport {
       const { width, height } = size()
       return projectRaw(point, width, height)
     },
+    handleArea() {
+      const { width, height } = size()
+      return { left: browserPanelRight(), top: toolbarOverlayOffsetPx(), right: width, bottom: height }
+    },
     onDrag(position) {
       sectionDragListener?.(position)
     },
@@ -454,6 +458,16 @@ export function createViewport(container: HTMLElement): Viewport {
     if (!(app instanceof HTMLElement)) return 0
     const px = parseFloat(getComputedStyle(app).getPropertyValue('--toolbar-overlay-h'))
     return Number.isFinite(px) ? px : 0
+  }
+
+  /** 左上に浮くブラウザ(`BrowserPanel.svelte` の `.browser-panel`)の右端(コンテナ内の画素)。出ていなければ 0。
+   *  下に浮くパネルも同じ列に並ぶので、断面のハンドルはこの列を丸ごと避ける。 */
+  function browserPanelRight(): number {
+    const panel = container.parentElement?.querySelector('.browser-panel')
+    if (!(panel instanceof HTMLElement)) return 0
+    const rect = panel.getBoundingClientRect()
+    if (rect.width === 0) return 0
+    return Math.max(0, rect.right - container.getBoundingClientRect().left)
   }
 
   /** 画素比が変わっていたら描画バッファへ反映する(`applySize` と毎フレームの `tick` が呼ぶ)。変えたら true。 */
@@ -2651,7 +2665,7 @@ export function createViewport(container: HTMLElement): Viewport {
     grid.followCursor(hoverAt === null ? null : planePointAt(hoverAt.x, hoverAt.y))
     // グリッドは毎フレームここだけを更新する(段の不透明度とカメラ行列。ジオメトリは無い)。
     grid.updateUniforms()
-    section.update()
+    if (section.update()) invalidate()
     featureHandle.update()
     renderIfNeeded()
   }

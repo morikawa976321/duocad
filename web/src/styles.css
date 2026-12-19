@@ -17,7 +17,8 @@
  * **そもそも大きさを持たない側**である — ブラウザ・トーストと同じく position:absolute で
  * フローの外にいる(非モーダルの show() で開く理由は SettingsDialog.svelte)。
  *
- * 例外は左サイドバーの開閉だけで、これは意図してビューポートを広げる操作である
+ * 例外は左右サイドバーの開閉と、境界のつまみ(PanelResizer.svelte)での幅の変更だけで、
+ * これは意図してビューポートの幅を変える操作である
  * (flex の配分が変わるだけで .viewport 自身のサイズ指定は動かない。
  * カメラのアスペクトは viewport.ts の ResizeObserver が追う)。
  */
@@ -52,13 +53,8 @@
   --accent-soft: oklch(76% 0.15 68 / 0.16);
   --accent-line: oklch(76% 0.15 68 / 0.4);
   --input-bg: oklch(14% 0.006 250);
-  /* 右サイドバーの幅。トースト(Toast.svelte)がビューポートの右上へ寄るのに要る —
-     2箇所に 300px を書き写すと、幅を変えた日に片方だけ置き去りになる。 */
-  --sidebar-w: 300px;
-  /* 左サイドバー(ファイル一覧)の幅。ここを大きく広げると .viewport が痩せ、
-     frameToContent がアスペクト比を見ない分だけ「画面の中に無い」判定が出やすくなる
-     (下の .sidebar のコメント参照)。 */
-  --data-panel-w: 336px;
+  /* 左右サイドバーの幅 `--data-panel-w` / `--sidebar-w` はここに置かない: 正は panelWidths.ts で、
+     App.svelte が `.main` の style に書く(トーストも `--sidebar-w` を読んで右上へ寄る)。 */
   /* ビューポート左上に浮くブラウザ(`BrowserPanel.svelte`)の幅。**設定ダイアログが
      「ブラウザの右」に出る位置をここから計算する**ので、共有の変数にしてある ——
      片方だけ動かすと、重なるか妙な隙間が空くかのどちらかになる。 */
@@ -318,11 +314,6 @@ header:has(#update-button) .tag.end {
 }
 
 .sidebar {
-  /* 幅は300px。狭めて浮いた分をビューポートに回しても得は無い — 実機検査
-     smoke-features.mjs の「スケッチ平面の点 (80, 0) が画面の中に無い」は、
-     frameToContent がアスペクト比を見ずモデルの対角線だけで距離を決めるため、
-     サイドバーの削り幅によらず残る。300pxなら Parameters/Sketch の入力欄に
-     無理をさせない。 */
   width: var(--sidebar-w);
   flex: 0 0 auto;
   display: flex;

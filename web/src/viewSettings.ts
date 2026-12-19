@@ -9,6 +9,7 @@
  * **読み書きの両方が throw する**ので、失敗は既定値へ倒して黙って続ける。
  */
 import { FOV_DEFAULT, isSelectableFov } from './viewport'
+import { clampToLimits, PANEL_LIMITS, type PanelPair, type Side } from './panelWidths'
 
 const FOV_KEY = 'duocad.view.fov'
 /** 常設の原点ギズモ(7項目まとめて1つの真偽値)。 */
@@ -77,3 +78,28 @@ export const loadDataPanelOpen = (): boolean => loadFlag(DATA_PANEL_OPEN_KEY, tr
 export const saveDataPanelOpen = (open: boolean): void => saveFlag(DATA_PANEL_OPEN_KEY, open)
 export const loadSidebarOpen = (): boolean => loadFlag(SIDEBAR_OPEN_KEY, false)
 export const saveSidebarOpen = (open: boolean): void => saveFlag(SIDEBAR_OPEN_KEY, open)
+
+/** 左右サイドバーの好みの幅(px)。上下限の正は `panelWidths.ts`。 */
+const PANEL_WIDTH_KEYS: Record<Side, string> = {
+  left: 'duocad.view.dataPanelWidth',
+  right: 'duocad.view.sidebarWidth',
+}
+
+function loadPanelWidth(side: Side): number {
+  try {
+    const raw = window.localStorage.getItem(PANEL_WIDTH_KEYS[side])
+    return clampToLimits(side, raw === null ? Number.NaN : Number.parseFloat(raw))
+  } catch {
+    return PANEL_LIMITS[side].initial
+  }
+}
+
+export const loadPanelWidths = (): PanelPair => ({ left: loadPanelWidth('left'), right: loadPanelWidth('right') })
+
+export function savePanelWidths(widths: PanelPair): void {
+  try {
+    for (const side of ['left', 'right'] as const) window.localStorage.setItem(PANEL_WIDTH_KEYS[side], String(widths[side]))
+  } catch {
+    // 書けないままでよい。
+  }
+}
