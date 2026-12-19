@@ -2,7 +2,7 @@
 
 複数のエージェントで検証を並列に回すとデスクトップ PC(Windows、14 スレッド・31.7GB・RTX 5060 Ti)の CPU とメモリが埋まる。
 その一部を、手元にある別の Mac(MacBook Pro、Apple M1 Pro・10 コア・32GB、macOS、ssh の接続名は `mbp`)へ移す。
-**2026-12-19 時点で、検証用作業場 `duocad-lab` の `one.py`(作る → 傾き採点 → score2 の1本)のうち peel・plus・plus2・ball-peel・lsc を、Mac でまるごと流して Windows と照合した。**
+**2026-12-19 時点で、検証用作業場 `duocad-lab` の `one.py`(作る → 傾き採点 → score2 の1本)の方式のうち、peel・plus・plus2・ball-peel・lsc・core・corec・ls・grow・fix-<方式>・gs を、Mac でまるごと流して Windows と照合した(lsc2 だけ未確認)。**
 製品のコード(このリポジトリ)は変えていない。Mac で動かすための道具と修正は、リポジトリの外の `duocad-lab/mac_overlay/` にある(「置き場所」)。
 
 関連: 解法の使い分けは [TOPOPT_SPEED.md](TOPOPT_SPEED.md)、機械をまたぐと答えの末尾が合わない話は [TOPOPT_GPU.md](TOPOPT_GPU.md)。
@@ -16,18 +16,26 @@
 | `plus2`(`plus` が断られたとき条件を変えてやり直す) | r36(全部断られる)・m05(1回やり直して合格) | r36 は記録が完全一致、m05 は形の重なり率 0.999999999 | m05: 373 秒 |
 | `ball-peel`(完成形に最小幅の球だけ足す) | r00 | 形は完全一致、数値は相対差 1.5e-10 以内 | 約 200 秒 |
 | `lsc`(2回目のレベルセットに傾いた荷重) | r00 | 形の重なり率 1.0、数値は相対差 8.5e-11 以内 | 355 秒 |
+| `core`(`coresdf` レーン) | r00 | 形は完全一致(重なり率 1.0)、数値は相対差 2.0e-10 以内、合否も同じ | 探索 72 秒 / 157 秒 |
+| `corec`(`coresdf` レーン) | r00 | 完全一致、8.4e-12 以内 | 探索 1376 秒 / 622 秒(Mac が約 2.2 倍遅い) |
+| `ls`(`lsnull` レーン) | r00 | 完全一致、1.2e-10 以内 | 全体 217 秒 |
+| `grow`(`relight` レーン、`peel` の完成形が出発点) | r00 | **別の形**(重なり率 0.985、体積 18200 と 18235 mm³)。合否は同じ(どちらも精密格子の安全率と幅で不合格) | 探索 1617 秒 / 2277 秒 |
+| `fix-<方式>`(`relight` レーン) | fix-peel の r00 | 完全一致、数値は 2.0e-9 以内 | 探索 297 秒 / 966 秒 |
+| `gs`(`groundstructure` レーン) | r00 | 完全一致、2.9e-10 以内 | 探索 205 秒 / 277 秒 |
 | tilt 採点・score2 の段階だけ | r00 など | 数値 1.6e-10 以内 | tilt は Mac が遅いことがある(r01 で 38 秒 / 12 秒) |
 
-- **未確認:** core・corec・ls・lsc2・grow・fix-*・gs。別のレーンの作業木と venv を Mac に作る必要がある(送れば動く見込みは調べた。実走はしていない)。
+- **別レーンの方式(core・corec・ls・grow・fix・gs)の時間の欄は粗い。** Mac は6本同時(core・corec・ls・grow・fix-peel・gs)の最中の値で、Windows はキュー実行時(他のエージェントと競合していた)の値であり、再実行ではない。これらの題材は r00(小さい題材)の1本ずつで、大きい題材での比は未測定。
+- **未確認:** lsc2。plus2・ball-peel・lsc・別レーンの各方式は題材1〜2本ずつで、方式×題材の網羅ではない。
 - 同じ題材を Mac で2回流すと、頂点まで同じ結果になる(r01 で確認)。Windows の再実行も同じ。
+- 別レーンの6本(core・corec・ls・grow・fix-peel・gs)も同時に流して全部通った(実時間 217〜1755 秒、メモリは測っていない)。
 - 3本を同時に流しても、1本あたりの秒は単独のときより 3〜8% しか伸びなかった(peel の r00・r01 と plus の r00)。探索はほぼ1スレッドで(r38 で平均 1.45 コア)、10 コアの Mac に数本並べられる。1プロセスのピークメモリは peel で 1.7〜2.3GB、plus で 4.2GB。swap は使わなかった。
 
-## 機械をまたぐ差(peel の r01)
+## 機械をまたぐ差(peel の r01・grow の r00)
 
-r01 だけ、Mac と Windows で探索の道筋が分かれた。評価回数が 426(Windows)と 489(Mac)、体積が 33305 と 33384 mm³、形の重なり率 0.960。
+確かめた中では peel の r01 と grow の r00 だけ、Mac と Windows で探索の道筋が分かれた(grow の r00 は上の表のとおり形の重なり率 0.985。合否は同じ)。以下は peel の r01。評価回数が 426(Windows)と 489(Mac)、体積が 33305 と 33384 mm³、形の重なり率 0.960。
 採点の合否の理由も変わる: Windows は最小幅だけ、Mac は最小幅と精密格子の安全率(2.023 が 1.992 に下がり目標を割る)。
 同じ機械では毎回同じなので、実行ごとの揺らぎではなく機械の違い(BLAS の丸め方などと見られるが、原因は調べていない)。
-r00・r38(評価上限の 1000 回まで)と plus の r00 は一致したので、常に分かれるわけではない。
+peel の r00・r38(評価上限の 1000 回まで)・plus の r00・core・corec・ls・gs・fix-peel は一致したので、常に分かれるわけではない。
 
 **方式を比べる組は、全部を同じ機械で回す。** 1本の途中で機械を混ぜない。結果には機械名を残す(`macrun.py` は `<タグ>.host.txt` に書く)。
 
@@ -88,7 +96,7 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 ## Mac 側の準備と返却
 
 - 作業は Mac のユーザー領域だけ(`~/work/duocad-lab/`・`~/.local`)で行い、管理者権限は使わない。借用機なので、返却時は `~/work`・`~/.local/bin/uv`・`~/.local/bin/uvx`・`~/.local/share/uv`・`~/.local/bin/python3.14` を消す。
-- 入れたもの: uv(0.11.7、ハッシュ確認済み)と Python 3.14.4。レーンごとに `uv sync --frozen`(gpu extra なし)→ `uv pip install pyamg cvxopt` → 代役モジュールの `.pth`。
+- 入れたもの: uv(0.11.7、ハッシュ確認済み)と Python 3.14.4。レーンごとに `uv sync --frozen`(gpu extra なし)→ `uv pip install pyamg cvxopt` → 代役モジュールの `.pth`。 `macrun.py` が同期のとき、tilt・groundstructure・relight・coresdf・lsnull の各レーンで、venv が無ければ作る(uv のキャッシュが効くと数秒)。
 - **秘密は送らない。** `*secrets*`・`duocad_settings.json`・`.claude`・`.mcp.json`・`.env*`・`.git`・`.venv` は同期の対象から外してある。接続先の情報はこのリポジトリに書かない。
 - Mac 側のコード・venv は、`macrun.py` が送った時点のコピー。他のエージェントが `lanes/*` を更新しても、次に Mac が空いて同期するまで反映されない。
 
