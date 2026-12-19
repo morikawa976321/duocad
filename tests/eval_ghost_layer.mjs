@@ -162,6 +162,10 @@ assert.equal(parent.children.length, 2, '形の変わらない再配信で削ら
 layer.clearPreview()
 assert.equal(parent.children.length, 0, 'プレビューを消しても削られる部分が残る')
 assert.deepEqual(visibility.at(-1), ['a', true])
+layer.showPreview([], [], [cube(4)])
+layer.rebuildAround(() => {}, true)
+assert.equal(parent.children.length, 1, '削られる部分だけのプレビューが形の変わらない再配信で消えた')
+layer.clearPreview()
 
 // ローカル幽霊: 本物は隠さず、変換をグループに掛け、無関係な再配信でも組み直す
 visibility.length = 0

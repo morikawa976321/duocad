@@ -357,7 +357,7 @@ export function createGhostLayer(deps: GhostLayerDeps): GhostLayer {
   function rebuildAround(rebuild: () => void, keepPreview = false): void {
     // ローカル幽霊の指示だけ控える(`clearPreview()` は `bodyGhostInfo` を新しい配列へ差し替えるので巻き添えにならない)。
     const ghosts = bodyGhostInfo
-    if (keepPreview && previewMeshes.size > 0) {
+    if (keepPreview && (previewMeshes.size > 0 || removalGhosts.length > 0)) {
       // 形の変わらない再配信(粗さだけ)ではサーバの幽霊を残し、作り直した本物を隠し直す(`showPreview` と同じ見え方)。
       clearBodyGhosts()
       rebuild()
