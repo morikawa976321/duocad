@@ -22,6 +22,7 @@ EVALUATORS = [
     "eval_expression.mjs",
     "eval_file_drop.mjs",
     "eval_face_chains.mjs",
+    "eval_feature_handle.mjs",
     "eval_frame_loop.mjs",
     "eval_ghost_layer.mjs",
     "eval_grid_planes.mjs",

@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 
 import { type ViewResolution } from './adaptiveResolution'
+import type { FeatureHandleSpec } from './commands/handleValue'
 import type { InterferenceVisual } from './interferenceTypes'
 import type { BasePlaneName, DatumName, EdgeGeometry, OptimizeDebugGrid } from './session'
 
@@ -548,6 +549,10 @@ export interface Viewport {
   setSection(state: SectionState): void
   /** ハンドルのドラッグで位置が動いた(App が状態を更新し `setSection` で書き戻す)。 */
   onSectionDrag(listener: (position: number) => void): void
+  /** 押し出し・フィレットの操作中の矢印(issue #356)。null で消す。 */
+  setFeatureHandle(spec: FeatureHandleSpec | null): void
+  /** 矢印のドラッグで値が変わった(App が数値欄へ書き、`setFeatureHandle` で戻ってくる)。 */
+  onFeatureHandleDrag(listener: (value: number) => void): void
   /** 表示中のボディ(幽霊を含む)の外接箱の中心。空なら null。 */
   contentCenter(): [number, number, number] | null
   /**

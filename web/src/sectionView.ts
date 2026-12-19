@@ -9,21 +9,26 @@
  */
 import * as THREE from 'three'
 
-import { distSqPointSegment } from './screenPick'
+import {
+  arrowMovedOnScreen,
+  arrowScreenSegment,
+  createArrowMesh,
+  fitArrowBase,
+  hitsArrow,
+  nearestAxisParameter,
+  worldPerPixelOn,
+  type ScreenRect,
+} from './axisHandle'
 import type { BasePlaneName } from './session'
 import {
   BASE_PLANES,
   DEPTH_BIAS_LAYER,
   HOME_VIEW_OFFSET,
-  HOVER_LIGHTEN,
   LAYER,
   SECTION_CAP_COLOR,
   SECTION_FRAME_COLOR,
   SECTION_FRAME_MARGIN_MIN_MM,
   SECTION_FRAME_MARGIN_RATIO,
-  SECTION_HANDLE,
-  SECTION_HANDLE_COLOR,
-  lighten,
   withDepthBias,
 } from './viewportConstants'
 import type { SectionState } from './viewportTypes'
@@ -32,9 +37,11 @@ export interface SectionViewDeps {
   /** その画素を通るレイ。使い回しの実体なので受け取ったらすぐ読む。 */
   rayAt(offsetX: number, offsetY: number): THREE.Ray
   /** いま使っているカメラ(透視と正投影で差し替わる)。 */
-  camera(): THREE.Camera
+  camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera
   /** 世界座標 → コンテナ内の画素。カメラの裏だけ null(画面外でも返す)。 */
   project(point: THREE.Vector3): { x: number; y: number } | null
+  /** ハンドルを収める範囲。浮いているパネルに覆われて掴めない所は外してある。 */
+  handleArea(): ScreenRect
   /** ハンドルのドラッグで位置が動いた。 */
   onDrag(position: number): void
   /** 「何が指せるか」が変わった(viewport のホバーの世代番号を進める)。 */
@@ -73,14 +80,15 @@ export interface SectionView {
   pointerUp(): void
   dragging(): boolean
   setHover(hovered: boolean): void
-  /** 毎フレーム。ハンドルの見かけの大きさを画素で保つ。 */
-  update(): void
+  /**
+   * 毎フレーム。ハンドルの見かけの大きさを画素で保ち、画面に収める。描き直しが要るほど動いたら true
+   * (カメラが止まった後・パネルの開閉・寸法の変更では、ほかに描き直す契機が無い)。
+   */
+  update(): boolean
   dispose(): void
 }
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0)
-/** 視線と法線のなす角がこれより浅いとドラッグ量が発散するので、その間は動かさない(sin²)。 */
-const DRAG_PARALLEL_LIMIT = 0.01
 
 function planeSpec(plane: BasePlaneName): (typeof BASE_PLANES)[number] {
   const spec = BASE_PLANES.find((candidate) => candidate.name === plane)
@@ -133,7 +141,9 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
   const axisUnit = new THREE.Vector3(0, 0, 1)
   /** ハンドルの向き(切られる側)。 */
   const arrowDir = new THREE.Vector3(0, 0, 1)
-  /** ハンドルの根元(内容の外接箱の中心を平面へ落とした点)。 */
+  /** 内容の外接箱の中心を平面へ落とした点。ハンドルが画面に収まっていれば根元はここ。 */
+  const home = new THREE.Vector3()
+  /** ハンドルの根元(`place`)。 */
   const base = new THREE.Vector3()
   const content = new THREE.Box3()
 
@@ -225,40 +235,16 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
   group.add(frame)
 
   // ------------------------------------------------------------------ ハンドル(矢印)
-  const handle = new THREE.Group()
-  handle.renderOrder = LAYER.sectionHandle
-  const handleMaterial = new THREE.MeshBasicMaterial({
-    color: SECTION_HANDLE_COLOR,
-    // 指せるもの(A群)と同じく深度を見ない。透明の列へ入れるのは後から描く装飾に上書きさせないため。
-    depthTest: false,
-    depthWrite: false,
-    transparent: true,
-  })
-  const shaftGeometry = new THREE.CylinderGeometry(
-    SECTION_HANDLE.shaftRadius,
-    SECTION_HANDLE.shaftRadius,
-    SECTION_HANDLE.shaftLength,
-    12,
-  ).translate(0, SECTION_HANDLE.shaftLength / 2, 0)
-  const coneGeometry = new THREE.ConeGeometry(SECTION_HANDLE.coneRadius, SECTION_HANDLE.coneLength, 16).translate(
-    0,
-    SECTION_HANDLE.shaftLength + SECTION_HANDLE.coneLength / 2,
-    0,
-  )
-  for (const geometry of [shaftGeometry, coneGeometry]) {
-    const mesh = new THREE.Mesh(geometry, handleMaterial)
-    mesh.raycast = () => {}
-    handle.add(mesh)
-  }
+  const arrow = createArrowMesh(LAYER.sectionHandle)
+  const handle = arrow.object
   group.add(handle)
 
   let hovered = false
-  let drag: { startS: number | null; startPosition: number; base: THREE.Vector3 } | null = null
+  /** `base` / `basePosition` は掴んだときの根元と位置(ドラッグ中の根元はその軸の上を動く)。 */
+  let drag: { startS: number | null; startPosition: number; base: THREE.Vector3; basePosition: number } | null = null
 
   function applyHandleColor(): void {
-    handleMaterial.color.setHex(
-      hovered || drag !== null ? lighten(SECTION_HANDLE_COLOR, HOVER_LIGHTEN) : SECTION_HANDLE_COLOR,
-    )
+    arrow.setLit(hovered || drag !== null)
   }
 
   // ------------------------------------------------------------------ 状態の反映
@@ -309,9 +295,9 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     frameGeometry.getAttribute('position').needsUpdate = true
     frameGeometry.computeBoundingSphere()
 
-    content.getCenter(base)
-    base.setComponent(axis, state.position)
-    handle.position.copy(base)
+    content.getCenter(home)
+    home.setComponent(axis, state.position)
+    place(false)
     handle.quaternion.setFromUnitVectors(Y_AXIS, arrowDir)
   }
 
@@ -331,45 +317,44 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
   }
 
   // ------------------------------------------------------------------ ハンドルの当たりとドラッグ
-  const scratchA = new THREE.Vector3()
-  const scratchB = new THREE.Vector3()
-
-  /** `at` での1画素ぶんの世界長さ(カメラの右方向に1mm動かして測る。透視でも正投影でも同じ式)。 */
   function worldPerPixelAt(at: THREE.Vector3): number | null {
-    const right = scratchA.setFromMatrixColumn(deps.camera().matrixWorld, 0).normalize()
-    const a = deps.project(at)
-    const b = deps.project(scratchB.copy(at).add(right))
-    if (a === null || b === null) return null
-    const pixels = Math.hypot(b.x - a.x, b.y - a.y)
-    return pixels > 1e-9 ? 1 / pixels : null
+    return worldPerPixelOn(deps.camera(), deps.project, at)
   }
 
   function handleSegment(): { a: { x: number; y: number }; b: { x: number; y: number }; scale: number } | null {
     if (!hasContent()) return null
     const scale = worldPerPixelAt(base)
     if (scale === null) return null
-    const a = deps.project(base)
-    const b = deps.project(
-      scratchB.copy(base).addScaledVector(arrowDir, (SECTION_HANDLE.shaftLength + SECTION_HANDLE.coneLength) * scale),
-    )
-    if (a === null || b === null) return null
-    return { a, b, scale }
+    const segment = arrowScreenSegment(deps.project, base, arrowDir, scale)
+    return segment === null ? null : { ...segment, scale }
+  }
+
+  /**
+   * 根元を決め直す。`fit` なら矢印が `handleArea` に収まるよう寄せる(カメラを読むので毎フレームの `update` だけ)。
+   * 寄せるのは `home` と同じ奥行きのまま画面上で平行移動する向きで、平面の上ではない。理由は docs/VIEWPORT.md「断面」。
+   */
+  function place(fit: boolean): void {
+    if (drag !== null) base.copy(drag.base).addScaledVector(axisUnit, state.position - drag.basePosition)
+    else if (fit) fitToArea()
+    else base.copy(home)
+    handle.position.copy(base)
+  }
+
+  const previousBase = new THREE.Vector3()
+
+  function fitToArea(): void {
+    const view = { camera: deps.camera(), rayAt: deps.rayAt, project: deps.project }
+    fitArrowBase(base, home, arrowDir, view, deps.handleArea())
   }
 
   function handleAt(offsetX: number, offsetY: number): boolean {
     const segment = handleSegment()
     if (segment === null) return false
-    const { a, b } = segment
-    return distSqPointSegment(offsetX, offsetY, a.x, a.y, b.x, b.y) <= SECTION_HANDLE.pickRadius ** 2
+    return hitsArrow(segment, offsetX, offsetY)
   }
 
-  /** レイに最も近い、`origin` を通る法線軸上の点の座標(`origin` からの符号付き距離)。 */
   function axisParameter(ray: THREE.Ray, origin: THREE.Vector3): number | null {
-    const w = scratchA.copy(ray.origin).sub(origin)
-    const b = ray.direction.dot(axisUnit)
-    const denominator = 1 - b * b
-    if (denominator < DRAG_PARALLEL_LIMIT) return null
-    return (axisUnit.dot(w) - b * ray.direction.dot(w)) / denominator
+    return nearestAxisParameter(ray, origin, axisUnit)
   }
 
   // ------------------------------------------------------------------ 公開
@@ -442,7 +427,12 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
     pointerDown(offsetX, offsetY) {
       if (!handleAt(offsetX, offsetY)) return false
       const origin = base.clone()
-      drag = { startS: axisParameter(deps.rayAt(offsetX, offsetY), origin), startPosition: state.position, base: origin }
+      drag = {
+        startS: axisParameter(deps.rayAt(offsetX, offsetY), origin),
+        startPosition: state.position,
+        base: origin,
+        basePosition: state.position,
+      }
       applyHandleColor()
       return true
     },
@@ -475,9 +465,16 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
       applyHandleColor()
     },
     update() {
-      if (!handle.visible) return
+      if (!handle.visible) return false
+      // 描画より前に呼ばれ、カメラの行列は描画で初めて新しくなるので、先に更新してから読む(読まないと1フレーム遅れる)
+      deps.camera().updateMatrixWorld()
+      previousBase.copy(base)
+      const previousScale = handle.scale.x
+      place(true)
       const scale = worldPerPixelAt(base)
-      if (scale !== null) handle.scale.setScalar(scale)
+      if (scale === null) return false
+      handle.scale.setScalar(scale)
+      return arrowMovedOnScreen(previousBase, base, previousScale, scale)
     },
     dispose() {
       for (const bodyId of [...stencilMeshes.keys()]) disposeStencil(bodyId)
@@ -486,9 +483,7 @@ export function createSectionView(deps: SectionViewDeps): SectionView {
       capMaterial.dispose()
       frameGeometry.dispose()
       frameMaterial.dispose()
-      shaftGeometry.dispose()
-      coneGeometry.dispose()
-      handleMaterial.dispose()
+      arrow.dispose()
     },
   }
 }

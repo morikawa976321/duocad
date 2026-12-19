@@ -72,6 +72,7 @@
   } from './command'
   import { categoryOf } from './category'
   import { grainOf, type SelectionGrain } from './grain'
+  import { formatHandleValue, type FeatureHandleSpec } from './handleValue'
   import { evaluateExpression, firstUnreadableExpression, isPlainNumber } from '../expression'
   import { isImeKey, isTextEntry, ownsEnterKey, ownsEscapeKey } from '../keys'
   import type { CommandState, SelectionRef, SelectionState } from '../session'
@@ -103,6 +104,7 @@
     onWantsVertices = () => {},
     onWantsShapes = () => {},
     onWantsGrain = () => {},
+    onWantsHandle = () => {},
     onDeselect = () => {},
     faceKindOf = () => null,
   }: {
@@ -163,6 +165,8 @@
     onWantsShapes?: (shapes: PickShapes) => void
     /** 起動中のコマンドが指した部分ではなく持ち主(ボディ・図形)ごとに効くか(`grain.ts`)。無起動では `NO_GRAIN`。 */
     onWantsGrain?: (grain: SelectionGrain) => void
+    /** ビューポートに出す矢印のハンドル(`CommandDef.handle`)。出さないときは null。動かした値は `setHandleValue` で戻す。 */
+    onWantsHandle?: (spec: FeatureHandleSpec | null) => void
     /** 共有選択からこれらの参照を外す(`PickArgSpec.excludesFrom`)。 */
     onDeselect?: (refs: SelectionRef[]) => void
     /** 面の種類を引く(`SelectionArgSpec.surfaceKinds`)。 */
@@ -401,6 +405,20 @@
     onWantsGrain(grainOf(command))
   })
 
+  /** 矢印のハンドル。対象が選ばれていない間と、確定を送った後(欄は残るが形はもう変わらない)は出さない。 */
+  const handleSpec = $derived.by<FeatureHandleSpec | null>(() => {
+    const declared = command?.handle
+    if (declared === undefined || committed) return null
+    const targets = (values[declared.targets] ?? []) as SelectionRef[]
+    if (targets.length === 0) return null
+    const value = values[declared.arg]
+    return { kind: declared.kind, targets, value: typeof value === 'number' ? value : null }
+  })
+
+  $effect(() => {
+    onWantsHandle(handleSpec)
+  })
+
   // ---------------------------------------------------------------- プレビュー
   /** 選択の中身の印。対象集合は引数に載らないので、これを入れないと辺を足しても再送されず古い幽霊が残る。 */
   const selectionPrint = $derived(
@@ -413,7 +431,8 @@
     // `cmd` へ一度だけ束ねる(`$derived` の読み直しは同じ値でも別の式として扱われ、TSのnarrowingが効かない)。
     const cmd = command
     // 確定を送った後は出さない(打った値は残すので、消した幽霊を同じ引数で出し直してしまう)。
-    const source = cmd === null || cmd.preview === 'none' || committed ? null : ghostBuilt
+    // `committed` の変化そのものでは読み直さない: 確定を送った瞬間に今の幽霊を消さず、応答までそのまま見せる。
+    const source = cmd === null || cmd.preview === 'none' || untrack(() => committed) ? null : ghostBuilt
     return source === null || cmd === null ? null : {
       verb: cmd.id,
       args: source.args,
@@ -520,8 +539,8 @@
     resetInputs()
   }
 
-  /** 確定を送ったが成否が未確定の間。Enter の二度打ちと幽霊の出し直しを止める。失敗(`commitFailed()`)か終わり(`ended()`)で降りる。 */
-  let committed = false
+  /** 確定を送ったが成否が未確定の間。Enter の二度打ちと幽霊の出し直しを止め、矢印を隠す。失敗(`commitFailed()`)か終わり(`ended()`)で降りる。 */
+  let committed = $state(false)
 
   /** 確定の応答待ちがこれを超えたら、待ちの1行に経過秒を出す。置いた値(実測でない。重いフィレットは最長 20 秒で断られる)。 */
   const LONG_WAIT_MS = 3000
@@ -819,6 +838,15 @@
     sharedArgs.dispose()
     preview.detach()
   })
+
+  /** 矢印のドラッグで決まった値を、その数値欄に打ったことにする(プレビューと共有引数は打鍵と同じ経路で追う)。 */
+  export function setHandleValue(value: number): void {
+    const declared = command?.handle
+    if (declared === undefined || committed) return
+    numberText ={ ...numberText, [declared.arg]: formatHandleValue(value) }
+    const spec = command?.args.find((candidate) => candidate.name === declared.arg)
+    if (spec?.kind === 'number') lastEditedId = spec.inputId
+  }
 
   /** スケッチ平面のクリックを、待っている点引数へ入れる。待っている点が無ければ何もしない(上書きすると、揃った後のクリックで図形が動いて見える)。 */
   export function addPoint(u: number, v: number): boolean {

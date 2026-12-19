@@ -24,7 +24,8 @@ JSON テキストのままだと PC ケース(27 部品)の初回配信が 6.1 M
 - スケッチ: 前回と同じなら `{"sketch_id", "unchanged": true}` だけにする(同 78 KB)
 
 **AI への応答の本文**(`ai_text`)もここに置く。MCP(`mcp_server._call_tool`)とアプリ内AI(`agent/loop.py`)が同じ文字列を
-モデルへ渡す(アプリ内AIの方針「道具の定義を第二の場所に書かない」の、書き出しの側)。
+モデルへ渡す(アプリ内AIの方針「道具の定義を第二の場所に書かない」の、書き出しの側)。大きな選択は、ここで
+`set_selection` の refs と同じまとめ書きにする(issue #346)。
 
 **層をまたぐ契約**: 読む側は `web/src/wire.ts`(画面。省かれたものを前回の写しで埋め戻す)と `tests/session_support.py`
 (テストの接続)。省くのは「この接続へ送り届けたと記録したもの」だけで、記録は送信が成功してから(`Server._push`)。
@@ -139,9 +140,65 @@ def for_ai(value: Any) -> Any:
     return value
 
 
+#: 選択ツールの応答をまとめ書きにする件数の境目(これを超えたらまとめる)。**自分で置いた値**で、測って決めていない。
+#: 少ない選択を1件ずつのまま残すのは、辺ごとに値を変える依頼でモデルに何番目かを数え違えさせないため。
+SELECTION_GROUP_ABOVE = 200
+
+#: **層をまたぐ契約**: `selection.expand_grouped_refs` が受けるまとめ書きと同じキーにする(まとめた項目をそのまま
+#: `set_selection` の refs に渡せ、展開すると元の並びに戻る)。
+_BODY_GROUP_KEYS = {"face": "faces", "edge": "edges", "vertex": "vertices"}
+
+
+def _group_key(item: Any) -> Optional[tuple]:
+    """まとめられる参照なら `(親のキー, 親のID, まとめ書きのキー, 値)`。ボディそのもの・原点のパーツ・図形の点は None。"""
+    if not isinstance(item, dict):
+        return None
+    keys = set(item)
+    if keys == {"body", "kind", "index"} and item["kind"] in _BODY_GROUP_KEYS:
+        return "body", item["body"], _BODY_GROUP_KEYS[item["kind"]], item["index"]
+    if keys == {"sketch", "index"}:
+        return "sketch", item["sketch"], "regions", item["index"]
+    if keys == {"sketch", "entity", "point"} and item["point"] is None:
+        return "sketch", item["sketch"], "entities", item["entity"]
+    return None
+
+
+def grouped_selection_items(items: List[Any]) -> List[Any]:
+    """選択の項目のうち、続けて並ぶ同じボディ・スケッチの同じ種別を `{"body": B, "edges": [...]}` などへまとめる。
+    並べ替えない。1件だけの並びとまとめられない参照は元の形のまま置く。"""
+    runs: List[tuple] = []
+    for item in items:
+        key = _group_key(item)
+        if key is not None and runs and runs[-1][0] == key[:3]:
+            runs[-1][1].append(key[3])
+        else:
+            runs.append((key[:3] if key else None, [key[3] if key else item], item))
+    out: List[Any] = []
+    for key, values, first in runs:
+        if key is None or len(values) == 1:
+            out.append(first)
+        else:
+            parent, owner, plural = key
+            out.append({parent: owner, plural: values})
+    return out
+
+
+def _grouped_selection(payload: Any) -> Any:
+    """選択ツールの応答 `{"selection": {"items", "count"}}` で、件数が境目を超えたら項目をまとめ書きにする。`count` は全項目の数のまま。"""
+    if not (isinstance(payload, dict) and set(payload) == {"selection"}):
+        return payload
+    selection = payload["selection"]
+    if not (isinstance(selection, dict) and set(selection) == {"items", "count"} and isinstance(selection["items"], list)):
+        return payload
+    if len(selection["items"]) <= SELECTION_GROUP_ABOVE:
+        return payload
+    return {"selection": {"items": grouped_selection_items(selection["items"]), "count": selection["count"]}}
+
+
 def ai_text(payload: Any) -> str:
-    """ツールの応答と失敗の封筒を、AI へ渡す本文にする。区切りに空白を入れず、数は `for_ai` で丸める。非有限の数は `null`(`dumps`)。"""
-    return dumps(for_ai(payload), separators=(",", ":"))
+    """ツールの応答と失敗の封筒を、AI へ渡す本文にする。区切りに空白を入れず、数は `for_ai` で丸める。非有限の数は `null`(`dumps`)。
+    大きな選択はまとめ書きにする(`_grouped_selection`)。スクリプト(`run_script`)と画面へは、この本文でなく元の辞書が渡る。"""
+    return dumps(for_ai(_grouped_selection(payload)), separators=(",", ":"))
 
 
 def decode(frame: bytes) -> dict:
