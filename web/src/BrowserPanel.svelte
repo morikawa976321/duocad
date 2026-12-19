@@ -114,12 +114,100 @@
   let draft = $state('')
   let renameGeneration: number | null = null
 
+  /** ⋮ のメニュー(名前を変える・削除)を開いている行の ID。 */
+  let menuId = $state<string | null>(null)
+  let menuTop = $state(0)
+  let menuPointerY = $state(0)
+  let panelEl = $state<HTMLElement>()
+  let menuEl = $state<HTMLDivElement>()
+
+  type MenuTarget = { id: string; name: string; kind: 'body' | 'sketch' }
+
+  const menuTarget = $derived.by((): MenuTarget | null => {
+    if (menuId === null) return null
+    const body = bodies.find((b) => b.body_id === menuId)
+    if (body) return { id: body.body_id, name: body.name, kind: 'body' }
+    const sketch = sketches.find((s) => s.sketch_id === menuId)
+    if (sketch) return { id: sketch.sketch_id, name: sketchLabel(sketch), kind: 'sketch' }
+    return null
+  })
+
   $effect.pre(() => {
     if (renameGeneration === generation) return
     renameGeneration = generation
     renamingId = null
     draft = ''
+    menuId = null
   })
+
+  function rowOf(id: string): HTMLElement | null {
+    return panelEl?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`) ?? null
+  }
+
+  /** 基準はパネルの枠の内側(`.row-menu` の包含ブロック)。 */
+  function placeMenu(panel: HTMLElement, row: HTMLElement): void {
+    const rect = row.getBoundingClientRect()
+    menuTop = rect.top - (panel.getBoundingClientRect().top + panel.clientTop) - 4
+    menuPointerY = 4 + rect.height / 2
+  }
+
+  // 開いている間に行が動いたら(Ctrl+Z で上の行が戻る・断面の欄が開く)付いていき、行が無くなったら(一覧を畳む・消える)閉じる。
+  $effect(() => {
+    void [bodies, sketches, section.on, bodiesOpen, sketchesOpen, open]
+    if (menuId === null || panelEl === undefined) return
+    const row = rowOf(menuId)
+    if (row === null) menuId = null
+    else placeMenu(panelEl, row)
+  })
+
+  // ⋮ の上の押下では閉じない: その ⋮ の click が開閉と行の切り替えをする。
+  $effect(() => {
+    if (menuId === null) return
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (menuEl?.contains(target) || target?.closest?.('.row-menu-toggle')) return
+      menuId = null
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
+  })
+
+  function toggleMenu(id: string): void {
+    menuId = menuId === id ? null : id
+  }
+
+  function focusMenu(menu: HTMLElement): void {
+    menu.focus()
+  }
+
+  /** Esc・Enter は窓まで届かせない: `CommandHost` の窓の keydown が、Esc で起動中のコマンドを中断し、ボタンでない所の Enter でコマンドを確定する。 */
+  function menuKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && menuId !== null) {
+      event.stopPropagation()
+      const row = rowOf(menuId)
+      menuId = null
+      row?.querySelector<HTMLElement>('.row-menu-toggle')?.focus()
+    } else if (event.key === 'Enter') {
+      event.stopPropagation()
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && menuEl !== undefined) {
+      event.preventDefault()
+      const items = [...menuEl.querySelectorAll<HTMLButtonElement>('.menu-item')]
+      const at = items.indexOf(document.activeElement as HTMLButtonElement)
+      const next = event.key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? items.length - 1 : at - 1
+      items[next].focus()
+    }
+  }
+
+  function renameFromMenu(target: MenuTarget): void {
+    menuId = null
+    startRename(target.id, target.name)
+  }
+
+  function deleteFromMenu(target: MenuTarget): void {
+    menuId = null
+    if (target.kind === 'body') onDeleteBody(target.id)
+    else onDeleteSketch(target.id)
+  }
 
   function startRename(id: string, current: string): void {
     draft = current
@@ -127,7 +215,7 @@
   }
 
   /** 空・今と同じなら送らずに閉じる(前後の空白は落として送る。`renameTarget`)。`id` で自分の行かを確かめる: Enter で閉じた欄の blur は DOM から外れるときに遅れて届き、
-   *  その間に別の行の ✎ が押されていると、相手の行の下書きを自分の名前で確定してしまう。 */
+   *  その間に別の行で「名前を変える」が押されていると、相手の行の下書きを自分の名前で確定してしまう。 */
   function commitRename(id: string, current: string): void {
     if (renamingId !== id || renameGeneration !== generation) return
     renamingId = null
@@ -183,8 +271,23 @@
 
 </script>
 
+{#snippet menuToggle(id: string)}
+  <button
+    class="row-menu-toggle"
+    class:open={menuId === id}
+    onclick={() => toggleMenu(id)}
+    aria-haspopup="menu"
+    aria-expanded={menuId === id}
+    title="名前を変える・削除"
+  >
+    <svg width="4" height="14" viewBox="0 0 4 14" fill="currentColor" aria-hidden="true">
+      <circle cx="2" cy="2" r="1.5" /><circle cx="2" cy="7" r="1.5" /><circle cx="2" cy="12" r="1.5" />
+    </svg>
+  </button>
+{/snippet}
+
 <!-- `browser-panel` のクラスは viewport.ts の `browserPanelRight` が探す(断面のハンドルをこの列の外へ出す)。 -->
-<aside class="browser-panel" class:collapsed={!open}>
+<aside class="browser-panel" class:collapsed={!open} bind:this={panelEl}>
   <div class="browser-header">
     <button
       id="browser-collapse"
@@ -199,7 +302,7 @@
   </div>
 
   {#if open}
-    <div class="browser-body">
+    <div class="browser-body" onscroll={() => (menuId = null)}>
       <div class="group">
         <div class="group-head">
           <span class="group-name">原点</span>
@@ -290,7 +393,13 @@
               <li class="empty dim">ボディが無い</li>
             {/if}
             {#each bodies as body (body.body_id)}
-              <li class="parts-row" class:hidden-row={!body.visible} use:hoverBody={body.visible && hoverEnabled ? body.body_id : null}>
+              <li
+                class="parts-row"
+                class:hidden-row={!body.visible}
+                class:menu-target={menuId === body.body_id}
+                data-row-id={body.body_id}
+                use:hoverBody={body.visible && hoverEnabled ? body.body_id : null}
+              >
                 {#if renamingId === body.body_id}
                   <input
                     class="rename-input"
@@ -311,16 +420,7 @@
                     />
                   </label>
                   <span class="parts-name">{body.name}</span>
-                  <button
-                    class="row-action"
-                    onclick={() => startRename(body.body_id, body.name)}
-                    title="名前を変える">✎</button
-                  >
-                  <button
-                    class="row-action row-delete"
-                    onclick={() => onDeleteBody(body.body_id)}
-                    title="このボディを削除(Ctrl+Zで戻る)">✕</button
-                  >
+                  {@render menuToggle(body.body_id)}
                 {/if}
               </li>
             {/each}
@@ -355,7 +455,9 @@
                 class:active={sketch.sketch_id === activeSketchId}
                 class:row-active={sketch.sketch_id === activeSketchId}
                 class:hidden-row={!sketch.visible}
+                class:menu-target={menuId === sketch.sketch_id}
                 data-sketch-id={sketch.sketch_id}
+                data-row-id={sketch.sketch_id}
               >
                 <!-- 編集中のスケッチは隠せない(トグルを無効にする): 描いている最中に自分の図形が消えると、次のクリックが何を指すか分からなくなる。 -->
                 <label class="check-hit">
@@ -395,16 +497,7 @@
                   {#if sketch.sketch_id === activeSketchId}
                     <span class="tag on">編集中</span>
                   {/if}
-                  <button
-                    class="row-action"
-                    onclick={() => startRename(sketch.sketch_id, sketch.name ?? sketchLabel(sketch))}
-                    title="名前を変える">✎</button
-                  >
-                  <button
-                    class="row-action row-delete"
-                    onclick={() => onDeleteSketch(sketch.sketch_id)}
-                    title="このスケッチを図形ごと削除(押し出したボディは残る。Ctrl+Zで戻る)">✕</button
-                  >
+                  {@render menuToggle(sketch.sketch_id)}
                 {/if}
               </li>
             {/each}
@@ -412,6 +505,35 @@
         {/if}
       </div>
     </div>
+
+    {#if menuTarget}
+      {@const target = menuTarget}
+      <!-- `.browser-body` の中に置くと、縦スクロールの箱がはみ出しを切る。パネルの直下に置いて右の外へ出す。
+           行を切り替えたら作り直す: 押した ⋮ に移ったフォーカスを、`focusMenu` でメニューへ戻すため。 -->
+      {#key target.id}
+        <div
+          class="row-menu"
+          role="menu"
+          tabindex="-1"
+          bind:this={menuEl}
+          use:focusMenu
+          style:top={`${menuTop}px`}
+          style:--pointer-y={`${menuPointerY}px`}
+          onkeydown={menuKey}
+        >
+          <div class="row-menu-title meta dim">{target.name}</div>
+          <button class="menu-item" role="menuitem" onclick={() => renameFromMenu(target)}>名前を変える</button>
+          <button
+            class="menu-item"
+            role="menuitem"
+            onclick={() => deleteFromMenu(target)}
+            title={target.kind === 'body'
+              ? 'このボディを削除(Ctrl+Zで戻る)'
+              : 'このスケッチを図形ごと削除(押し出したボディは残る。Ctrl+Zで戻る)'}>削除</button
+          >
+        </div>
+      {/key}
+    {/if}
   {/if}
 </aside>
 
@@ -584,21 +706,86 @@
     white-space: nowrap;
   }
 
-  .row-action {
+  /* 行ごとに並ぶので面を持たない(`.caret` と同じ扱い)。 */
+  .row-menu-toggle {
     flex: 0 0 auto;
-    padding: 0 4px;
+    padding: 0 6px;
+    background: none;
+    color: var(--dim);
     visibility: hidden;
   }
 
-  /* 確認なしで消える ✕ は、改名の ✎ から離して行の右端に置く(隣り合わせの押し間違いを避ける)。 */
-  .row-delete {
-    margin-left: 12px;
+  .row-menu-toggle svg {
+    vertical-align: middle;
   }
 
-  .parts-row:hover .row-action,
-  .sketch-row:hover .row-action,
-  .row-action:focus-visible {
+  .parts-row:hover .row-menu-toggle,
+  .sketch-row:hover .row-menu-toggle,
+  .row-menu-toggle:focus-visible,
+  .row-menu-toggle.open {
     visibility: visible;
+  }
+
+  .row-menu-toggle:not(:disabled):hover {
+    color: var(--accent);
+    border-color: transparent;
+  }
+
+  .row-menu-toggle.open {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .menu-target {
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
+
+  .row-menu {
+    position: absolute;
+    left: calc(100% + 8px);
+    display: flex;
+    flex-direction: column;
+    min-width: 10.5em;
+    max-width: 16em;
+    padding: 3px 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    box-shadow: 0 6px 18px oklch(0% 0 0 / 0.45);
+    outline: none;
+  }
+
+  .row-menu::before {
+    content: '';
+    position: absolute;
+    left: -5px;
+    top: var(--pointer-y);
+    width: 8px;
+    height: 8px;
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    transform: translateY(-50%) rotate(45deg);
+  }
+
+  .row-menu-title {
+    padding: 1px 12px 4px;
+    margin-bottom: 3px;
+    border-bottom: 1px solid var(--line-soft);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .menu-item {
+    padding: 3px 12px;
+    text-align: left;
+    white-space: nowrap;
+    background: none;
+  }
+
+  .menu-item:not(:disabled):hover {
+    background: var(--control-bg-hover);
+    border-color: transparent;
   }
 
   /* チェックの周りを押せる面にする。padding と負の margin が相殺するので、行の寸法と並びは変わらない。
