@@ -20,6 +20,7 @@ import type {
   SketchEntityRef,
 } from '../session'
 import type { COMMAND_CATEGORY, CommandArguments, CommandName, CommandRequest } from '../generated/protocol'
+import type { FeatureHandleDef } from './handleValue'
 
 /** 選択の種別。コアの `SELECTABLE_KINDS` と同じ顔ぶれ(`tests/test_selection.py` が照合)。 */
 export type SelectableKind = ShapeKind | 'body' | 'region' | 'sketch_entity' | 'datum'
@@ -522,6 +523,11 @@ interface CommandDefBase {
    * `local` … ブラウザだけで描ける(サーバへ投げないので「Escで文書が変わらない」が構造的に成立する) / `none` … 出さない
    */
   preview: 'server' | 'local' | 'none'
+  /**
+   * 操作中にビューポートへ出す矢印のハンドル(issue #356)。`arg` の数値を矢印のドラッグで変え、置き場は `targets` の選択から求める。
+   * 値の正は数値欄で、矢印は欄の値を写す(どちらを触っても、もう一方に反映される)。
+   */
+  handle?: FeatureHandleDef
 }
 
 /** コマンドの定義。`CommandDef<'fillet'>` のように verb 名を付けて書く(型検査が `id` と `build` の引数をコアの宣言と照合する)。付けないのは一覧(`CommandDef[]`)とサーバへ送らない道具だけ。 */

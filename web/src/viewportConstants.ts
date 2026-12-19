@@ -208,14 +208,14 @@ export const ORIGIN_GIZMO_NEUTRAL_COLOR = 0xc4c9d0
 export const SECTION_CAP_COLOR = 0x6b7682
 /** 平面の枠線の色(原点ギズモと同じ中立グレー)。 */
 export const SECTION_FRAME_COLOR = ORIGIN_GIZMO_NEUTRAL_COLOR
-/** ハンドル(矢印)の色。ホバー中・ドラッグ中は `HOVER_LIGHTEN` だけ明るくする。 */
+/** ハンドル(矢印)の色。ホバー中・ドラッグ中は `HOVER_LIGHTEN` だけ明るくする。押し出し・フィレットの矢印も同じ(`axisHandle.ts`)。 */
 export const SECTION_HANDLE_COLOR = 0xaeb8c4
 /** 枠と切り口が内容の外接箱からはみ出す量(平面内の長い方の辺に対する比)。 */
 export const SECTION_FRAME_MARGIN_RATIO = 0.08
 /** 同・最小のはみ出し[mm]。 */
 export const SECTION_FRAME_MARGIN_MIN_MM = 2
 /**
- * ハンドル(矢印)の画面上の寸法[px]。`worldPerPixel` を掛けて毎フレーム世界寸法へ直す。
+ * ハンドル(矢印)の画面上の寸法[px]。`worldPerPixel` を掛けて毎フレーム世界寸法へ直す。押し出し・フィレットの矢印も同じ寸法。
  * `pickRadius` は当たり判定だけの筒の半径。
  */
 export const SECTION_HANDLE = {
@@ -266,6 +266,8 @@ export const LAYER = {
   measure: 14,
   /** 断面のハンドル(矢印)。測定の札より手前に置く(見えるもの＝指せるもの。札に隠れたハンドルは掴めない)。 */
   sectionHandle: 15,
+  /** 押し出し・フィレットの矢印(`featureHandle.ts`)。断面のハンドルと重なったときに先に掴む側なので、その手前に描く。 */
+  featureHandle: 16,
 } as const
 
 /**

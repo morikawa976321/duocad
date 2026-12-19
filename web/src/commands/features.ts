@@ -65,6 +65,7 @@ function makeExtrude(kind: 'region' | 'face'): CommandDef {
     buttonId: 'extrude',
     title: '選んだ領域・面を距離だけ押し出す',
     preview: 'server',
+    handle: { kind: 'extrude', arg: 'distance', targets: selectionName },
     args: [
       isFace
         ? { kind: 'selection', name: selectionName, label: selectionLabel, shapeKind: 'face', kinds: ['face', 'region'], min: 1, max: null }
@@ -298,6 +299,7 @@ export const FILLET: CommandDef<'fillet'> = {
   buttonId: 'fillet',
   title: '選んだ辺を丸める',
   preview: 'server',
+  handle: { kind: 'fillet', arg: 'radius', targets: 'edges' },
   args: [
     { kind: 'selection', name: 'edges', label: 'フィレットする辺', shapeKind: 'edge', min: 1, max: null },
     {

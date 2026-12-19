@@ -132,6 +132,7 @@
     type Viewport,
   } from './viewport'
   import type { PickKind, PickShapes, SketchGuideHit, ViewSnapshot } from './viewportTypes'
+  import type { FeatureHandleSpec } from './commands/handleValue'
   import type { CommandRequest } from './generated/protocol'
 
   /**
@@ -272,6 +273,7 @@
     undoLastPoint(): boolean
     evictionsFor(ref: SelectionRef, items: SelectionRef[]): SelectionRef[]
     isEmptyArgField(target: EventTarget | null): boolean
+    setHandleValue(value: number): void
   } | null>(null)
 
   const faceKinds = createFaceKinds()
@@ -328,6 +330,8 @@
   let wantedVertices = $state(false)
   /** 起動中のコマンドが受ける面・辺の形(`SelectionArgSpec.shapes`。測定の平らな面・直線の辺)。 */
   let wantedShapes = $state<PickShapes>({ faces: null, edges: null })
+  /** 起動中のコマンドが出す矢印のハンドル(押し出し・フィレット。issue #356)。 */
+  let wantedHandle = $state<FeatureHandleSpec | null>(null)
   /** 起動中のコマンドが持ち主(ボディ・図形)ごとに効くか(`CommandHost` が知らせる)。クリックとホバーをその粒度へ畳む。 */
   let wantedGrain = $state<SelectionGrain>(NO_GRAIN)
   /** 取り寄せた辺(body_id -> その版の折れ線)。カーソルの近くのボディから頼む(`requestPickData`)。 */
@@ -1553,6 +1557,11 @@
     viewport?.setPickShapes(shapes)
   })
 
+  $effect(() => {
+    const handle = wantedHandle
+    viewport?.setFeatureHandle(handle)
+  })
+
   /**
    * 辺・頂点が届くのを待っている矩形選択(`onBoxSelect`)と、引いたときの視点。新しいクリック・矩形選択・コマンドの起動で
    * 捨てる(後の操作の結果を古い矩形が上書きしない)。集め直しは引いたときの視点で行う(画面の矩形は引いたときの視点のもの)。
@@ -2752,6 +2761,7 @@
     viewport.onBoxSelect(onBoxSelect)
     viewport.onEdgeChainWanted((ref) => requestEdgeChains(ref.bodyId, [ref.edgeIndex]))
     viewport.onPickDataWanted(requestPickData)
+    viewport.onFeatureHandleDrag((value) => host?.setHandleValue(value))
     viewport.onPlaneMove((point, hit, datumAt, guide) => {
       hoverPoint = point === null ? null : snappedPlanePoint(point.u, point.v, hit, guide, datumAt)
     })
@@ -3063,6 +3073,7 @@
           onWantsVertices={(wants) => (wantedVertices = wants)}
           onWantsShapes={(shapes) => (wantedShapes = shapes)}
           onWantsGrain={(grain) => (wantedGrain = grain)}
+          onWantsHandle={(spec) => (wantedHandle = spec)}
           onDeselect={(refs) => modifySelection([], refs)}
           faceKindOf={faceKinds.kindOf}
         />

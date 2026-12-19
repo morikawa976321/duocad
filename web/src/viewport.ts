@@ -30,6 +30,7 @@ import { BASE_EXTENT, mmPerPixel, uvBoxOfPoints, type CameraProjection } from '.
 import { createOriginGizmo } from './originGizmo'
 import { DATUM_AXIS_DIRECTIONS } from './commands/command'
 import { createGhostLayer } from './ghostLayer'
+import { createFeatureHandle, featureAnchor } from './featureHandle'
 import { createSectionView } from './sectionView'
 import { createSelectionBand, type BandRect } from './selectionBand'
 import { createGridPlanes, uvBoxOfPositions } from './gridPlanes'
@@ -219,6 +220,39 @@ export function createViewport(container: HTMLElement): Viewport {
   })
   scene.add(section.object)
 
+  // ------------------------------------------------------------------ 押し出し・フィレットの矢印(issue #356)
+  //
+  // 状態の正は数値欄(`CommandHost.svelte`)。`setFeatureHandle` が唯一の書き手で、置き場はいま描いている形から測る。
+  const featureHandle = createFeatureHandle({
+    rayAt,
+    camera: () => camera,
+    project(point) {
+      const { width, height } = size()
+      return projectRaw(point, width, height)
+    },
+    anchorOf: (spec) =>
+      featureAnchor(spec, {
+        body: (bodyId) => bodies.get(bodyId)?.body,
+        edgePoint: (bodyId, edgeIndex, fraction) => features.edgePoint({ bodyId, edgeIndex }, fraction),
+        sketch: (sketchId) => sketchLayer.get(sketchId),
+      }),
+    onDrag(value) {
+      featureHandleDragListener?.(value)
+    },
+    pickChanged,
+  })
+  scene.add(featureHandle.object)
+  /** 掴める矢印。前にあるものが先に取る(描く順 `LAYER.featureHandle` > `LAYER.sectionHandle` と揃える)。 */
+  const draggables = [featureHandle, section] as const
+
+  function handleUnder(offsetX: number, offsetY: number): (typeof draggables)[number] | null {
+    return draggables.find((handle) => handle.handleAt(offsetX, offsetY)) ?? null
+  }
+
+  function grabbedHandle(): (typeof draggables)[number] | null {
+    return draggables.find((handle) => handle.dragging()) ?? null
+  }
+
   const cube = createViewCubeOverlay({
     renderer,
     camera: () => camera,
@@ -339,6 +373,7 @@ export function createViewport(container: HTMLElement): Viewport {
   let pickListener: ((event: PickEvent) => void) | null = null
   let boxSelectListener: ((event: BoxSelectEvent) => void) | null = null
   let sectionDragListener: ((position: number) => void) | null = null
+  let featureHandleDragListener: ((value: number) => void) | null = null
   let pickDataWantedListener: ((bodyIds: string[]) => void) | null = null
   let planeMoveListener:
     | ((
@@ -454,6 +489,7 @@ export function createViewport(container: HTMLElement): Viewport {
     for (const object of existing.sceneObjects) root.remove(object)
     existing.body.dispose()
     section.removeBody(bodyId)
+    featureHandle.geometryChanged()
     bodies.delete(bodyId)
     rawGeometry.delete(bodyId)
     if (faceSamples.delete(bodyId)) focusGeneration += 1
@@ -471,6 +507,7 @@ export function createViewport(container: HTMLElement): Viewport {
       sceneObjects.push(body.lines)
     }
     section.setBody(bodyId, [body.mesh.geometry])
+    featureHandle.geometryChanged()
     bodies.set(bodyId, { body, sceneObjects })
     rawGeometry.set(bodyId, payload)
     faceSamples.set(bodyId, sampleFaces(payload))
@@ -1185,6 +1222,7 @@ export function createViewport(container: HTMLElement): Viewport {
     return null
   }
 
+
   // ------------------------------------------------------------------ C: スケッチ
   //
   // 描くのは線と領域だけ。スケッチ平面そのもの(無限に広がる面)を描くと奥のソリッドが隠れる。
@@ -1261,6 +1299,7 @@ export function createViewport(container: HTMLElement): Viewport {
   }
 
   function afterSketchUpdate(rebuilt: boolean): void {
+    featureHandle.geometryChanged()
     if (!rebuilt) {
       applyRegionMaterials()
       applySketchHoverMaterials()
@@ -1770,7 +1809,7 @@ export function createViewport(container: HTMLElement): Viewport {
   function clickable(x: number, y: number): boolean {
     // キューブは同一canvasの第2パスで `elementFromPoint` は常にcanvasを返すので、矩形を明示的に除外する
     if (cube.inside(x, y)) return false
-    if (section.handleAt(x, y)) return false // ハンドルが押下を引き取る画素(`onPointerDown`)
+    if (handleUnder(x, y) !== null) return false // ハンドルが押下を引き取る画素(`onPointerDown`)
     const rect = container.getBoundingClientRect()
     return document.elementFromPoint(rect.left + x, rect.top + y) === renderer.domElement
   }
@@ -2136,8 +2175,8 @@ export function createViewport(container: HTMLElement): Viewport {
     if (event.button !== 0) return
     // キューブの内側で始まった左ボタン押下はキューブが引き取る(ピック・矩形選択の開始へ漏らさない)
     if (cube.pointerDown(event)) return
-    // 断面のハンドルの上で始まった左ボタン押下はハンドルが引き取る
-    if (section.pointerDown(event.offsetX, event.offsetY)) {
+    // 矢印のハンドル(押し出し・フィレット・断面)の上で始まった左ボタン押下はハンドルが引き取る
+    if (draggables.some((handle) => handle.pointerDown(event.offsetX, event.offsetY))) {
       renderer.domElement.setPointerCapture(event.pointerId)
       renderer.domElement.style.cursor = 'grabbing'
       return
@@ -2151,12 +2190,13 @@ export function createViewport(container: HTMLElement): Viewport {
   function onPointerUp(event: PointerEvent): void {
     // ボタンの種類より先に解除する(右/中ボタンで回して離したとき、解除しないと次の `pointermove` までホバーが止まる)
     orbiting = false
-    if (section.dragging()) {
-      section.pointerUp()
+    const grabbed = grabbedHandle()
+    if (grabbed !== null) {
+      grabbed.pointerUp()
       if (renderer.domElement.hasPointerCapture(event.pointerId)) {
         renderer.domElement.releasePointerCapture(event.pointerId)
       }
-      renderer.domElement.style.cursor = section.handleAt(event.offsetX, event.offsetY) ? 'grab' : ''
+      renderer.domElement.style.cursor = handleUnder(event.offsetX, event.offsetY) !== null ? 'grab' : ''
       return
     }
     if (cube.pointerUp(event)) return
@@ -2322,13 +2362,15 @@ export function createViewport(container: HTMLElement): Viewport {
       cube.pointerMove(event)
       return
     }
-    if (section.dragging()) {
-      section.pointerMove(event.offsetX, event.offsetY)
+    const grabbed = grabbedHandle()
+    if (grabbed !== null) {
+      grabbed.pointerMove(event.offsetX, event.offsetY)
       return
     }
     // ハンドルの上では本編のホバー予告を出さない(押せばハンドルが取るので、面が光ると嘘になる)
-    const overHandle = section.handleAt(event.offsetX, event.offsetY)
-    section.setHover(overHandle)
+    const hoveredHandle = handleUnder(event.offsetX, event.offsetY)
+    for (const handle of draggables) handle.setHover(handle === hoveredHandle)
+    const overHandle = hoveredHandle !== null
     renderer.domElement.style.cursor = overHandle ? 'grab' : ''
     if (overHandle) {
       hoverAt = null
@@ -2399,13 +2441,13 @@ export function createViewport(container: HTMLElement): Viewport {
   function onPointerLeave(event: PointerEvent): void {
     hoverAt = null
     orbiting = false
-    section.setHover(false)
+    for (const handle of draggables) handle.setHover(false)
     // ハンドルとキューブのドラッグは `pointercancel` でだけ打ち切る(`pointerleave` は `setPointerCapture` 中には来ず、来ても座標は届き続ける)。
     if (event.type === 'pointercancel') {
-      section.pointerUp()
+      for (const handle of draggables) handle.pointerUp()
       cube.cancel()
     }
-    if (!section.dragging()) renderer.domElement.style.cursor = ''
+    if (grabbedHandle() === null) renderer.domElement.style.cursor = ''
     sketchCursor.update(null, 'free', null)
     // 追従すべき位置が無いので「カーソル無し」(`point: null`)へ戻す(`sketchCursor` と同じ。さもないと直前の拡大状態が残る)。
     grid.followCursor(null)
@@ -2607,6 +2649,7 @@ export function createViewport(container: HTMLElement): Viewport {
     // グリッドは毎フレームここだけを更新する(段の不透明度とカメラ行列。ジオメトリは無い)。
     grid.updateUniforms()
     section.update()
+    featureHandle.update()
     renderIfNeeded()
   }
 
@@ -2672,6 +2715,7 @@ export function createViewport(container: HTMLElement): Viewport {
     setSolidPickInSketch,
     setBodyEdges(bodyId, edges) {
       if (features.setEdges(bodyId, edges as BodyEdges | null)) pickChanged()
+      featureHandle.geometryChanged()
     },
     setBodyVertices(bodyId, vertices) {
       if (features.setVertices(bodyId, vertices as BodyVertices | null)) pickChanged()
@@ -2684,6 +2728,10 @@ export function createViewport(container: HTMLElement): Viewport {
     setSection: section.setState,
     onSectionDrag(listener) {
       sectionDragListener = listener
+    },
+    setFeatureHandle: featureHandle.setSpec,
+    onFeatureHandleDrag(listener) {
+      featureHandleDragListener = listener
     },
     contentCenter() {
       const box = new THREE.Box3().setFromObject(root)
@@ -2781,6 +2829,7 @@ export function createViewport(container: HTMLElement): Viewport {
       grid.dispose()
       originGizmo.dispose()
       section.dispose()
+      featureHandle.dispose()
       controls.dispose()
       bodyMaterials.smooth.dispose()
       bodyMaterials.flat.dispose()
