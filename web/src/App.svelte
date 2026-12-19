@@ -78,7 +78,16 @@
   import StartScreen from './StartScreen.svelte'
   import BrowserPanel, { planeLabel } from './BrowserPanel.svelte'
   import Toast, { fail, errorLog, inform, withdraw } from './Toast.svelte'
-  import { loadDataPanelOpen, loadSidebarOpen, saveDataPanelOpen, saveSidebarOpen } from './viewSettings'
+  import {
+    loadDataPanelOpen,
+    loadPanelWidths,
+    loadSidebarOpen,
+    saveDataPanelOpen,
+    savePanelWidths,
+    saveSidebarOpen,
+  } from './viewSettings'
+  import PanelResizer from './PanelResizer.svelte'
+  import { fitPanelWidths, PANEL_LIMITS, resizePanel, type Side } from './panelWidths'
   import {
     createSession,
     type Applied,
@@ -389,6 +398,19 @@
   let aiPanel: { focusInput(): void } | undefined = $state()
   $effect(() => saveDataPanelOpen(dataPanelOpen))
   $effect(() => saveSidebarOpen(sidebarOpen))
+  /** 左右サイドバーの好みの幅(境界のつまみで変える)と、窓に収めて実際に出す幅(`panelWidths.ts`)。 */
+  let panelPreferred = $state(loadPanelWidths())
+  let mainWidth = $state(0)
+  const panelOpen = $derived({ left: dataPanelOpen, right: sidebarOpen })
+  const panelWidths = $derived(fitPanelWidths(mainWidth, panelPreferred, panelOpen))
+  const panelResizeHandlers = (side: Side) => ({
+    onresize: (width: number) => (panelPreferred = resizePanel(side, width, mainWidth, panelPreferred, panelOpen)),
+    oncommit: () => savePanelWidths(panelPreferred),
+    onreset: () => {
+      panelPreferred = { ...panelPreferred, [side]: PANEL_LIMITS[side].initial }
+      savePanelWidths(panelPreferred)
+    },
+  })
   /** 設定ダイアログ(`SettingsDialog.svelte`)を出しているか。見た目だけの状態。 */
   let settingsOpen = $state(false)
   /** 形状最適化の CG を解く装置の設定(サーバの `fem_status`)。 */
@@ -3070,8 +3092,13 @@
     </section>
   {/if}
 
-  <!-- 右サイドバーを閉じている間は `--sidebar-w` を0にする(トーストが右端へ寄る。`Toast.svelte`)。 -->
-  <div class="main" style:--sidebar-w={sidebarOpen ? null : '0px'}>
+  <!-- 左右サイドバーの幅は `panelWidths` が正。閉じている側は 0px(右が 0 だとトーストが右端へ寄る。`Toast.svelte`)。 -->
+  <div
+    class="main"
+    bind:clientWidth={mainWidth}
+    style:--data-panel-w="{panelWidths.left}px"
+    style:--sidebar-w="{panelWidths.right}px"
+  >
     <!-- 左サイドバー: 保存済みファイルの一覧。開閉で変わるのは flex の配分だけで、`.viewport` 自身のサイズ指定は動かない(styles.css の不変条件)。 -->
     {#if dataPanelOpen}
       <aside class="data-panel">
@@ -3223,6 +3250,14 @@
           onSetThinking={(thinking) => session.aiSetThinking(thinking)}
         />
       </aside>
+    {/if}
+
+    <!-- 境界のつまみ。position:absolute でフローの外にいるので `.viewport` の寸法には触らない。 -->
+    {#if dataPanelOpen}
+      <PanelResizer side="left" width={panelWidths.left} {...panelResizeHandlers('left')} />
+    {/if}
+    {#if sidebarOpen}
+      <PanelResizer side="right" width={panelWidths.right} {...panelResizeHandlers('right')} />
     {/if}
 
     <!-- エラーの札。大きさは持たない(position:absolute)ので `.viewport` の寸法には触らない。出す側は `fail()` の1本だけ。 -->
