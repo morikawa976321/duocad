@@ -8,7 +8,7 @@ const THREE = await import('../web/node_modules/three/build/three.module.js')
 const { chainSegments } = await import('../web/src/ghostEdges.ts')
 const { createGhostLayer } = await import('../web/src/ghostLayer.ts')
 const { buildBodyMesh } = await import('../web/src/bodyMesh.ts')
-const { LAYER } = await import('../web/src/viewportConstants.ts')
+const { LAYER, REMOVAL_COLOR } = await import('../web/src/viewportConstants.ts')
 const { bodyGhostMatrix } = await import('../web/src/viewportTypes.ts')
 
 // ------------------------------------------------------------ chainSegments
@@ -146,6 +146,26 @@ assert.equal(layer.removedByPreview('gone'), true, '消える相手のボディ�
 assert.equal(layer.removedByPreview('a'), false, '置き換わるボディまで外れている(フィレットの辺を足せなくなる)')
 layer.clearPreview()
 assert.equal(layer.removedByPreview('gone'), false, 'プレビューを消しても当たりから外れたまま')
+
+// 削られる部分: 同じ5パスを赤で重ね、本物の表示には触らない。形の変わらない再配信では残り、プレビューを消すと一緒に消える
+visibility.length = 0
+layer.showPreview([{ bodyId: 'a', geometry: cube(10) }], [], [cube(4)])
+assert.equal(parent.children.length, 2)
+const removalPasses = [...parent.children[1].children].sort((a, b) => a.renderOrder - b.renderOrder)
+assert.equal(removalPasses.length, 5)
+assert.equal(removalPasses[3].material.color.getHex(), REMOVAL_COLOR, '削られる部分が赤で塗られていない')
+assert.deepEqual(visibility, [['a', false]], '削られる部分が本物の表示を切り替えた')
+layer.setWorldPerPixel(0.5)
+assert.equal(removalPasses[2].material.dashScale, 2, '削られる部分の破線がズームに追従しない')
+layer.rebuildAround(() => {}, true)
+assert.equal(parent.children.length, 2, '形の変わらない再配信で削られる部分が消えた')
+layer.clearPreview()
+assert.equal(parent.children.length, 0, 'プレビューを消しても削られる部分が残る')
+assert.deepEqual(visibility.at(-1), ['a', true])
+layer.showPreview([], [], [cube(4)])
+layer.rebuildAround(() => {}, true)
+assert.equal(parent.children.length, 1, '削られる部分だけのプレビューが形の変わらない再配信で消えた')
+layer.clearPreview()
 
 // ローカル幽霊: 本物は隠さず、変換をグループに掛け、無関係な再配信でも組み直す
 visibility.length = 0

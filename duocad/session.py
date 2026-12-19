@@ -13,6 +13,7 @@ import concurrent.futures
 import contextlib
 import functools
 import inspect
+import sys
 import threading
 import time
 from pathlib import Path
@@ -729,10 +730,12 @@ class Session:
         戻り値:
             {"verb": str,
              "bodies": [{"body_id","name","face_count","volume","geometry"}, ...],
-             "removed_bodies": [body_id, ...]}
+             "removed_bodies": [body_id, ...],
+             "removal": [{"body_id","geometry"}, ...]}
 
         `bodies` は形が変わった可視のBodyだけ。`removed_bodies` は確定すると文書から消えるBody(join で融合される相手。
-        画面は本物を隠す)。`geometry` は `state`/`delta` の同名フィールドと同じ形。
+        画面は本物を隠す)。`removal` は `bodies` のうち削られる部分があるものの、その部分(`変える前 − 変えた後`。
+        `catalog.Command.preview_removal` の verb だけ。画面は赤いゴーストで重ねる)。`geometry` は `state`/`delta` の同名フィールドと同じ形。
         プレビューできるverbは `PREVIEWABLE_VERBS` のものだけ(ソケットの文字列で任意のメソッドを呼べる作りにしない)。
         `_applied_count` は自分で退避する(`speculative` が戻すのは文書だけ)。テセレーションは `view` を通さず
         `kernel.tessellate` を直に呼ぶ(`view` のキャッシュを投機的な形で汚さないため)。剪定は `_view_inputs()` の `previewing` が止める。
@@ -747,13 +750,16 @@ class Session:
     def _previewed(self, verb: str, method_name: str, values: dict) -> dict:
         if catalog.BY_NAME[verb].preview_session is not None:
             # 文書を変えずに結果だけ計算するメソッドなので投機実行で包まない。
-            return {"verb": verb, "bodies": [], "removed_bodies": [], **getattr(self, method_name)(**values)}
+            return {"verb": verb, "bodies": [], "removed_bodies": [], "removal": [], **getattr(self, method_name)(**values)}
 
         before = {id(body): body.shape for body in self.document.bodies}
         before_ids = [body.id for body in self.document.bodies]
+        shows_removal = catalog.BY_NAME[verb].preview_removal
+        deviation, angular = self.view.view_deviation, self.view.view_angular_deflection
         removed: list[str] = []
         applied_count = self._applied_count
         bodies_out: list[dict] = []
+        removal: list[dict] = []
         self._suppress_events += 1
         try:
             with speculative(self.document), kernel_worker.preview_context():
@@ -769,17 +775,17 @@ class Session:
                         "face_count": _brep_topology.face_count(body.shape),
                         "volume": query.volume(body.shape),
                         # プレビューも画面の粗さで測る(本物のBodyと並べて出るので、土台の粗さのままだと確定の前後で滑らかさが跳ねる)。
-                        "geometry": kernel.tessellate(
-                            body.shape,
-                            self.view.view_deviation,
-                            self.view.view_angular_deflection,
-                        ),
+                        "geometry": kernel.tessellate(body.shape, deviation, angular),
                     })
+                    if shows_removal and before.get(id(body)) is not None:
+                        part = _removal(body.id, before[id(body)], body.shape, deviation, angular)
+                        if part is not None:
+                            removal.append(part)
                 removed = _removed_ids(before_ids, self.document.bodies)
         finally:
             self._suppress_events -= 1
             self._applied_count = applied_count
-        return {"verb": verb, "bodies": bodies_out, "removed_bodies": removed}
+        return {"verb": verb, "bodies": bodies_out, "removed_bodies": removed, "removal": removal}
 
     @staticmethod
     def _preview_arguments(verb: str, args: Optional[dict]) -> tuple:
@@ -829,6 +835,7 @@ class Session:
             body_id: self.view.measured_faces(body_id, original, (deviation, angular)) for body_id, (original, _copy) in inputs.items()
         }
 
+        shows_removal = catalog.BY_NAME[verb].preview_removal
         measured: list = []  # (ボディ, 形, 三角形) — 確定後の配信で使い回す(`adopt`)
         returned: list = []  # (ボディ, 元の形, 結果の形, {元の添字: 結果の添字}) — 残った面で測ったもの(`DocumentView.return_kept_faces`)
 
@@ -845,6 +852,7 @@ class Session:
                 if suggestion is None:
                     raise refusal
             bodies_out: list[dict] = []
+            removal: list[dict] = []
             for body in twin.bodies:
                 if not body.visible or body.shape is None:
                     continue
@@ -869,10 +877,16 @@ class Session:
                     "volume": query.volume(body.shape),
                     "geometry": geometry,
                 })
+                if shows_removal and held is not None:
+                    # 前の形は写しの側(`held[1]`)で取る: 元の形はイベントループが同時に測っている(`kernel.copy_shape`)
+                    part = _removal(body.id, held[1], body.shape, deviation, angular)
+                    if part is not None:
+                        removal.append(part)
             removed = _removed_ids(before_ids, twin.bodies)
+            result = {"verb": verb, "bodies": bodies_out, "removed_bodies": removed, "removal": removal}
             if suggestion is not None:
-                return {"verb": verb, "bodies": bodies_out, "removed_bodies": removed, "suggestion": suggestion}
-            return {"verb": verb, "bodies": bodies_out, "removed_bodies": removed}
+                result["suggestion"] = suggestion
+            return result
 
         def adopt() -> None:
             kernel.adopt_results(pairs)
@@ -1779,3 +1793,15 @@ def _removed_ids(before: list, bodies: list) -> list:
     """投機実行の前にいて、後にいないBodyのID(前の並び順)。"""
     after = {body.id for body in bodies}
     return [body_id for body_id in before if body_id not in after]
+
+
+def _removal(body_id: str, before: Any, after: Any, deviation: float, angular: float) -> Optional[dict]:
+    """プレビューの `removal` の1件(`before − after` を画面の粗さで測ったもの)。削られる部分が無ければ None。"""
+    try:
+        part = kernel.removed_part(before, after)
+        if part is None:
+            return None
+        return {"body_id": body_id, "geometry": kernel.tessellate(part, deviation, angular)}
+    except Exception as error:  # noqa: BLE001  赤い表示は補助なので、求められなくてもプレビュー(変えた後の形)は止めない
+        print(f"preview removal: {body_id} を求められなかった({type(error).__name__}: {error})", file=sys.stderr)
+        return None

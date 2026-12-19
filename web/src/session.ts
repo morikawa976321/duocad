@@ -346,6 +346,8 @@ export interface PreviewPayload {
   }>
   /** 確定すると文書から消えるBody(join で融合される相手)。本物を隠す。 */
   removed_bodies: string[]
+  /** 削られる部分(変える前 − 変えた後。`catalog.Command.preview_removal` の verb だけ)。赤い幽霊で重ねる。 */
+  removal: Array<{ body_id: string; geometry: GeometryPayload }>
   /**
    * スケッチに足される線の確定前の姿(`catalog.Command.preview_session` の verb だけが載せる)。
    * `pieces` は結果の領域の数(1 以外は確定すると拒まれる)。
@@ -1304,6 +1306,7 @@ export function createSession(hooks: SessionHooks): Session {
       verb?: string
       bodies?: PreviewPayload['bodies']
       removed_bodies?: string[]
+      removal?: PreviewPayload['removal']
       sketch_ghost?: PreviewPayload['sketch_ghost']
       suggestion?: PreviewPayload['suggestion']
       origins?: number[]
@@ -1411,6 +1414,7 @@ export function createSession(hooks: SessionHooks): Session {
         verb: message.verb ?? '',
         bodies: message.bodies ?? [],
         removed_bodies: message.removed_bodies ?? [],
+        removal: message.removal ?? [],
         sketch_ghost: message.sketch_ghost ?? null,
         suggestion: message.suggestion ?? null,
       })
