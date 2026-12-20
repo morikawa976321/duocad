@@ -168,6 +168,11 @@ header {
   flex: 0 0 auto;
 }
 
+/* ボタンが2段になっても、見出しを1段目の文字の高さに保つ。 */
+.toolbar .command-row:has(> .command-body) {
+  align-items: baseline;
+}
+
 /* verb ボタン列。`.mode-row` と同型 —— ボタンとプロンプトを直接並べる。 */
 .toolbar .command-body {
   display: flex;
