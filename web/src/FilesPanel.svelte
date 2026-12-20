@@ -633,7 +633,7 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 2px;
+    gap: 4px;
   }
 
   .row-action,
@@ -652,16 +652,20 @@
     color: var(--text);
   }
 
+  /* 押せる範囲を通常のボタン(`新規` など)の高さに揃えた正方形にする。hover の面と枠もこの大きさで出る。 */
   .row-action {
     display: inline-flex;
     align-items: center;
-    padding: 2px 3px;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
   }
 
   .row-icon {
     display: block;
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     pointer-events: none;
   }
 

@@ -11,10 +11,14 @@
  * 床のグリッドと共平面でも手前へ出す。
  *
  * 軸線・平面とも正の方向だけを描く(当たりも描いた範囲だけ)。
+ *
+ * ホバー中・選択中の軸は立体の辺と同じ印(`featureMarks.ts`)を重ねる。軸の線の色を変えるだけでは見えない: 床の軸線
+ * (`LAYER.gridAxisLine`)が同じ所に同じ色で後から描かれ、上塗りする。原点の点と平面は自分の材質の色で示す。
  */
 import * as THREE from 'three'
 
 import { DATUM_AXIS_DIRECTIONS } from './commands/command'
+import { createFeatureMarks, type MarkState } from './featureMarks'
 import type { DatumName } from './session'
 import { closestOnPolyline, screenHitOfPoint, type ScreenHit, type ScreenProjector } from './polylinePick'
 import {
@@ -78,7 +82,7 @@ const AXES: ReadonlyArray<{ name: 'X' | 'Y' | 'Z'; color: number }> = [
 
 interface Part {
   name: DatumName
-  material: THREE.MeshBasicMaterial | THREE.LineBasicMaterial
+  material: THREE.MeshBasicMaterial
   color: number
   /** 平面だけ: 素の不透明度 */
   opacity: number | null
@@ -107,6 +111,8 @@ export function createOriginGizmo(): OriginGizmo {
   parts.push({ name: 'origin', material: pointMaterial, color: ORIGIN_GIZMO_NEUTRAL_COLOR, opacity: null })
 
   const axisEnds = new Map<DatumName, [THREE.Vector3, THREE.Vector3]>()
+  /** 印へ渡す折れ線(軸ごとに同じ配列を使い回す: `FeatureMarks.setEdges` は配列の同一性で作り直しを省く)。 */
+  const axisPolylines = new Map<DatumName, Float32Array>()
   for (const axis of AXES) {
     const material = withDepthBias(
       new THREE.LineBasicMaterial({ color: axis.color, transparent: true, depthWrite: false }),
@@ -119,13 +125,16 @@ export function createOriginGizmo(): OriginGizmo {
       new THREE.Vector3(...dir).multiplyScalar(ORIGIN_GIZMO_AXIS_LENGTH_MM),
     ]
     axisEnds.set(axis.name, ends)
+    axisPolylines.set(axis.name, new Float32Array([...ends[0].toArray(), ...ends[1].toArray()]))
     const geometry = new THREE.BufferGeometry().setFromPoints(ends)
     disposables.push(geometry)
     const line = new THREE.Line(geometry, material)
     line.raycast = () => {}
     group.add(line)
-    parts.push({ name: axis.name, material, color: axis.color, opacity: null })
   }
+  // ギズモの子に置くので、隠せば一緒に消える。断面では切らない(ギズモ自体を切らないのと揃える)。
+  const marks = createFeatureMarks([])
+  group.add(marks.object)
 
   const near = ORIGIN_GIZMO_PLANE_GAP_MM
   const far = ORIGIN_GIZMO_PLANE_REACH_MM
@@ -165,6 +174,13 @@ export function createOriginGizmo(): OriginGizmo {
   let selected = new Set<DatumName>()
 
   function paint(): void {
+    const polylines: Record<MarkState, Float32Array[]> = { hover: [], selected: [], both: [] }
+    for (const [name, points] of axisPolylines) {
+      const hot = hovered === name
+      const chosen = selected.has(name)
+      if (hot || chosen) polylines[chosen ? (hot ? 'both' : 'selected') : 'hover'].push(points)
+    }
+    marks.setEdges(polylines)
     for (const part of parts) {
       const base = selected.has(part.name) ? HIGHLIGHT_COLOR : part.color
       const hot = hovered === part.name
@@ -227,6 +243,7 @@ export function createOriginGizmo(): OriginGizmo {
       return best
     },
     dispose() {
+      marks.dispose()
       for (const item of disposables) item.dispose()
     },
   }
