@@ -37,6 +37,8 @@
 }
 
 :root {
+  /* ブラウザが描く部分(スクロールバー・未チェックのチェックボックス・`select` の開いた一覧)を暗くする。無いと白で描かれる。 */
+  color-scheme: dark;
   --bg: oklch(17% 0.006 250);
   --panel: oklch(20.5% 0.006 250);
   /* 区画境界(header/.toolbar/.sidebarのborder)と、input/button/.tagの枠を兼ねる。
@@ -44,7 +46,8 @@
   --line: oklch(40% 0.008 250);
   --line-soft: oklch(26% 0.007 250);
   --text: oklch(89% 0.008 95);
-  --dim: oklch(62% 0.012 95);
+  /* `--control-bg-hover` の上の小さい文字でも 4.5:1 を満たす明度(実測: 71% で 4.61、70% は 4.41)。 */
+  --dim: oklch(71% 0.012 95);
   --dim-2: oklch(57% 0.01 95);
   /* 通らない理由・失敗(入力欄の赤・結果が信用できない通知・AI のエラー行)。琥珀(--accent)は
      「人の手が要る」であって失敗ではないので、別の色を1つだけ持つ。 */
@@ -244,13 +247,18 @@ header {
 
 /* 読み札(`<span class="tag">`)と押せる札(`<button class="tag">`)を同じ見た目にしない ——
    **形が同じである以上「押せるかどうか」は押してみるまで分からない**。
-   分ける手段は面(下の button のルール)であって枠ではない —— 枠は1pxぶん確保したまま
+   分ける手段は面(下の button のルール)と文字色であって枠ではない —— 枠は1pxぶん確保したまま
    色だけ変える。太らせたり消したりすると高さが動き、ヘッダとツールバーの行高、
    ひいてはビューポートの実寸(冒頭の不変条件)に響く。 */
 .tag {
   padding: 0 6px;
   border: 1px solid transparent;
   color: var(--dim);
+}
+
+/* 押せる札が `--dim` のままだと無効ボタンと見分けにくい。`.tag.on` の琥珀は詳細度で勝つ。 */
+button.tag {
+  color: var(--text);
 }
 
 /* 人の手が要る状態(未保存・編集中・貼る先待ち)。**読み札は琥珀の文字だけで言う** ——
@@ -430,6 +438,11 @@ input {
   border-color: var(--line-soft);
 }
 
+/* ブラウザ既定の薄字(#757575)は `--input-bg` の上で 4.5:1 に届かない(実測 4.33)。 */
+::placeholder {
+  color: var(--dim);
+}
+
 /* 押すものは**出っぱらせる**(地より明るい面。枠は持たない)。 */
 button {
   background: var(--control-bg);
@@ -472,8 +485,7 @@ button.row-button:not(:disabled):hover {
 
 /* 選ぶ欄は押して開くものなので `button` と同じ出っぱりにし、右端に下向きの山を描く。
    `appearance: none` で素の白い箱を消す。山は SVG の data URI だと CSS 変数が効かないのでグラデーション2枚で描く
-   (`background` の一括指定で上書きすると山が消えるので、hover・disabled は `background-color` だけ変える)。
-   `color-scheme: dark` は開いた一覧(OS が描く部分)を暗くするため。 */
+   (`background` の一括指定で上書きすると山が消えるので、hover・disabled は `background-color` だけ変える)。 */
 select {
   font: inherit;
   color: var(--text);
@@ -481,7 +493,6 @@ select {
   border: 1px solid transparent;
   border-radius: 0;
   appearance: none;
-  color-scheme: dark;
   background-color: var(--control-bg);
   background-image:
     linear-gradient(45deg, transparent 50%, var(--dim) 50%),
