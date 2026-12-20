@@ -16,7 +16,9 @@
    *
    * 状態の正は `App.svelte`。`position: absolute` でフローの外なので `.viewport` の寸法＝カメラのアスペクトに触らない(styles.css の不変条件)。
    */
+  import { evaluateExpression } from './expression'
   import { chosenStep, shownElementSizeRange, shownMinWidthMm, stepCells } from './minWidth'
+  import NumberField from './NumberField.svelte'
   import type {
     OptimizeConditionsReport,
     OptimizeProgress,
@@ -101,7 +103,8 @@
     elementSizeSent = value
     elementSizeText = value === null ? '' : value.toFixed(2)
   })
-  const elementSizeUnreadable = $derived(elementSizeText.trim() !== '' && !Number.isFinite(Number(elementSizeText)))
+  const elementSizeRead = $derived(elementSizeText.trim() === '' ? null : evaluateExpression(elementSizeText))
+  const elementSizeUnreadable = $derived(elementSizeRead?.ok === false)
   /** 入れた値をサーバが断った理由(上限より粗い・下限より細かい)。応答がまだその値のものでなければ出さない。 */
   const elementSizeProblem = $derived(
     elementSizeMm !== null && resolution?.requested_element_size_mm === elementSizeMm
@@ -111,8 +114,9 @@
 
   function typeElementSize(raw: string): void {
     elementSizeText = raw
-    const parsed = raw.trim() === '' ? null : Number(raw)
-    if (parsed !== null && !Number.isFinite(parsed)) return
+    const read = raw.trim() === '' ? null : evaluateExpression(raw)
+    if (read?.ok === false) return
+    const parsed = read === null ? null : read.value
     elementSizeSent = parsed
     onElementSize(parsed)
   }
@@ -184,15 +188,12 @@
     </p>
   {:else}
     <label class="field-row">
-      要素サイズ[mm]
-      <!-- `type="number"` にしない(最小幅の欄と同じ理由。打ちかけの「1.」が空文字になる)。 -->
-      <input
+      要素サイズ
+      <NumberField
         id="optimize-resolution"
-        type="text"
-        inputmode="decimal"
-        autocomplete="off"
+        unit="mm"
         placeholder={`既定 ${steps[0].element_size_mm.toFixed(2)}`}
-        class:invalid={elementSizeUnreadable || elementSizeProblem !== null}
+        invalid={elementSizeUnreadable || elementSizeProblem !== null}
         value={elementSizeText}
         disabled={running}
         oninput={(event) => typeElementSize(event.currentTarget.value)}
@@ -213,8 +214,8 @@
         >
       {/each}
     </p>
-    {#if elementSizeUnreadable}
-      <p id="optimize-resolution-note" class="hint bad">要素サイズ「{elementSizeText}」が数として読めない</p>
+    {#if elementSizeRead?.ok === false}
+      <p id="optimize-resolution-note" class="hint bad">要素サイズ: {elementSizeRead.reason}</p>
     {:else if elementSizeProblem !== null}
       <p id="optimize-resolution-note" class="hint bad">{elementSizeProblem}</p>
     {/if}
@@ -367,7 +368,7 @@
     margin-top: 6px;
   }
 
-  #optimize-resolution {
+  .field-row :global(.number-field) {
     flex: 1 1 auto;
     width: auto;
     min-width: 0;
@@ -394,10 +395,6 @@
   button.step {
     padding: 0 6px;
     margin-right: 2px;
-  }
-
-  #optimize-resolution.invalid {
-    border-color: var(--bad);
   }
 
   #optimize-steps {

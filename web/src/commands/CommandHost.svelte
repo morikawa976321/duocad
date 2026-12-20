@@ -78,6 +78,7 @@
   import type { CommandState, SelectionRef, SelectionState } from '../session'
   import type { PickShapes } from '../viewportTypes'
   import { COMMAND_CATEGORY } from '../generated/protocol'
+  import NumberField from '../NumberField.svelte'
 
   let {
     selection,
@@ -1052,20 +1053,24 @@
     return (numberText[spec.name] ?? '').trim()
   }
 
+  function unreadable(spec: NumberArgSpec): boolean {
+    const raw = rawNumber(spec)
+    return raw !== '' && !evaluateExpression(raw).ok
+  }
+
   function round4(value: number): string {
     return String(Math.round(value * 1e4) / 1e4)
   }
 
   function placeholderFor(spec: NumberArgSpec): string {
     if (spec.optional === true && (numberText[spec.name] ?? '') === '') return '既定'
-    const resting = spec.unit
-    if (spec.fromPoints !== true || (numberText[spec.name] ?? '') !== '') return resting
+    if (spec.fromPoints !== true || (numberText[spec.name] ?? '') !== '') return ''
     const named = ghostBuilt?.args[spec.name]
     const live =
       typeof named === 'number' && Number.isFinite(named)
         ? named
         : (ghostBuilt !== null ? (spec.live?.(ghostBuilt.args) ?? null) : null)
-    return typeof live === 'number' && Number.isFinite(live) ? live.toFixed(2) : resting
+    return typeof live === 'number' && Number.isFinite(live) ? live.toFixed(2) : ''
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -1271,17 +1276,16 @@
     <!-- 無起動・スケッチの「選ぶ」では出さない。`#command-abort` はDOMに無いことが完了条件なので、`{#if}` でDOMから外す。 -->
     <div class="command-row">
       {#each numberArgs as spec (spec.name)}
-        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label} {spec.unit}</label>
-        <input
+        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label}</label>
+        <NumberField
           id={spec.inputId}
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
+          unit={spec.unit}
           title={spec.hint}
+          invalid={unreadable(spec)}
           placeholder={placeholderFor(spec)}
           value={numberText[spec.name] ?? ''}
           oninput={(event) => {
-            numberText = { ...numberText, [spec.name]: (event.target as HTMLInputElement).value }
+            numberText = { ...numberText, [spec.name]: event.currentTarget.value }
             lastEditedId = spec.inputId
           }}
           onblur={flushNow}
@@ -1312,5 +1316,10 @@
   input.path {
     flex: 1 1 320px;
     min-width: 160px;
+  }
+
+  /* 単位が次の引数の見出しにくっついて読めないよう、欄どうしは行の隙間より広く空ける。 */
+  .command-row :global(.number-field) {
+    margin-right: 8px;
   }
 </style>

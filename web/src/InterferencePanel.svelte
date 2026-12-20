@@ -4,22 +4,16 @@
    * 接触だけ畳む)。行を選ぶとビューポートがその組を強調し、その行に「寄せる」「選ぶ」が出る(`interference.svelte.ts`)。
    * 持つのは開閉と畳みの見た目だけ。畳んでも結果は残る(下の面を指すために退かす手。✕ は結果も捨てる)。
    */
+  import { parseClearance } from './commands/interference'
   import IconButton from './IconButton.svelte'
   import type { Interference } from './interference.svelte'
   import { MARK_HINTS } from './interferenceGroups'
-  import { isImeKey } from './keys'
+  import NumberField from './NumberField.svelte'
 
   let { interference }: { interference: Interference } = $props()
 
   const result = $derived(interference.result)
   let folded = $state(false)
-
-  function onKey(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || isImeKey(event)) return
-    event.preventDefault()
-    if (interference.running) return
-    interference.run()
-  }
 </script>
 
 {#if interference.open}
@@ -45,16 +39,16 @@
     {#if !folded}
       <div class="clearance">
         <label for="interference-clearance">隙間</label>
-        <input
+        <NumberField
           id="interference-clearance"
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
-          spellcheck="false"
-          bind:value={interference.clearanceText}
-          onkeydown={onKey}
+          unit="mm"
+          value={interference.clearanceText}
+          invalid={!parseClearance(interference.clearanceText).ok}
+          oninput={(event) => (interference.clearanceText = event.currentTarget.value)}
+          onenter={() => {
+            if (!interference.running) interference.run()
+          }}
         />
-        <span class="unit">mm</span>
         <button type="button" id="interference-run" disabled={interference.running} onclick={() => interference.run()}>
           {interference.running ? '検査中…' : '再検査'}
         </button>
@@ -154,14 +148,6 @@
     align-items: center;
     gap: 6px;
     margin-bottom: 6px;
-  }
-
-  .clearance input {
-    width: 4.5em;
-  }
-
-  .unit {
-    color: var(--dim);
   }
 
   .notice {
