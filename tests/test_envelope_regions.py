@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from duocad import kernel_sketch, sketch
+from duocad import kernel_envelope, kernel_sketch, sketch
 from duocad.paths import REPO_ROOT
 from duocad.server import Session
 from document_support import replay_through_json
@@ -210,7 +210,7 @@ def test_bezier_boundary_comes_back_as_the_same_bezier_when_nothing_is_rounded()
         {"kind": "line", "params": {"x0": 10.0, "y0": 0.0, "x1": 0.0, "y1": 0.0}},
     ]
     regions = kernel_sketch.sketch_regions(PLANE, entities)
-    (piece,) = kernel_sketch.envelope_faces(PLANE, [regions[0]["face"]], 0.0, 0.0)
+    (piece,) = kernel_envelope.envelope_faces(PLANE, [regions[0]["face"]], 0.0, 0.0).pieces
     out = kernel_sketch.face_boundary_entities(PLANE, piece)
     (bezier,) = [entity for entity in out if entity["kind"] == "bezier"]
     assert not bezier.get("approximated")
@@ -263,43 +263,42 @@ def _bezier_point(params: dict, t: float) -> tuple:
     )
 
 
+def _arc_point(params: dict, ratio: float) -> tuple:
+    angle = math.radians(params["start_deg"] + (params["end_deg"] - params["start_deg"]) % 360.0 * ratio)
+    return params["cx"] + params["radius"] * math.cos(angle), params["cy"] + params["radius"] * math.sin(angle)
+
+
 @pytest.mark.parametrize("offset", [2.0, -1.0])
-def test_ellipse_offset_is_approximated_by_beziers_within_the_tolerance(session: Session, offset: float) -> None:
-    """楕円を d で包むと確定まで通り、出力のベジエの点はどれも楕円から |d| ± 誤差の上限 の距離にある。落ちたら楕円の
-    平行曲線を断っている(以前の挙動)か、近似の誤差が上限を超えている。"""
+def test_ellipse_offset_is_made_of_arcs_within_the_tolerance(session: Session, offset: float) -> None:
+    """楕円を d で包んだ円弧の点は、どれも楕円から |d| ± 誤差の上限 の距離にある。落ちたら円弧への直し方か、誤差の測り方が
+    壊れている。"""
     sketch_id = _ellipse_sketch(session)
     applied = _envelope(session, sketch_id, 0.0, offset)
     created = _created_curves(session, sketch_id, applied["created"])
-    assert {entity["kind"] for entity in created} == {"bezier"}
+    assert {entity["kind"] for entity in created} == {"arc"}
     assert applied["approximated"] == len(created)
     worst = max(
-        abs(_distance_to_ellipse(*_bezier_point(entity["params"], k / 40)) - abs(offset))
-        for entity in created
-        for k in range(41)
+        abs(_distance_to_ellipse(*_arc_point(entity["params"], k / 10)) - abs(offset)) for entity in created for k in range(11)
     )
-    assert worst <= kernel_sketch.APPROXIMATION_TOLERANCE
-    assert len(created) <= 40, "区間の数が細かすぎない(誤差の上限 0.001 mm で 20×10 の楕円に 24 区間を実測)"
+    assert worst <= kernel_envelope.FIT_TOLERANCE * 1.01
+    assert len(created) <= 80, "区間の数が細かすぎない(誤差 0.0005 mm で 20×10 の楕円に 68 区間を実測)"
 
 
-def test_approximated_beziers_join_with_continuous_tangents(session: Session) -> None:
-    """近似したベジエは隣と同じ点でつながり、つなぎ目の接線の向きがそろう。落ちたら押し出した側面に折れ目ができる。"""
+def test_the_arcs_of_an_ellipse_join_with_continuous_tangents(session: Session) -> None:
+    """楕円を直した円弧は隣と同じ点でつながり、つなぎ目の接線の向きがそろう。落ちたら押し出した側面に折れ目ができる。"""
     sketch_id = _ellipse_sketch(session)
     applied = _envelope(session, sketch_id, 0.0, 2.0)
-    created = _created_curves(session, sketch_id, applied["created"])
-    ends = {}
-    for entity in created:
-        p = entity["params"]
-        ends.setdefault((round(p["x0"], 6), round(p["y0"], 6)), []).append((p["cx1"] - p["x0"], p["cy1"] - p["y0"]))
-        ends.setdefault((round(p["x1"], 6), round(p["y1"], 6)), []).append((p["x1"] - p["cx2"], p["y1"] - p["cy2"]))
-    assert all(len(tangents) == 2 for tangents in ends.values()), "端点は2本ずつで共有される(閉じた1本の線)"
-    for (ux, uy), (vx, vy) in ends.values():
-        sine = abs(ux * vy - uy * vx) / (math.hypot(ux, uy) * math.hypot(vx, vy))
-        assert sine < 1e-6
+    ends: dict = {}
+    for entity in _created_curves(session, sketch_id, applied["created"]):
+        for ratio, key in ((0.0, "start_deg"), (1.0, "end_deg")):
+            x, y = _arc_point(entity["params"], ratio)
+            ends.setdefault((round(x, 5), round(y, 5)), []).append(entity["params"][key])
+    assert all(len(normals) == 2 for normals in ends.values()), "端点は2本ずつで共有される(閉じた1本の線)"
+    assert max(abs(math.remainder(a - b, 360.0)) for a, b in ends.values()) < 1e-6
 
 
 def test_rounding_an_ellipse_alone_gives_the_same_ellipse_back(session: Session) -> None:
-    """へこみの無い楕円を R だけで包むと、元と同じ楕円の図形1つになる(近似のベジエにしない)。落ちたら R 広げて R 縮めた
-    ずらし曲線のまま近似している。"""
+    """へこみの無い楕円を R だけで包むと、元と同じ楕円の図形1つになる。落ちたら、埋まる所が無いのに近似の円弧を返している。"""
     sketch_id = _ellipse_sketch(session)
     applied = _envelope(session, sketch_id, 2.0, 0.0)
     (entity,) = _created_entities(session, sketch_id, applied["created"])
@@ -308,19 +307,20 @@ def test_rounding_an_ellipse_alone_gives_the_same_ellipse_back(session: Session)
     assert entity["params"] == pytest.approx({"cx": 0.0, "cy": 0.0, "width": width, "height": height, "angle": angle})
 
 
-def test_rounding_then_offsetting_an_ellipse_stays_a_single_region(session: Session) -> None:
-    """楕円を R で丸めてから d で広げても1つの領域で、面積は楕円を d だけ広げたもの(π a b + 周長 d + π d²)。落ちたら OCCT の
-    2Dオフセットが楕円のずらし曲線のずらし曲線で壊れた形(2枚・負の面積)を返し、それをそのまま使っている。"""
+@pytest.mark.parametrize("offset", [1.5, 2.0])
+def test_rounding_then_offsetting_an_ellipse_stays_a_single_region(session: Session, offset: float) -> None:
+    """楕円を R で丸めてから d で広げても1つの領域で、面積は楕円を d だけ広げたもの(π a b + 周長 d + π d²)。落ちたら楕円の
+    オフセット曲線を `BRepOffsetAPI_MakeOffset` に渡している(d=1.5 で2枚に分かれ、d=2 で失敗する)。"""
     sketch_id = _ellipse_sketch(session)
-    applied = _envelope(session, sketch_id, 1.0, 1.5)
+    applied = _envelope(session, sketch_id, 1.0, offset)
     width, height, _ = ELLIPSE
     perimeter = kernel_sketch.ellipse_perimeter({"cx": 0.0, "cy": 0.0, "width": width, "height": height, "angle": 0.0})
-    expected = math.pi * width * height / 4.0 + perimeter * 1.5 + math.pi * 1.5**2
+    expected = math.pi * width * height / 4.0 + perimeter * offset + math.pi * offset**2
     assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(expected, abs=0.05)
 
 
 def test_half_ellipse_offset_approximates_the_elliptic_arc_and_keeps_the_steiner_area(session: Session) -> None:
-    """楕円を中心を通る線分で割った半分を d で広げると、楕円弧のずらし曲線だけが近似のベジエになり、面積は凸な形の
+    """楕円を中心を通る線分で割った半分を d で広げると、楕円弧だけが近似の円弧になり、面積は凸な形の
     平行体の公式(A + 周長 d + π d²)に合う。落ちたら楕円弧(閉じていない楕円)の辺を断っているか、近似が形を崩している。"""
     width, height, angle = ELLIPSE
     sketch_id = _ellipse_sketch(session)
@@ -328,8 +328,8 @@ def test_half_ellipse_offset_approximates_the_elliptic_arc_and_keeps_the_steiner
     offset = 1.0
     applied = _envelope(session, sketch_id, 0.0, offset, regions=[1])
     created = _created_curves(session, sketch_id, applied["created"])
-    assert applied["approximated"] > 0
-    assert {entity["kind"] for entity in created} <= {"bezier", "line", "arc"}
+    assert 0 < applied["approximated"] < len(created)
+    assert {entity["kind"] for entity in created} == {"line", "arc"}
     a, b = width / 2.0, height / 2.0
     c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
     half_chord = 1.0 / math.sqrt((c / a) ** 2 + (s / b) ** 2)  # 楕円の中心から x 軸の向きへの半径
@@ -449,17 +449,6 @@ def test_the_offset_curve_fit_does_not_depend_on_where_the_shapes_are(session: S
     """同じ図形を原点から (±1000, ±1000) mm 離しても包める。落ちたら、3点を通る円を絶対座標の二乗の差で解いていて、
     0.01〜0.1 mm の短い弧で桁が落ち、「標本点が直線にも円にも乗らない」で拒む(原点付近では通る)。"""
     assert _enveloped_area(session, 0.5, -0.5, shift) == pytest.approx(_enveloped_area(session, 0.5, -0.5), abs=1.0e-3)
-
-
-def test_rounding_then_offsetting_an_ellipse_where_the_first_offset_fails_retries(session: Session) -> None:
-    """R=1, d=2 では最初の2Dオフセットが IsDone()=False で失敗する(実測)。辺を近似し直して1つの領域にする。落ちたら
-    失敗の例外が、壊れた形のときだけの近似し直しを飛ばしている。"""
-    sketch_id = _ellipse_sketch(session)
-    applied = _envelope(session, sketch_id, 1.0, 2.0)
-    width, height, _ = ELLIPSE
-    perimeter = kernel_sketch.ellipse_perimeter({"cx": 0.0, "cy": 0.0, "width": width, "height": height, "angle": 0.0})
-    expected = math.pi * width * height / 4.0 + perimeter * 2.0 + math.pi * 2.0**2
-    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(expected, abs=0.05)
 
 
 def _distance_to_polyline(point: tuple, polyline: list) -> float:
@@ -588,55 +577,19 @@ def test_a_trimmed_bezier_edge_keeps_the_curve_of_the_edge() -> None:
     assert (bezier.Pole(1).X(), bezier.Pole(4).X()) == (0.0, 10.0)
 
 
-def test_three_ellipse_rings_enveloped_with_a_retried_offset_close_into_one_region(session: Session) -> None:
-    """楕円の輪3つ(歯ブラシ立ての実データ)を R=11, d=7.5 で包むと、最後の2Dオフセットが近似し直しの経路を通り、OCCT が
-    端点のずれた辺を頂点の許容差を膨らませて(最大 2.5e-4 mm)つなぐ。落ちたら、そのずれを図形の端点へそのまま写していて、
-    足した線が閉じた領域にならない。"""
-    sketch_id = session.sketch_create("XY")["sketch_id"]
-    for cx, cy, inner, outer in [
-        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
-        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
-        (-10.300000000000011, 11.5, (17.0, 11.0), (22.0, 16.0)),  # 実データの値のまま(-10.3 では最初の近似し直しが通らない)
-    ]:
-        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
-        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
-    applied = _envelope(session, sketch_id, 11.0, 7.5)
-    assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
-
-
 def _entity_length(entity: dict) -> float:
     params = entity["params"]
     if entity["kind"] == "line":
         return math.hypot(params["x1"] - params["x0"], params["y1"] - params["y0"])
     if entity["kind"] == "arc":
         return params["radius"] * math.radians((params["end_deg"] - params["start_deg"]) % 360.0)
-    if entity["kind"] == "bezier":
-        points = [_bezier_point(params, k / 32) for k in range(33)]
-        return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
     return math.inf
 
 
-@pytest.mark.parametrize("radius, offset", [(11.0, 7.5), (12.0, 0.0)])
-def test_three_ellipse_rings_enveloped_leave_no_entity_shorter_than_the_tolerance(session: Session, radius: float, offset: float) -> None:
-    """楕円の輪3つ(実データの値)を包むと、OCCT が楕円の継ぎ目に長さ 1e-5 mm ほどの円弧と 1e-4 mm ほどの辺を挟む(d=0 では
-    辺が端のつながらない順でワイヤに入る)。落ちたら、それが図形のまま押し出され、底面の面取り・フィレットが極小の辺で失敗する。"""
-    sketch_id = session.sketch_create("XY")["sketch_id"]
-    for cx, cy, inner, outer in [
-        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
-        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
-        (-10.300000000000011, 11.5, (17.0, 11.0), (22.0, 16.0)),
-    ]:
-        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
-        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
-    applied = _envelope(session, sketch_id, radius, offset)
-    created = _created_curves(session, sketch_id, applied["created"])
-    assert min(_entity_length(entity) for entity in created) >= kernel_sketch.APPROXIMATION_TOLERANCE
-    assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
-
-
-def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(session: Session) -> None:
-    """上と同じ輪3つで中心の x を -10.3 ちょうどにすると、楕円の継ぎ目に残る長さ 1e-4 mm ほどのオフセット曲線の辺が最初の
-    近似し直しから漏れ、最後の2Dオフセットが `IsDone()=False` になる。落ちたら、その辺まで近似し直す3つ目の候補が試されていない。"""
+@pytest.mark.parametrize("radius, offset, area", [(11.0, 7.5, 2228.02), (12.0, 0.0, 1073.86)])
+def test_three_ellipse_rings_are_enveloped(session: Session, radius: float, offset: float, area: float) -> None:
+    """楕円の輪3つ(歯ブラシ立ての実データ)を包む。面積で落ちたら、縮める段が元の領域を削っている。長さで落ちたら、楕円の継ぎ目に
+    極小の辺が残り、押し出した底面の面取り・フィレットが失敗する。"""
     sketch_id = session.sketch_create("XY")["sketch_id"]
     for cx, cy, inner, outer in [
         (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
@@ -645,19 +598,80 @@ def test_three_ellipse_rings_enveloped_when_micro_edges_survive_the_first_retry(
     ]:
         session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
         session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
-    applied = _envelope(session, sketch_id, 11.0, 7.5)
-    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(2228.02, abs=0.1)
+    applied = _envelope(session, sketch_id, radius, offset)
+    created = _created_curves(session, sketch_id, applied["created"])
+    assert min(_entity_length(entity) for entity in created) >= kernel_sketch.APPROXIMATION_TOLERANCE
+    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(area, abs=0.1)
 
 
-def test_three_ellipse_rings_enveloped_at_r12_keep_every_ellipse(session: Session) -> None:
-    """同じ輪3つ(実データの値)を R=12, d=0 で包む。落ちたら、縮める段が元の領域を削った結果を捨てて別の経路で取り直す検算が効いていない。"""
+@pytest.mark.parametrize(
+    "count, ring, radius, offset, area",
+    [(3, 12.0, 11.0, 2.0, 773.3), (4, 12.0, 11.0, 2.0, 906.7), (6, 14.0, 11.0, 7.5, 1970.8), (5, 20.0, 40.0, 2.0, 1871.7)],
+)
+def test_ellipses_in_a_ring_are_enveloped(
+    session: Session, count: int, ring: float, radius: float, offset: float, area: float
+) -> None:
+    """輪に並べた 14×8 の楕円を包む(面積は格子の距離変換でも確かめた値)。落ちたら、楕円のオフセット曲線をそのまま OCCT の
+    オフセットとブーリアンに渡していて、「壊れた形」か `IndexError` で断る。"""
     sketch_id = session.sketch_create("XY")["sketch_id"]
-    for cx, cy, inner, outer in [
-        (12.0, 10.4, (13.0, 10.0), (17.8, 14.8)),
-        (0.0, -7.4, (22.0, 16.0), (26.8, 20.8)),
-        (-10.300000000000011, 11.5, (17.0, 11.0), (22.0, 16.0)),
-    ]:
-        session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
-        session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
-    applied = _envelope(session, sketch_id, 12.0, 0.0)
-    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(1073.86, abs=0.1)
+    for k in range(count):
+        turn = 90.0 + 360.0 * k / count
+        center = [13.7 + ring * math.cos(math.radians(turn)), -4.21 + ring * math.sin(math.radians(turn))]
+        session.add_ellipse(sketch_id, center, 14.0, 8.0, turn + 90.0)
+    applied = _envelope(session, sketch_id, radius, offset)
+    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(area, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    "circles, rectangles, radius, offset, area",
+    [
+        ([((18.33, 14.81), 7.89)], [((22.15, 11.94), 11.44, 5.83)], 0.0, 4.95, 437.45),  # OCCT が広げるのに失敗する
+        ([((30, 10), 20)], [((30, 0), 20, 15), ((0, 15), 15, 5)], 5.0, -2.5, 294.75),  # 補集合を広げると違う形が返る
+        ([], [((0, 0), 20, 10), ((30, 0), 20, 10)], 5.0, 2.0, 696.86),  # 隙間がちょうど 2R
+        ([], [((0, 0), 20, 10), ((30, 0), 20, 10)], 0.0, 5.0, 1157.08),  # 隙間がちょうど 2d
+    ],
+)
+def test_circles_and_rectangles_are_enveloped(
+    session: Session, circles: list, rectangles: list, radius: float, offset: float, area: float
+) -> None:
+    """円と長方形を包む(面積は格子の距離変換でも確かめた値)。落ちたら、OCCT のオフセットが失敗したときの作り直しか、
+    広げた形どうしがちょうど触れるときの検算が壊れていて、包める形を断る。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for center, diameter in circles:
+        session.add_circle(sketch_id, list(center), diameter)
+    for corner, width, height in rectangles:
+        session.add_rectangle(sketch_id, list(corner), width, height)
+    applied = _envelope(session, sketch_id, radius, offset)
+    assert applied["approximated"] == 0
+    assert _area_of_created(session, sketch_id, applied["created"]) == pytest.approx(area, abs=0.1)
+
+
+def _loops_of(entities: list) -> list:
+    ax3 = _brep_planar._ax3_from_plane(PLANE)
+    return [loop for region in kernel_sketch.sketch_regions(PLANE, entities) for loop in kernel_envelope._loops(ax3, region["face"])]
+
+
+def _circle(diameter: float, cx: float = 0.0) -> dict:
+    return {"kind": "circle", "params": {"cx": cx, "cy": 0.0, "diameter": diameter}}
+
+
+@pytest.mark.parametrize(
+    "result, distance, error",
+    [
+        ([_circle(14.0), _circle(14.0, 50.0)], 2.0, 0.0),
+        ([_circle(14.0), _circle(14.2, 50.0)], 2.0, 0.1),  # 片方だけ広げすぎ
+        ([_circle(14.0)], 2.0, math.inf),  # 1枚欠けた
+        ([], -2.0, math.inf),  # 残るはずなのに消えた
+        ([], -6.0, 0.0),  # 正しく消えた
+        ([], -5.0, 0.0),  # ちょうど点に縮んで消えた
+    ],
+)
+def test_a_broken_offset_is_noticed(result: list, distance: float, error: float) -> None:
+    """2Dオフセットの検算が、外れた輪郭・欠けた面・消えすぎた面を見つける。落ちたら、OCCT が例外を出さずに返す壊れた形が
+    そのまま文書に入る。"""
+    source = _loops_of([_circle(10.0), _circle(10.0, 50.0)])
+    measured = kernel_envelope._offset_error(source, _loops_of(result) if result else [], distance)
+    if math.isinf(error):
+        assert measured > 1.0
+    else:
+        assert measured == pytest.approx(error, abs=1e-9)

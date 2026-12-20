@@ -1009,13 +1009,13 @@ class Session:
         (確定時はトースト、プレビューは線の色で見せる。本人決定)。消えたときは `pieces=0`。
         """
         refs = selected_regions(self.document)
-        sketch_id, pieces = envelope_pieces(self.document, refs, float(radius), float(offset))
+        sketch_id, envelope = envelope_pieces(self.document, refs, float(radius), float(offset))
         entities = [
             {"kind": entity["kind"], "params": dict(entity["params"])}
-            for piece in pieces
-            for entity in envelope_boundary_entities(self.document, sketch_id, piece)
+            for piece in envelope.pieces
+            for entity in envelope_boundary_entities(self.document, sketch_id, piece, envelope.fitted_centers)
         ]
-        return {"sketch_ghost": {"sketch_id": sketch_id, "entities": entities, "pieces": len(pieces)}}
+        return {"sketch_ghost": {"sketch_id": sketch_id, "entities": entities, "pieces": len(envelope.pieces)}}
 
     def preview_project_to_sketch(self, sketch_id: str) -> dict:
         """`project_to_sketch` の確定前の姿(写る図形)。文書を変えない。"""
