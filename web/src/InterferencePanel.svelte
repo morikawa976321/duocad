@@ -4,53 +4,44 @@
    * 接触だけ畳む)。行を選ぶとビューポートがその組を強調し、その行に「寄せる」「選ぶ」が出る(`interference.svelte.ts`)。
    * 持つのは開閉と畳みの見た目だけ。畳んでも結果は残る(下の面を指すために退かす手。✕ は結果も捨てる)。
    */
+  import { parseClearance } from './commands/interference'
   import type { Interference } from './interference.svelte'
   import { MARK_HINTS } from './interferenceGroups'
-  import { isImeKey } from './keys'
+  import NumberField from './NumberField.svelte'
+  import PanelHeader from './PanelHeader.svelte'
 
   let { interference }: { interference: Interference } = $props()
 
   const result = $derived(interference.result)
   let folded = $state(false)
-
-  function onKey(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || isImeKey(event)) return
-    event.preventDefault()
-    if (interference.running) return
-    interference.run()
-  }
 </script>
 
 {#if interference.open}
   <aside id="interference-panel" class="floating-panel" class:folded>
-    <header>
-      <button
-        type="button"
-        id="interference-fold"
-        class="caret"
-        title={folded ? '開く' : '畳む'}
-        aria-expanded={!folded}
-        onclick={() => (folded = !folded)}
-      >
-        {folded ? '▸' : '▾'}
-      </button>
-      <span class="title">干渉チェック</span>
+    <PanelHeader
+      title="干渉チェック"
+      toggleId="interference-fold"
+      open={!folded}
+      ontoggle={() => (folded = !folded)}
+      closeId="interference-close"
+      closeLabel="干渉チェックを閉じる(結果も消える)"
+      onclose={() => interference.close()}
+    >
       {#if folded && interference.running}<span class="dim">検査中…</span>{/if}
-      <button type="button" id="interference-close" class="close" title="閉じる(結果も消える)" onclick={() => interference.close()}>×</button>
-    </header>
+    </PanelHeader>
     {#if !folded}
       <div class="clearance">
         <label for="interference-clearance">隙間</label>
-        <input
+        <NumberField
           id="interference-clearance"
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
-          spellcheck="false"
-          bind:value={interference.clearanceText}
-          onkeydown={onKey}
+          unit="mm"
+          value={interference.clearanceText}
+          invalid={!parseClearance(interference.clearanceText).ok}
+          oninput={(event) => (interference.clearanceText = event.currentTarget.value)}
+          onenter={() => {
+            if (!interference.running) interference.run()
+          }}
         />
-        <span class="unit">mm</span>
         <button type="button" id="interference-run" disabled={interference.running} onclick={() => interference.run()}>
           {interference.running ? '検査中…' : '再検査'}
         </button>
@@ -110,45 +101,8 @@
     width: auto;
   }
 
-  header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
-  }
-
-  .folded header {
+  #interference-panel.folded > :global(.panel-header) {
     margin-bottom: 0;
-  }
-
-  .title {
-    color: var(--accent);
-  }
-
-  .dim {
-    color: var(--dim);
-  }
-
-  .caret {
-    padding: 0 4px;
-  }
-
-  .close {
-    margin-left: auto;
-    padding: 0 6px;
-  }
-
-  /* 見た目の寸法は変えず、押せる範囲だけを上下左右に広げる。 */
-  .caret,
-  .close {
-    position: relative;
-  }
-
-  .caret::after,
-  .close::after {
-    content: '';
-    position: absolute;
-    inset: -5px -4px;
   }
 
   .row-actions {
@@ -163,14 +117,6 @@
     align-items: center;
     gap: 6px;
     margin-bottom: 6px;
-  }
-
-  .clearance input {
-    width: 4.5em;
-  }
-
-  .unit {
-    color: var(--dim);
   }
 
   .notice {

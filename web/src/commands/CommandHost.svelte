@@ -78,6 +78,9 @@
   import type { CommandState, SelectionRef, SelectionState } from '../session'
   import type { PickShapes } from '../viewportTypes'
   import { COMMAND_CATEGORY } from '../generated/protocol'
+  import NumberField from '../NumberField.svelte'
+  import SegmentedButtons from '../SegmentedButtons.svelte'
+  import ToolbarRow from '../ToolbarRow.svelte'
 
   let {
     selection,
@@ -1043,29 +1046,33 @@
     untrack(() => focusFirstNumber(true))
   })
 
-  /**
-   * 空欄の `fromPoints` 欄に出す薄字(いまマウスが指している値。無ければ従来のプレースホルダ)。
-   * まず `spec.name` で `build` の結果を引く(`NumberArgSpec.fromPoints` の層をまたぐ契約)。引けなければ `spec.live`(`add_line` の長さ・角度のように名前で引けない寸法)。
-   */
   /** 数値欄に打ってある文字列(前後の空白を除く。空欄なら空文字)。 */
   function rawNumber(spec: NumberArgSpec): string {
     return (numberText[spec.name] ?? '').trim()
+  }
+
+  function unreadable(spec: NumberArgSpec): boolean {
+    const raw = rawNumber(spec)
+    return raw !== '' && !evaluateExpression(raw).ok
   }
 
   function round4(value: number): string {
     return String(Math.round(value * 1e4) / 1e4)
   }
 
+  /**
+   * 空欄の `fromPoints` 欄に出す薄字(いまマウスが指している値。無ければ空)。
+   * まず `spec.name` で `build` の結果を引く(`NumberArgSpec.fromPoints` の層をまたぐ契約)。引けなければ `spec.live`(`add_line` の長さ・角度のように名前で引けない寸法)。
+   */
   function placeholderFor(spec: NumberArgSpec): string {
     if (spec.optional === true && (numberText[spec.name] ?? '') === '') return '既定'
-    const resting = spec.unit
-    if (spec.fromPoints !== true || (numberText[spec.name] ?? '') !== '') return resting
+    if (spec.fromPoints !== true || (numberText[spec.name] ?? '') !== '') return ''
     const named = ghostBuilt?.args[spec.name]
     const live =
       typeof named === 'number' && Number.isFinite(named)
         ? named
         : (ghostBuilt !== null ? (spec.live?.(ghostBuilt.args) ?? null) : null)
-    return typeof live === 'number' && Number.isFinite(live) ? live.toFixed(2) : resting
+    return typeof live === 'number' && Number.isFinite(live) ? live.toFixed(2) : ''
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -1144,83 +1151,74 @@
   data-command={command?.id}
   data-phase={command === null ? 'idle' : ready ? 'ready' : 'collecting'}
 >
-  <div class="command-row">
-    <span class="label">コマンド</span>
-    <div class="command-body">
-      {#each commands.filter((c) => !c.hidden) as candidate (candidate.id)}
-        {@const hosting = command !== null && hostsCommand(candidate, command)}
-        <button
-          id={candidate.buttonId}
-          class:on={hosting}
-          onclick={() => (hosting ? pressActive() : start(candidate.id))}
-          disabled={hosting && command !== null && (busy || (!ready && needsEnter(command)))}
-          title={hosting && command !== null && needsEnter(command) ? 'もう一度押すか Enter で確定' : candidate.title}
-        >
-          <!-- 押している間も文言を変えない: 幅が伸びるとツールバーの行が組み替わり、1280px 幅で後ろのボタンが2行目へ落ちた。
-               Enter で確定することは `#command-prompt` が出す。 -->
-          {candidate.label}
-        </button>
-      {/each}
-      {#if !commandActive}
-        <span id="command-prompt" class:dim={!ready}>{prompt}</span>
-      {:else}
-        <!-- 起動中は待ちの1行が引数の行(overlay)へ移る。ここに空けておかないと、ツールバーが縮んでビューポートが伸びる。 -->
-        <span class="prompt-space" aria-hidden="true">{idlePrompt}</span>
-      {/if}
-    </div>
-  </div>
+  <ToolbarRow label="コマンド">
+    {#each commands.filter((c) => !c.hidden) as candidate (candidate.id)}
+      {@const hosting = command !== null && hostsCommand(candidate, command)}
+      <button
+        id={candidate.buttonId}
+        class:on={hosting}
+        onclick={() => (hosting ? pressActive() : start(candidate.id))}
+        disabled={hosting && command !== null && (busy || (!ready && needsEnter(command)))}
+        title={hosting && command !== null && needsEnter(command) ? 'もう一度押すか Enter で確定' : candidate.title}
+      >
+        <!-- 押している間も文言を変えない: 幅が伸びるとツールバーの行が組み替わり、1280px 幅で後ろのボタンが2行目へ落ちた。
+             Enter で確定することは `#command-prompt` が出す。 -->
+        {candidate.label}
+      </button>
+    {/each}
+    {#if !commandActive}
+      <span id="command-prompt" class:dim={!ready}>{prompt}</span>
+    {:else}
+      <!-- 起動中は待ちの1行が引数の行(overlay)へ移る。ここに空けておかないと、ツールバーが縮んでビューポートが伸びる。 -->
+      <span class="prompt-space" aria-hidden="true">{idlePrompt}</span>
+    {/if}
+  </ToolbarRow>
 </section>
 
 {#if overlayOpen}
   <div class="toolbar-overlay" bind:this={overlayEl}>
   {#if command?.variants}
     {@const variants = command.variants}
-    <div class="command-row">
-      <span class="label">{variants.label}</span>
-      {#each variants.options as option (option.id)}
-        <button
-          id={option.buttonId}
-          title={option.title}
-          class:on={option.id === command.id}
-          disabled={busy}
-          onclick={(event) => {
-            ;(event.currentTarget as HTMLElement).blur()
-            switchVariant(option.id)
-          }}
-        >
-          {option.label}
-        </button>
-      {/each}
-    </div>
+    <ToolbarRow label={variants.label}>
+      <SegmentedButtons
+        label={variants.label}
+        options={variants.options.map((option) => ({
+          value: option.id,
+          label: option.label,
+          id: option.buttonId,
+          title: option.title,
+        }))}
+        value={command.id}
+        disabled={busy}
+        onselect={switchVariant}
+      />
+    </ToolbarRow>
   {/if}
   {#if choiceArgs.length}
-    <div class="command-row">
+    <ToolbarRow>
       {#each choiceArgs as spec (spec.name)}
         <span class="label">{spec.label}</span>
-        {#each spec.options as option (option.value)}
-          <button
-            id={option.buttonId}
-            title={option.title}
-            class:on={(choices[spec.name] ?? spec.default) === option.value}
-            onclick={(event) => {
-              choices = { ...choices, [spec.name]: option.value }
-              // **押した直後にフォーカスを外す**。ボタンにフォーカスが残ったままだと、
-              // 続けて押すEnterを `onKeydown` が(ボタンの操作とみなして)無視するので、
-              // 「向きを選んで Enter」がどうやっても確定しない。
-              ;(event.currentTarget as HTMLElement).blur()
-              focusFirstNumber()
-            }}
-          >
-            {option.label}
-          </button>
-        {/each}
+        <SegmentedButtons
+          label={spec.label}
+          options={spec.options.map((option) => ({
+            value: option.value,
+            label: option.label,
+            id: option.buttonId,
+            title: option.title,
+          }))}
+          value={choices[spec.name] ?? spec.default}
+          onselect={(value) => {
+            choices = { ...choices, [spec.name]: value }
+            focusFirstNumber()
+          }}
+        />
       {/each}
-    </div>
+    </ToolbarRow>
   {/if}
 
   {#if pickArgs.length}
     <!-- 直接ピック(共有選択集合を経由しない別チャンネル)。必須のぶんは収集の順番で構えるので、このボタンは「指し直す」と「省略できるほうを指す」ための1手。 -->
-    <div class="command-row">
+    <ToolbarRow>
       {#each pickArgs as spec (spec.name)}
         <span class="label">{spec.label}{spec.optional === true ? '(任意)' : ''}</span>
         <button
@@ -1228,7 +1226,7 @@
           class:on={pendingPick?.name === spec.name}
           onclick={(event) => {
             armedPick = armedPick === spec.name ? null : spec.name
-            // 選択肢ボタンと同じ理由で押した直後にフォーカスを外す(Enterを奪わせない)。
+            // 押した直後にフォーカスを外す(続けて押す Enter を奪わせない。`SegmentedButtons` と同じ)。
             ;(event.currentTarget as HTMLElement).blur()
           }}
         >
@@ -1241,11 +1239,11 @@
           <button id={`${spec.buttonId}-clear`} onclick={() => clearPick(spec.name)}>外す</button>
         {/if}
       {/each}
-    </div>
+    </ToolbarRow>
   {/if}
 
   {#if textArgs.length}
-    <div class="command-row">
+    <ToolbarRow>
       {#each textArgs as spec (spec.name)}
         <label class="label" for={spec.inputId}>{spec.label}</label>
         <input
@@ -1264,24 +1262,23 @@
           onkeydown={(event) => onNumberKeydown(event, spec)}
         />
       {/each}
-    </div>
+    </ToolbarRow>
   {/if}
 
   {#if commandActive}
     <!-- 無起動・スケッチの「選ぶ」では出さない。`#command-abort` はDOMに無いことが完了条件なので、`{#if}` でDOMから外す。 -->
-    <div class="command-row">
+    <ToolbarRow>
       {#each numberArgs as spec (spec.name)}
-        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label} {spec.unit}</label>
-        <input
+        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label}</label>
+        <NumberField
           id={spec.inputId}
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
+          unit={spec.unit}
           title={spec.hint}
+          invalid={unreadable(spec)}
           placeholder={placeholderFor(spec)}
           value={numberText[spec.name] ?? ''}
           oninput={(event) => {
-            numberText = { ...numberText, [spec.name]: (event.target as HTMLInputElement).value }
+            numberText = { ...numberText, [spec.name]: event.currentTarget.value }
             lastEditedId = spec.inputId
           }}
           onblur={flushNow}
@@ -1291,7 +1288,7 @@
       <button id="command-abort" onclick={abort}>中断 (Esc)</button>
       <!-- 起動中は引数の行に置いて折り返す(コマンド行は in-flow で、伸びるとビューポートの実寸が変わる)。 -->
       <span id="command-prompt" class:dim={!ready}>{prompt}</span>
-    </div>
+    </ToolbarRow>
   {/if}
   </div>
 {/if}
@@ -1300,13 +1297,6 @@
   .command-host {
     display: flex;
     flex-direction: column;
-  }
-
-  /* ツールバーの「押しているコマンド」を1つだけ強調する。 */
-  button.on {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: var(--accent-soft);
   }
 
   input.path {

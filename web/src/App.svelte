@@ -131,6 +131,7 @@
   import { createSelectionInfo } from './selectionInfo.svelte'
   import { createServerWait } from './serverWait.svelte'
   import { createSketchGuideRequests } from './sketchGuideRequests.svelte'
+  import ToolbarRow from './ToolbarRow.svelte'
   import WaitBar from './WaitBar.svelte'
   import FileDrop from './FileDrop.svelte'
   import {
@@ -147,7 +148,7 @@
   /**
    * ツールバーの中身(モードごと)。領域押し出しはソリッド側・スケッチ側の両方に載る。
    * `sketch_create` は載せない: verbの行に置くと、押すと戻ってくる操作と同じ見た目で
-   * モードを切り替えるボタンになるため、モードの行(`.mode-row`)に置く(`mode` のdocstring)。
+   * モードを切り替えるボタンになるため、モードの行に置く(`mode` のdocstring)。
    */
   const SOLID_COMMANDS = [
     ...SOLID_FEATURE_COMMANDS,
@@ -232,7 +233,7 @@
   /**
    * モード = 文書のどの部分系を編集対象にしているか(通常=ボディ群 / スケッチ=`sketches[i]` /
    * 最適化=`Document.optimize`)。verb = その対象に1操作を適用すること。次元が違うので
-   * モードの行(`.mode-row`)が上、verbの行(`CommandHost`)が下。
+   * モードの行が上、verbの行(`CommandHost`)が下。
    *
    * タグ付きユニオンにしたのは、スケッチと最適化モードが同時に真になる状態を書けなくするため。
    * `sketch-pending` はスケッチモードに入ったが、まだどのスケッチも開いていない状態(貼る先のクリック待ち)。
@@ -2992,11 +2993,9 @@
        閉じている(トップ画面)間はツールバーごと出さない(灰色の道具が並ぶと「開いているが使えない」に見える)。 -->
   {#if documentOpen}
     <section class="toolbar">
-      <!-- モードの行(`.mode-row`)。入口・札・「抜ける」がここに揃い、verbは下の `CommandHost` にだけ並ぶ。 -->
+      <!-- モードの行。入口・札・「抜ける」がここに揃い、verbは下の `CommandHost` にだけ並ぶ。 -->
       {#if mode.kind === 'idle'}
-        <div class="mode-row">
-          <!-- 行の見出し。下の `CommandHost` の「コマンド」と同じ `.label` の列に揃える(揃わないと、モードとverbが「同じ形のボタンの帯」2本に見える)。 -->
-          <span class="label">モード</span>
+        <ToolbarRow label="モード">
           <!-- スケッチの入口。idはコマンドボタンと同じ `sketch-create` のまま(実機検査が叩く口)。
                両方が同時にDOMへ出ることはない(この行は通常モードだけ、コマンドボタンは貼る先待ちのときだけ)。 -->
           <button
@@ -3018,20 +3017,18 @@
               形状最適化
             </button>
           {/if}
-        </div>
+        </ToolbarRow>
       {/if}
       <!-- スケッチモードだが、まだどのスケッチも開いていない(貼る先のクリック待ち)。下の `CommandHost` には構えている verb(`sketch_create` か `sketch_create_offset`)が起動済みで出ている。 -->
       {#if mode.kind === 'sketch-pending'}
-        <div class="mode-row">
-          <span class="label">スケッチ</span>
+        <ToolbarRow label="スケッチ">
           <span id="sketch-mode" class="tag on">貼る先を選んでいる</span>
           <button id="sketch-exit" title="スケッチモードを抜ける" onclick={exitSketch}>抜ける</button>
-        </div>
+        </ToolbarRow>
       {/if}
       <!-- スケッチモードの札とモード操作。idは実機検査が叩く口。 -->
       {#if mode.kind === 'sketch' && activeSketch}
-        <div class="mode-row">
-          <span class="label">スケッチ</span>
+        <ToolbarRow label="スケッチ">
           <span id="sketch-mode" class="tag on">
             編集中 {planeLabel(activeSketch.plane, '面に貼ったスケッチ')}
             ・図形 {activeSketch.entities.length} ・領域 {activeSketch.regions.length}
@@ -3044,11 +3041,10 @@
             正面から見る
           </button>
           <button id="sketch-exit" title="スケッチモードを抜ける" onclick={exitSketch}>抜ける</button>
-        </div>
+        </ToolbarRow>
       {/if}
       {#if optimizeMode}
-        <div class="mode-row">
-          <span class="label">形状最適化</span>
+        <ToolbarRow label="形状最適化">
           <span id="optimize-mode" class="tag on">
             保持 {optimize?.preserve_bodies.length ?? 0} ・除外 {optimize?.exclude_bodies.length ?? 0}
             ・拘束 {optimize?.fixtures.length ?? 0} ・荷重 {optimize?.loads.length ?? 0}
@@ -3057,7 +3053,7 @@
           <button id="optimize-exit" title="形状最適化モードを抜ける" disabled={optimizeBusy} onclick={exitOptimizeMode}>
             抜ける
           </button>
-        </div>
+        </ToolbarRow>
       {/if}
       <!-- verbの行。鍵はモードのタグそのもの(スケッチAからBへ移るときは作り直さない。`commandRowKey`)。 -->
       {#key commandRowKey}

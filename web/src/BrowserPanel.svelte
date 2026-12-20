@@ -20,9 +20,13 @@
    * `position: absolute` で `.stage` の上に浮くので、開閉してもカメラのアスペクトは変わらない
    * (`Toast.svelte` と同じ。`styles.css` の「ビューポートのサイズを変えるのは .viewport だけ」)。
    */
+  import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
+  import NumberField from './NumberField.svelte'
+  import PanelHeader from './PanelHeader.svelte'
   import { renameTarget } from './renameDraft'
   import type { BasePlaneName, BodyMeta } from './session'
+  import SegmentedButtons from './SegmentedButtons.svelte'
   import type { SectionState } from './viewport'
 
   let {
@@ -97,10 +101,6 @@
     // 欄を状態に戻す。同じ値に評価される式(`10/2` → 5 のまま)では Svelte が欄を書き直さないのでここで戻す。
     // 読めない式(`abc`・`1/0`)は位置が変わらない(理由はトーストが言う)ので、不正な文字を欄に残さず直前の位置に戻す。
     input.value = formatPosition(section.position)
-  }
-
-  function blurOnEnter(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !isImeKey(event)) (event.target as HTMLInputElement).blur()
   }
 
   let open = $state(true)
@@ -272,34 +272,20 @@
 </script>
 
 {#snippet menuToggle(id: string)}
-  <button
+  <IconButton
     class="row-menu-toggle"
-    class:open={menuId === id}
+    icon="menu"
+    label="名前を変える・削除"
+    active={menuId === id}
     onclick={() => toggleMenu(id)}
     aria-haspopup="menu"
     aria-expanded={menuId === id}
-    title="名前を変える・削除"
-  >
-    <svg width="4" height="14" viewBox="0 0 4 14" fill="currentColor" aria-hidden="true">
-      <circle cx="2" cy="2" r="1.5" /><circle cx="2" cy="7" r="1.5" /><circle cx="2" cy="12" r="1.5" />
-    </svg>
-  </button>
+  />
 {/snippet}
 
 <!-- `browser-panel` のクラスは viewport.ts の `browserPanelRight` が探す(断面のハンドルをこの列の外へ出す)。 -->
 <aside class="browser-panel" class:collapsed={!open} bind:this={panelEl}>
-  <div class="browser-header">
-    <button
-      id="browser-collapse"
-      class="caret"
-      onclick={() => (open = !open)}
-      title={open ? '畳む' : '開く'}
-      aria-expanded={open}
-    >
-      {open ? '▾' : '▸'}
-    </button>
-    <strong>ブラウザ</strong>
-  </div>
+  <PanelHeader title="ブラウザ" toggleId="browser-collapse" {open} ontoggle={() => (open = !open)} />
 
   {#if open}
     <div class="browser-body" onscroll={() => (menuId = null)}>
@@ -333,30 +319,28 @@
         </div>
         {#if section.on}
           <div class="section-controls">
-            <div class="section-planes">
-              {#each SECTION_PLANES as plane (plane)}
-                <button
-                  id={`section-plane-${plane}`}
-                  class="tag"
-                  class:on={section.plane === plane}
-                  onclick={() => onSectionPlane(plane)}
-                  title={`${plane} 平面で切る`}
-                >
-                  {plane}
-                </button>
-              {/each}
-            </div>
+            <SegmentedButtons
+              small
+              label="断面の平面"
+              options={SECTION_PLANES.map((plane) => ({
+                value: plane,
+                label: plane,
+                id: `section-plane-${plane}`,
+                title: `${plane} 平面で切る`,
+              }))}
+              value={section.plane}
+              onselect={onSectionPlane}
+            />
             <label class="section-row">
               <span class="dim">{sectionAxis(section.plane)}</span>
-              <input
+              <NumberField
                 id="section-position"
-                type="text"
+                unit="mm"
                 value={formatPosition(section.position)}
                 onchange={commitPosition}
-                onkeydown={blurOnEnter}
+                onenter={(event) => event.currentTarget.blur()}
                 title="平面の位置(単位は mm)。数式も打てる"
               />
-              <span class="dim">mm</span>
             </label>
             <label class="section-row section-invert">
               <input
@@ -565,28 +549,8 @@
     width: auto;
   }
 
-  .browser-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 8px;
-    border-bottom: 1px solid var(--line);
-    flex: 0 0 auto;
-  }
-
-  /* 畳むボタンの押せる範囲を見出し行の高さいっぱいまで広げる(見た目の寸法は変えない)。 */
-  #browser-collapse {
-    position: relative;
-  }
-
-  #browser-collapse::after {
-    content: '';
-    position: absolute;
-    inset: -5px -4px -5px -8px;
-  }
-
-  .browser-panel.collapsed .browser-header {
-    border-bottom: none;
+  .browser-panel > :global(.panel-header) {
+    padding: 0 8px;
   }
 
   .browser-body {
@@ -650,15 +614,6 @@
     padding: 4px 8px;
   }
 
-  .section-planes {
-    display: flex;
-    gap: 4px;
-  }
-
-  .section-planes button {
-    flex: 1 1 auto;
-  }
-
   .section-row {
     display: flex;
     align-items: center;
@@ -669,8 +624,9 @@
     cursor: pointer;
   }
 
-  .section-row input[type='text'] {
+  .section-row :global(.number-field) {
     flex: 1 1 auto;
+    width: auto;
     min-width: 0;
   }
 
@@ -686,7 +642,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
+    /* ⋮(30px 角)と名前の入力欄のどちらが出ても高さを変えない。右は ⋮ の周りの空きが余白になる。 */
+    min-height: 30px;
+    padding-left: 8px;
   }
 
   .parts-row.hidden-row,
@@ -706,34 +664,17 @@
     white-space: nowrap;
   }
 
-  /* 行ごとに並ぶので面を持たない(`.caret` と同じ扱い)。 */
-  .row-menu-toggle {
-    flex: 0 0 auto;
-    padding: 0 6px;
-    background: none;
-    color: var(--dim);
+  .parts-list :global(.row-menu-toggle),
+  .sketch-list :global(.row-menu-toggle) {
     visibility: hidden;
   }
 
-  .row-menu-toggle svg {
-    vertical-align: middle;
-  }
-
-  .parts-row:hover .row-menu-toggle,
-  .sketch-row:hover .row-menu-toggle,
-  .row-menu-toggle:focus-visible,
-  .row-menu-toggle.open {
+  .parts-row:hover :global(.row-menu-toggle),
+  .sketch-row:hover :global(.row-menu-toggle),
+  .parts-list :global(.row-menu-toggle:focus-visible),
+  .sketch-list :global(.row-menu-toggle:focus-visible),
+  .menu-target :global(.row-menu-toggle) {
     visibility: visible;
-  }
-
-  .row-menu-toggle:not(:disabled):hover {
-    color: var(--accent);
-    border-color: transparent;
-  }
-
-  .row-menu-toggle.open {
-    color: var(--accent);
-    background: var(--accent-soft);
   }
 
   .menu-target {
@@ -800,6 +741,7 @@
   .rename-input {
     flex: 1 1 auto;
     min-width: 0;
+    margin-right: 8px;
   }
 
   .empty {

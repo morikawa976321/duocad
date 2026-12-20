@@ -14,6 +14,7 @@
    */
   import { onMount } from 'svelte'
   import { isImeKey } from './keys'
+  import PanelHeader from './PanelHeader.svelte'
   import type { AiStatus, FemStatus } from './session'
   import { loadConfig, restart, restartServer } from './serverRestart.svelte'
   import { fail } from './Toast.svelte'
@@ -130,11 +131,7 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <dialog id="settings-dialog" class="floating-panel" bind:this={dialog} onclose={onClose}>
-  <div class="settings-head">
-    <strong>設定</strong>
-    <span class="spacer"></span>
-    <button id="settings-close" onclick={onClose} title="設定を閉じる">閉じる</button>
-  </div>
+  <PanelHeader title="設定" closeId="settings-close" onclose={onClose} />
 
   <!-- 画角は正投影/透視(`FOV_DEFAULT`)の2値だけ。戻る先は常に `FOV_DEFAULT` なので戻る角度は覚えない
        (内部APIで70等を入れてから正投影を入切すると30に落ちるのは許容)。 -->
@@ -232,13 +229,6 @@
     z-index: 10;
     width: 260px;
     margin: 0;
-  }
-
-  .settings-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 6px;
   }
 
   #settings-ortho {

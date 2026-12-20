@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import Icon from './Icon.svelte'
+  import IconButton from './IconButton.svelte'
 
   /**
    * トースト — エラー(`fail`、琥珀の札)と、見落とされると困る知らせ(`inform`、無彩色の札)。
@@ -180,23 +180,13 @@
         onfocusin={(event) => onFocusIn(item, event)}
         onfocusout={() => setFocused(item, false)}
       >
-        <button
-          type="button"
-          class="toast-copy"
-          class:copied={item.copied}
-          aria-label={item.copied ? 'コピーしました' : item.kind === 'info' ? '文をコピー' : 'エラー文をコピー'}
-          title={item.copied ? 'コピーしました' : item.kind === 'info' ? '文をコピー' : 'エラー文をコピー'}
+        <IconButton
+          icon={item.copied ? 'check' : 'copy'}
+          label={item.copied ? 'コピーしました' : item.kind === 'info' ? '文をコピー' : 'エラー文をコピー'}
+          active={item.copied}
           onclick={() => copyMessage(item)}
-        >
-          {#if item.copied}
-            <Icon name="check" size="14px" />
-          {:else}
-            <Icon name="copy" size="14px" />
-          {/if}
-        </button>
-        <button type="button" class="toast-close" aria-label="この通知を閉じる" title="この通知を閉じる" onclick={() => dismiss(item.id)}>
-          ×
-        </button>
+        />
+        <IconButton icon="close" label="この通知を閉じる" onclick={() => dismiss(item.id)} />
       </div>
     </div>
   {/each}
@@ -253,34 +243,8 @@
   .toast-actions {
     flex: 0 0 auto;
     display: flex;
-    align-items: flex-start;
-    gap: 2px;
+    /* 30px 角のボタンを本文の1行目の高さに揃え、1行だけの札を高くしない。 */
+    margin: -5px -5px -5px 0;
     pointer-events: auto;
-  }
-
-  .toast-copy,
-  .toast-close {
-    position: relative;
-    padding: 0 6px;
-    line-height: 1.2;
-    border-color: transparent;
-    background: transparent;
-    color: var(--dim);
-  }
-
-  /* 見た目の大きさは変えず、当たりだけを縦横 24px 以上に広げる(小さいボタンを狙わせない)。 */
-  .toast-copy::before,
-  .toast-close::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: max(100%, 24px);
-    height: max(100%, 24px);
-    transform: translate(-50%, -50%);
-  }
-
-  .toast-copy.copied {
-    color: var(--accent);
   }
 </style>

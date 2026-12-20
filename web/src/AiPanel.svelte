@@ -17,6 +17,7 @@
   import { toolLine, toolRawLine } from './aiToolLine'
   import type { CommandDef } from './commands/command'
   import { isImeKey } from './keys'
+  import PanelHeader from './PanelHeader.svelte'
   import type { AiProviderKind, AiStatus, AiThinking, AiTranscriptEntry, ConnectionStatus } from './session'
 
   let {
@@ -141,17 +142,7 @@
 </script>
 
 <section class="ai-panel" class:collapsed={!open}>
-  <div class="ai-head">
-    <button
-      id="ai-collapse"
-      class="caret"
-      onclick={() => (open = !open)}
-      title={open ? '畳む' : '開く'}
-      aria-expanded={open}
-    >
-      {open ? '▾' : '▸'}
-    </button>
-    <strong>AI</strong>
+  <PanelHeader title="AI" toggleId="ai-collapse" {open} ontoggle={() => (open = !open)}>
     {#if status}
       <span class="value">
         {PROVIDER_LABEL[status.provider] ?? status.provider}
@@ -196,7 +187,7 @@
         接続先
       </button>
     {/if}
-  </div>
+  </PanelHeader>
 
   {#if open}
     {#if settingsOpen && hasSettings}
@@ -308,15 +299,6 @@
   }
 
   .ai-panel.collapsed {
-    flex: 0 0 auto;
-  }
-
-  .ai-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    row-gap: 4px;
     flex: 0 0 auto;
   }
 

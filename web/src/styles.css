@@ -120,20 +120,13 @@ header {
   background: var(--panel);
   padding: 8px 16px;
   flex: 0 0 auto;
-}
-
-/* モードの札と操作。常に1行(in-flow) —— 入退室で行内容は変わるが行数は増えない。 */
-.toolbar .mode-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  row-gap: 4px;
-  margin-bottom: 6px;
+  flex-direction: column;
+  gap: 6px;
 }
 
 /* ツールバー行の見出し列。**header 横並びの `.label`(5.5em)と同じ** ——
-   モード行・コマンド行・overlay 行で縦に揃える。 */
+   全部の行(`ToolbarRow.svelte`)で縦に揃える。 */
 .toolbar .label {
   width: auto;
   min-width: 5.5em;
@@ -141,43 +134,45 @@ header {
   color: var(--dim);
 }
 
-/* CommandHost / overlay 行。`.mode-row` と同じ gap。 */
-.toolbar .command-row {
+/* ツールバーの行(`ToolbarRow.svelte`)。 */
+.toolbar-row,
+.toolbar-row-body {
   display: flex;
   align-items: center;
-  min-height: 26px;
-  gap: 8px;
   flex-wrap: wrap;
-  row-gap: 6px;
+  gap: 6px 8px;
+}
+
+.toolbar-row {
   position: relative;
+}
+
+/* 見出しは折り返さず、中身だけがその右で折り返す。見出しは中身の1行目に揃える。 */
+.toolbar-row.labelled {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+
+.toolbar-row-body {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* パネル内の `.value { flex: 1 1 auto }` はツールバー行では効かせない ——
    プロンプトやピック結果が行の折り返しを壊し、右端の gap が消えて見える。 */
-.toolbar .command-row .value {
+.toolbar-row .value {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 16em;
 }
 
-.toolbar .command-row > button,
-.toolbar .command-body > button {
+.toolbar-row > button,
+.toolbar-row-body > button {
   flex: 0 0 auto;
 }
 
-/* verb ボタン列。`.mode-row` と同型 —— ボタンとプロンプトを直接並べる。 */
-.toolbar .command-body {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  row-gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.toolbar .command-body > #command-prompt,
-.toolbar .command-body > .prompt-space {
+.toolbar-row-body > #command-prompt,
+.toolbar-row-body > .prompt-space {
   flex: 0 0 auto;
   margin-left: auto;
   min-width: 0;
@@ -187,7 +182,7 @@ header {
   white-space: nowrap;
 }
 
-.toolbar .command-body > .prompt-space {
+.toolbar-row-body > .prompt-space {
   visibility: hidden;
 }
 
@@ -198,7 +193,7 @@ header {
   overflow-wrap: anywhere;
 }
 
-.toolbar-overlay .command-row:not(:first-child)::before {
+.toolbar-overlay .toolbar-row:not(:first-child)::before {
   content: '';
   position: absolute;
   left: 0;
@@ -248,11 +243,6 @@ header {
    箱で言うと、画面でいちばん目立つのが「押せないもの」になる。 */
 .tag.on {
   color: var(--accent);
-}
-
-button.tag.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
 }
 
 /* ヘッダーの**右端**へ押し出す(右サイドバーの開閉ボタン)。
@@ -360,15 +350,6 @@ p.hint {
 
 /* パネルが書き写していた共有の部品(AiPanel / BrowserPanel / FilesPanel / OptimizePanel / SettingsDialog)。
    位置・幅・z-index は各パネルの ID の規則が持ち、ここは見た目だけ。 */
-/* 畳むボタン。面を持たず、hover で琥珀になる(hover の規則は下、`button:not(:disabled):hover` の後ろ)。 */
-.caret {
-  padding: 0 4px;
-  border: none;
-  background: none;
-  color: var(--dim);
-  line-height: 1;
-}
-
 /* ヘッダーの残り幅を埋めて、後ろのものを右端へ押し出す。 */
 .spacer {
   flex: 1 1 auto;
@@ -391,6 +372,10 @@ p.hint {
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line);
+}
+
+.floating-panel > .panel-header {
+  margin-bottom: 6px;
 }
 
 /* **行そのものを押すボタン**(ブラウザのスケッチ行・ファイル一覧の行)。押せるものは面で見せるのが
@@ -464,13 +449,7 @@ button:not(:disabled):hover {
   border-color: var(--accent);
 }
 
-/* 上の hover と同じ詳細度 (0,2,1) なので**後ろに置くことで勝つ**(前へ動かすと面と琥珀の枠が付く)。
-   `.caret` は背景を上書きしない(畳むボタンの hover は色と枠だけ変える。背景は上の規則のまま)。 */
-button.caret:not(:disabled):hover {
-  color: var(--accent);
-  border: none;
-}
-
+/* 上の hover と同じ詳細度 (0,2,1) なので**後ろに置くことで勝つ**(前へ動かすと面と琥珀の枠が付く)。 */
 button.row-button:not(:disabled):hover {
   background: var(--control-bg);
   border-color: transparent;
@@ -524,6 +503,13 @@ select:focus {
 button:disabled {
   color: var(--dim-2);
   background: color-mix(in oklab, var(--control-bg) 45%, transparent);
+}
+
+/* 押されているボタン。`button:disabled` より後ろに置く: 引数を集めている間の verb は無効だが、起動中の印は残す。 */
+button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 select:disabled {
