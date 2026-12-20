@@ -329,6 +329,38 @@ def test_the_volume_total_is_kept_for_a_curved_body() -> None:
     assert math.isclose(sum(_brep_geometry.volume(doc.get_body(piece).shape) for piece in pieces), before, rel_tol=1e-6)
 
 
+@pytest.mark.parametrize("error, refused", [(3.3e-5, False), (3.0e-4, True)])
+def test_the_volume_total_tolerates_an_integration_error_but_not_more(monkeypatch, error: float, refused: bool) -> None:
+    """落ちたら: 欠けの無い分割が積分の誤差(相対 3e-5 台)で断られる・その10倍の食い違いが通る。"""
+    shape = box_shape(10.0, 10.0, 10.0)
+    real = _brep_geometry.volume
+    monkeypatch.setattr(_brep_geometry, "volume", lambda target: real(target) * (1.0 + error if target is shape else 1.0))
+
+    if refused:
+        with pytest.raises(ValueError, match="体積の合計が元と合わない"):
+            kernel_split.split_by_plane(shape, [0.0, 0.0, 5.0], [0.0, 0.0, 1.0])
+    else:
+        assert len(kernel_split.split_by_plane(shape, [0.0, 0.0, 5.0], [0.0, 0.0, 1.0])["pieces"]) == 2
+
+
+def test_a_split_that_loses_a_piece_is_refused(monkeypatch) -> None:
+    """落ちたら: 塊が1つ抜けた結果を、両側に塊が残っているので「割れた」ことにしている。"""
+    doc = Document()
+    plate = _u_plate(doc)
+    plane = _offset_sketch(doc, -12.0, "XZ")
+    real = _brep_topology.split_solids
+
+    def without_one_arm(shape):
+        solids = real(shape)
+        solids.remove(min(solids, key=_brep_geometry.volume))
+        return solids
+
+    monkeypatch.setattr(_brep_topology, "split_solids", without_one_arm)
+
+    with pytest.raises(ValueError, match="体積の合計が元と合わない"):
+        split_body(doc, [plate], sketch_id=plane)
+
+
 def _tilted_plane(doc: Document) -> dict:
     tilted = kernel.rotate_shape(box_shape(10.0, 10.0, 10.0), [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 25.0, copy=True)
     doc.add_body(Body(id="tilted", name="tilted", kind="solid", shape=tilted))
