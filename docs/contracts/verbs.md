@@ -205,14 +205,14 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
 
 ## envelope_regions(スケッチの包絡)
 
-- 呼ぶ面は MCP/セッション `envelope_regions(radius=0, offset=0)`(対象は確定選択の領域。WS は radius・offset 必須)。verb は `duocad/verbs/envelope_regions.py`、幾何は `kernel_sketch.envelope_faces`/`face_boundary_entities`。プレビューは投機実行でなく `preview_envelope_regions`(分裂しても失敗にせず全部の線と個数を返す)。
-- **結果は線分・円弧・円・閉じた楕円・3次ベジエ。正確な図形に直せない辺(楕円のずらし曲線・楕円弧・有理 B-スプライン)は誤差 0.001 mm 以下の3次ベジエの列で近似する(`kernel_sketch.edge_entities`。応答の `approximated` が数)。面がちょうど 1 枚でなければ ValueError で何も変えない。** redo/replay はログの図形数値を使う。
+- 呼ぶ面は MCP/セッション `envelope_regions(radius=0, offset=0)`(対象は確定選択の領域。WS は radius・offset 必須)。verb は `duocad/verbs/envelope_regions.py`、幾何は `kernel_envelope.envelope_faces`、境界の図形は `kernel_sketch.face_boundary_loops`。プレビューは投機実行でなく `preview_envelope_regions`(分裂しても失敗にせず全部の線と個数を返す)。
+- **結果は線分・円弧・円。楕円・ベジエの辺は、包む前に誤差 0.0005 mm 以下の円弧の列に直す(`kernel_arc_fit`。応答の `approximated` がその区間の数)。形の変わらなかった楕円は元の楕円、R = d = 0 と「埋まる所が無く d = 0」は元の辺のまま返す。面がちょうど 1 枚でなければ ValueError で何も変えない。** redo/replay はログの図形数値を使う。
 - **閉曲線1本(外周・穴)につき図形1つ。** 2辺以上の1周は `path`、円と元の楕円はその図形のまま。`created` はその図形の ID、`approximated` は近似した**区間**の数。`kernel_sketch.face_boundary_loops` が端のつながりを確かめられなかった1周は、`path` にせず1本ずつの図形で返す。
 - **`path` の `segments` は書き換えない。** `dict(entity.params)` の写しどうしが同じ列を共有するので、変えるときは新しい列を作る(`sketch._each_segment`)。区間の始点・終点の向きは1周をたどる向きとそろっていない(円弧は常に反時計回り)。
 - **`path` の点は「指せる」だけで「動かせない」。** 動かせる点は `sketch.entity_point_keys`(`path` は空)、指せる点の座標は `sketch.entity_point_position`(`"3.x0"` の形。名前は `PATH_SEGMENT_POINTS`)。画面の `entityHandles` と同じ名前にする(`tests/test_entity_kind_tables.py`)。
 - **数で重さを見積もる所は区間の数で数える**(`sketch.entity_segment_count`。反復の上限 `MAX_PATTERN_COPIES` と幽霊の上限 `GHOST_COPY_LIMIT`)。
 - **依存禁止**: 領域の添字(後の編集で指す先が変わる)。負のオフセットを OCCT へ直接頼むこと。
-- **罠**: 同心円の面の内向きオフセットは失敗する(箱 − 補集合の拡大で代替)。詳細は docs/CAD_LIBRARY_PITFALLS.md。
+- **罠**: OCCT のオフセットは、同心円の面を内へずらすと失敗し、ほかの面でも例外を出さずに違う形を返すことがある。段ごとに `kernel_envelope._offset_error` で検算し、縮める段と検算に通らない拡大は辺ごとの帯で組み(`_offset_by_bands`)、それでも通らなければ ValueError。詳細は docs/CAD_LIBRARY_PITFALLS.md。
 
 ## project_to_sketch / project_outline(スケッチの投影)
 

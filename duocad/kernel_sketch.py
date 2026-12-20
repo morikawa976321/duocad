@@ -270,7 +270,7 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> Tuple[List
     つながって1周したか。
 
     外部の罠: `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を、頂点の許容差を膨らませてつないだワイヤを返すことがある
-    (2026-12-01 実測: 楕円の輪3つを R=11, d=7.5 で包み、最後の広げが近似し直しの経路を通った結果。頂点の許容差が最大
+    (2026-12-01 実測: 楕円の輪3つを R=11, d=7.5 で包んだ結果。頂点の許容差が最大
     2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。図形の端点は曲線の端から取るので、ずれがそのまま図形に写り、
     スケッチの領域判定では閉じない。線分・ベジエの端点を相手へ寄せ、両側が円弧ならその間を線分でつなぐ。
     辺はワイヤに入っている順と向きでたどる: そのずれた所では頂点が共有されておらず、`BRepTools_WireExplorer` は
@@ -332,7 +332,7 @@ def _chain_order(pieces: Sequence[Tuple[List[dict], Tuple[float, float], Tuple[f
 def _without_slivers(entities: List[dict]) -> List[dict]:
     """端のそろった1周から、長さが `APPROXIMATION_TOLERANCE` 未満の図形を落とし、前後の図形の端を1点にそろえる。
 
-    外部の罠: `BRepOffsetAPI_MakeOffset`(GeomAbs_Arc)は、ほぼ滑らかな継ぎ目(近似し直した辺の継ぎ目)にも距離を半径とする
+    外部の罠: `BRepOffsetAPI_MakeOffset`(GeomAbs_Arc)は、ほぼ滑らかな継ぎ目にも距離を半径とする
     ほぼ 0° の円弧を挟み、楕円の継ぎ目には 1e-4 mm ほどの辺を並べる(2026-12-02 実測: 楕円の輪3つを R=11, d=7.5 で包むと、
     (12, 25.3) に 9.2e-6 mm の円弧2つ・2.6e-5 mm のつなぎの線分・1e-4 mm 台の線分6本が並ぶ)。押し出すと極小の辺になり、
     面取り・フィレットが失敗する。

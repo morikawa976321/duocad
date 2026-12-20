@@ -50,8 +50,10 @@
 | `BRepOffsetAPI_MakePipeShell` の既定の許容(1e-4)の面は、掃いた断面の端の軌跡から 3.8e-5 ずれ、隣の面と縫い合わせられない | `duocad/kernel_tight.py` `_side` |
 | `ShapeFix_Solid` は面を置き換えることがあり、それより前の操作の由来(`Modified`)が結果の面に届かない | `duocad/kernel_tight.py` `_closed_solid` |
 | 円・直線を B-スプラインに直した辺(ブーリアン・オフセットの途中で出る)をさらにオフセットすると、元の型に戻らず `GeomAbs_OffsetCurve` のまま返る(曲線そのものは円・直線で、標本点の残差は 1e-10 以下)。標本点を当てはめて直す | `duocad/kernel_sketch.py` `_entities_of_offset_curve` |
-| 楕円を広げて縮めた面(辺が楕円のずらし曲線のずらし曲線)を `BRepOffsetAPI_MakeOffset` でさらに広げると、例外も `IsDone()=False` も出さずに壊れたワイヤを返す(20×10 の楕円を R=1, d=1.5 で包むと面積 43.3 と −16.8 の2枚。正しくは 236.81 の1枚)。同じ面でも距離によっては `IsDone()=False` で失敗する(角度 30 度で R=1, d=2)。`BRepBuilderAPI_NurbsConvert` で有理 B-スプラインにしてから渡すと access violation。広げるのに失敗するか、結果が「1枚で面積が減らない」でなければ、その辺を有理でない多項式の B-スプラインに近似し直してやり直す。楕円の継ぎ目の付近にブーリアンが残す長さ 1e-4 mm ほどの辺は、標本点が直線に乗って近似から漏れ、近似した辺の間に残ると距離によらず `IsDone()=False` になる(楕円の輪3つを R=11, d=7.5 で包むと、入力の座標を 1e-14 mm 変えるだけで通る・通らないが入れ替わる)。それでも広げられなければ、直線・円に乗るオフセット曲線の辺も近似してやり直す。**やり直しても包めない組み合わせは多い**(2026-12-20 実測: 14×8 の楕円を半径 12〜14 mm の円周に 3〜6 個並べ、R=6・11・40 と d=2・7.5 の 16 通りで、11 通りが「壊れた形」で断られる。楕円5個を半径 20 mm に並べた R=40, d=2 は `_faces_from_wires` の `IndexError` になり、理由が読めない) | `duocad/kernel_sketch.py` `_dilate_faces`・`_offset_candidates`・`_offset_ready` |
-| `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を頂点の許容差を膨らませてつないだワイヤを返すことがある(楕円の輪3つを R=11, d=7.5 で包み、近似し直しの経路を通った結果で、頂点の許容差が最大 2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。そこでは頂点が共有されておらず、`BRepTools_WireExplorer` はたどるのを途中で止める(24 辺のうち 10 辺)。辺の曲線の端から図形を作るとずれが写り、スケッチの領域が閉じない。ワイヤに入っている順と向き(`TopoDS_Iterator`)でたどり、隣の図形の端点をそろえる | `duocad/kernel_sketch.py` `_loop_entities` |
+| 楕円のずらし曲線を辺に持つ面を `BRepOffsetAPI_MakeOffset` やブーリアンに渡すと、例外も `IsDone()=False` も出さずに壊れた形を返す(20×10 の楕円を R=1, d=1.5 で包むと面積 43.3 と −16.8 の2枚。正しくは 236.81 の1枚)。`BRepBuilderAPI_NurbsConvert` で有理 B-スプラインにしてから渡すと access violation。楕円の無作為な並び 150 通りを包むと、正しく包めたのは半分ほどで、4 通りは成功として壊れた輪郭を返した(2026-12-20 実測)。**先に円弧の列へ直す**(円弧のオフセットは円弧) | `duocad/kernel_arc_fit.py`・`duocad/kernel_envelope.py` |
+| 線分と円弧だけの面でも、`BRepOffsetAPI_MakeOffset` は例外を出さずに違う形を返すことがある(2026-12-20 実測: 楕円を円弧に直した並び 750 通りで、縮めるために「箱 − 面」(穴のある面)を広げると 26 通り、円と長方形の並び 400 通りで、1枚にまとめた凹みのある面を広げると 9 通り)。入力の辺は正確で、極小の辺も無い。線分と円弧だけなら、輪郭の点から元の輪郭までの距離を式で検算できる。作り直すときは、辺ごとの帯(辺と、それをずらした辺の間の面)と角の円をブーリアンで足す・引く | `duocad/kernel_envelope.py` `_offset_error`・`_offset_by_bands` |
+| 隙間がちょうど 2R の形を R で広げる・半径がちょうど R の穴を R で埋めると、広げた形どうしが線や点で触れ、ブーリアンはそこに境界を残さない。無作為な寸法の試験にはまず出ず、きりのよい寸法ではよく出る。オフセットの検算で「元の辺からちょうど R の点は結果の境界の上」とだけ決めると、正しい結果を断る(2026-12-20 実測) | `duocad/kernel_envelope.py` `_offset_error` |
+| `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を頂点の許容差を膨らませてつないだワイヤを返すことがある(楕円の輪3つを R=11, d=7.5 で包んだ結果で、頂点の許容差が最大 2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。そこでは頂点が共有されておらず、`BRepTools_WireExplorer` はたどるのを途中で止める(24 辺のうち 10 辺)。辺の曲線の端から図形を作るとずれが写り、スケッチの領域が閉じない。ワイヤに入っている順と向き(`TopoDS_Iterator`)でたどり、隣の図形の端点をそろえる | `duocad/kernel_sketch.py` `_loop_entities` |
 | `GeomConvert_ApproxCurve` に連続性 C2・次数上限 3 を頼むと、断らずに5次の B-スプラインを返す(C2 には5次が要る)。3次で頼めるのは C1 まで | `duocad/kernel_sketch.py` `_approximated_beziers` |
 | 辺の長さは `GCPnts_AbscissaPoint.Length_s` の既定の許容差が粗く、楕円・B-spline で誤差が出る(楕円 40×2 で +1.74%。build123d の `Edge.length` も同趣旨)。許容差を渡す | `duocad/brep_geometry.py` `edge_length` |
 | 螺旋の歯を芯の円柱へ `Fuse` すると、`BRepCheck` が真のまま芯が消える寸法がある(M5×0.8 で体積 −84%) | [THREAD.md](THREAD.md)「形の作り方」 |
@@ -96,10 +98,11 @@
   5度未満・小面積の交差を捨てる話は [TOPOPT_GAP_CAUSALITY.md](TOPOPT_GAP_CAUSALITY.md)。
 - **`BRepOffsetAPI_MakeOffset` は面を渡してもワイヤの並びしか返さない**(`GeomAbs_Arc` で角は円弧)。外周と穴の
   区別は向きに無い(`BRepBuilderAPI_MakeFace` はどちら回りでも有界な面を作る)ので、ワイヤの入れ子の深さ
-  (他のワイヤの面が1点を含むか)で外周と穴に分けて面を組み直す(`kernel_sketch._faces_from_wires`)。
+  (他のワイヤの面が1点を含むか)で外周と穴に分けて面を組み直す(`kernel_envelope._faces_from_wires`)。
 - **負のオフセットは OCCT に直接頼めない**: 同心円で囲まれた面(座金の形)の内向きオフセットは距離によらず
   `IsDone()=False` で失敗し、円が完全に潰れる距離でも同じ失敗になる。正のオフセットは通るので、
-  縮小は「十分大きな箱 − (箱 − 面) の拡大」で取る(`_erode_faces`)。面が消えるときは空の結果になる。
+  「十分大きな箱 − (箱 − 面) の拡大」は穴のある面を広げることになり、違う形が返ることがある(上の表)。縮小は、面から
+  辺ごとの帯と角の円を引いて取る(`kernel_envelope._offset_by_bands`)。面が消えるときは空の結果になる。
 - **`BRepOffsetAPI_MakeThickSolid`(シェル)は `IsDone()` 真・`BRepCheck` 真のまま何もしない・別物を返すことがある**
   (2026-10-13 実測。箱 40×30×20、`MakeThickSolidByJoin`、Skin、許容差 1e-3、内向き = 負の厚さ):
   - 上面を抜いて t=-2 は正しい(体積 24000 → 7152 = 外 − 内 36×26×18)。円柱・縦辺 r3 のフィレット付きの箱も通る。

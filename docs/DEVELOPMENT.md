@@ -396,6 +396,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\gate.ps1 [-Only 段,...] [-S
 | `duocad/kernel_tight.py` / `duocad/kernel_tight_surface.py` | 曲率半径を超える丸め。燕尾の交点、実面の接点、管面と G1 の帽子を作る | **○** | ✗ |
 | `duocad/mesh_geometry.py` | 三角形境界の接続検査、CADソリッド化、位相の列挙 | **○** | ✗ |
 | `duocad/kernel_sketch.py` | スケッチ平面の枠・図形種別ごとの辺・閉領域の検出。kernel を読むだけの一方向 | **○** | ✗ |
+| `duocad/kernel_envelope.py` / `duocad/kernel_arc_fit.py` | 領域を包む形（`envelope_regions`）と結果の検算 / 曲線の辺を円弧の列に直す。kernel_envelope → kernel_sketch・kernel_arc_fit の一方向 | **○** | ✗ |
 | `duocad/kernel_extrude.py` | 押し出し・回転体・ロフトの幾何（`extrude_faces` / `extrude_regions` / `revolve_regions` / `loft_regions`）。kernel を読むだけの一方向 | **○** | ✗ |
 | `duocad/kernel_shell.py` | シェル（中空化）の幾何（`shell_solid`）。kernel を読むだけの一方向 | **○** | ✗ |
 | `duocad/kernel_thread.py` | ねじ山の幾何（山形・隙間の上下限と既定・`thread_face`。[docs/THREAD.md](THREAD.md)）。kernel を読むだけの一方向 | **○** | ✗ |
