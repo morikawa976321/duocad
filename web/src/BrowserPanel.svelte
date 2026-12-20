@@ -642,8 +642,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    /* ⋮(30px 角)と名前の入力欄のどちらが出ても高さを変えない。右は ⋮ の周りの空きが余白になる。 */
-    min-height: 30px;
+    /* ⋮ と名前の入力欄のどちらが出ても高さを変えない。右は ⋮ の周りの空きが余白になる。 */
+    min-height: var(--icon-button);
     padding-left: 8px;
   }
 
@@ -742,6 +742,8 @@
     flex: 1 1 auto;
     min-width: 0;
     margin-right: 8px;
+    /* 素の入力欄(29.5px)のままだと、名前を変える間だけ行が高くなる。 */
+    padding-block: 3px;
   }
 
   .empty {

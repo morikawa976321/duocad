@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * 面を持たないアイコンだけのボタン。大きさは 30px 角(普通のボタンの高さ)の1種類で、hover の面が押せる範囲になる。
+   * 面を持たないアイコンだけのボタン。大きさは `--icon-button` の正方形1種類で、hover の面が押せる範囲になる。
    * `label` は読み上げとツールチップの両方に使う。残りの属性(`id`・`onclick`・`aria-*`・`class`)は `<button>` へ渡す。
    */
   import type { HTMLButtonAttributes } from 'svelte/elements'
@@ -30,8 +30,8 @@
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    width: 30px;
-    height: 30px;
+    width: var(--icon-button);
+    height: var(--icon-button);
     padding: 0;
     background: none;
     color: var(--dim);

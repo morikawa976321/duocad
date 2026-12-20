@@ -243,8 +243,9 @@
   .toast-actions {
     flex: 0 0 auto;
     display: flex;
-    /* 30px 角のボタンを本文の1行目の高さに揃え、1行だけの札を高くしない。 */
-    margin: -5px -5px -5px 0;
+    /* ボタンを本文の1行目の高さに揃え、1行だけの札を高くしない。 */
+    margin-block: calc((1lh - var(--icon-button)) / 2);
+    margin-right: -5px;
     pointer-events: auto;
   }
 </style>
