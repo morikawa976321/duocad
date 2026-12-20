@@ -17,6 +17,8 @@
 - `peels_v8.py`（`pH-hull`）・`sdf_v9.py`（`corec7`）・`sdf_v10.py`・`peels_v6.py`（`pF-hull`）・`run2h.py`（`lsc7`）は、比べる相手にした前の版。
 - `loop/freeze_E.sha256` は、調整に使っていない 18 題材を流す前に固定した 33 ファイルのハッシュ。写しは固定したものと同じ中身だが、33 のうち 10 ファイルは改行が CRLF だったので、git から取り出したファイルのハッシュは改行の違いで合わないことがある。
 
+- 固定した後の試作: `final/shaveF.py`＋`fincache2.py`（第15版。大きい題材の時間を減らす）、`final/sdf_v13.py`（`corec11`。設計空間の縁で材料が消える欠陥の直し）、`ls/peels_v12.py`（`pL-hull`。働きの低い部材をまるごと外す）、`ls/peels_v11.py`（`pK-hull`）と `ls/run2m.py`（`lsc11`。どちらも、ぼかしで設計空間の外を数えない）。採否は LOG.md。
+
 ## そのほか
 
 | ファイル | 中身 |
