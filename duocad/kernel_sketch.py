@@ -1405,9 +1405,9 @@ def same_curve(left: Sequence[dict], right: Sequence[dict]) -> bool:
 
 
 def _drawn_edges(ax3: "gp_Ax3", entities: Sequence[dict]) -> Iterator[Any]:
-    """極小の図形を除いた辺(1e-12 mm の線分の辺は曲線を持たず、`BRepAdaptor_Curve` が例外を出す)。"""
+    """点に縮んだ図形を除いた辺(1e-12 mm の線分の辺は曲線を持たず、`BRepAdaptor_Curve` が例外を出す)。"""
     for entity in entities:
-        if _entity_length(entity) >= APPROXIMATION_TOLERANCE:
+        if _entity_length(entity) > _brep_planar._ENVELOPE_TOLERANCE:
             yield from _entity_edges(ax3, entity)
 
 
