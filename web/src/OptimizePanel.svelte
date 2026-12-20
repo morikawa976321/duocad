@@ -375,12 +375,9 @@
 
   .row {
     display: flex;
+    align-items: center;
     gap: 6px;
     margin-top: 8px;
-  }
-
-  .hint {
-    margin: 6px 0 0;
   }
 
   .problems,
@@ -391,10 +388,6 @@
   }
 
   .problems {
-    color: var(--bad);
-  }
-
-  .bad {
     color: var(--bad);
   }
 

@@ -142,9 +142,10 @@ header {
 }
 
 /* CommandHost / overlay 行。`.mode-row` と同じ gap。 */
-.toolbar .row {
+.toolbar .command-row {
   display: flex;
   align-items: center;
+  min-height: 26px;
   gap: 8px;
   flex-wrap: wrap;
   row-gap: 6px;
@@ -153,13 +154,13 @@ header {
 
 /* パネル内の `.value { flex: 1 1 auto }` はツールバー行では効かせない ——
    プロンプトやピック結果が行の折り返しを壊し、右端の gap が消えて見える。 */
-.toolbar .row .value {
+.toolbar .command-row .value {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 16em;
 }
 
-.toolbar .row > button,
+.toolbar .command-row > button,
 .toolbar .command-body > button {
   flex: 0 0 auto;
 }
@@ -197,7 +198,7 @@ header {
   overflow-wrap: anywhere;
 }
 
-.toolbar-overlay .row:not(:first-child)::before {
+.toolbar-overlay .command-row:not(:first-child)::before {
   content: '';
   position: absolute;
   left: 0;
@@ -324,13 +325,6 @@ header:has(#update-button) .tag.end {
   border-left: 1px solid var(--line);
 }
 
-.row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-height: 26px;
-}
-
 .label {
   width: 5.5em;
   color: var(--dim);
@@ -345,16 +339,23 @@ header:has(#update-button) .tag.end {
 }
 
 /* **本文に添える情報。小さくしてよいのはこれだけ**。件数・大きさ・
-   入力欄の注意書き・「無い」の知らせ。色は用途で分かれる(注意書きは琥珀、他は --dim)ので
-   ここでは大きさだけを決め、色は各コンポーネントに残す。 */
+   入力欄の注意書き・「無い」の知らせ。ここでは大きさだけを決め、色は `.dim`(補足)か `.bad`(通らない理由)を重ねる。 */
 .meta,
 .hint,
 .empty {
   font-size: var(--fs-meta);
 }
 
+p.hint {
+  margin: 6px 0 0;
+}
+
 .dim {
   color: var(--dim);
+}
+
+.bad {
+  color: var(--bad);
 }
 
 /* パネルが書き写していた共有の部品(AiPanel / BrowserPanel / FilesPanel / OptimizePanel / SettingsDialog)。

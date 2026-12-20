@@ -345,10 +345,6 @@
     text-align: left;
   }
 
-  .hint {
-    margin: 4px 0 0;
-  }
-
   .ai-transcript {
     flex: 1 1 auto;
     min-height: 0;

@@ -48,7 +48,7 @@
         {/each}
       </dl>
     {:else}
-      <div class="error">選択の情報を取れなかった: {selectionInfoErrorText(error ?? '')}</div>
+      <div class="bad">選択の情報を取れなかった: {selectionInfoErrorText(error ?? '')}</div>
     {/if}
   </div>
 {/if}
@@ -88,9 +88,5 @@
   dd {
     margin: 0;
     white-space: nowrap;
-  }
-
-  .error {
-    color: var(--bad);
   }
 </style>

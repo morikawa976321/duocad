@@ -193,12 +193,12 @@
   }
 
   .overlap > summary {
-    color: #ff6b5e;
+    color: var(--bad);
   }
 
   .short > summary,
   .unknown > summary {
-    color: #ffb347;
+    color: var(--accent);
   }
 
   .count {
@@ -209,6 +209,7 @@
   .row {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 2px 8px;
     width: 100%;
     text-align: left;

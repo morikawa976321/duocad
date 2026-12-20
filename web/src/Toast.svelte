@@ -1,4 +1,6 @@
 <script module lang="ts">
+  import Icon from './Icon.svelte'
+
   /**
    * トースト — エラー(`fail`、琥珀の札)と、見落とされると困る知らせ(`inform`、無彩色の札)。
    * 公開APIは `fail` / `inform` / `errorLog` と、解けた失敗の札を外す `withdraw` だけ。種別は関数名で分け、引数は文字列1つ(`fail(msg, 'warn')` のような口を
@@ -187,21 +189,9 @@
           onclick={() => copyMessage(item)}
         >
           {#if item.copied}
-            <svg class="toast-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M3 8.5 L6.5 12 L13 4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
+            <Icon name="check" size="14px" />
           {:else}
-            <svg class="toast-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="5" y="5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.5" />
-              <path d="M3 11V3h8" fill="none" stroke="currentColor" stroke-width="1.5" />
-            </svg>
+            <Icon name="copy" size="14px" />
           {/if}
         </button>
         <button type="button" class="toast-close" aria-label="この通知を閉じる" title="この通知を閉じる" onclick={() => dismiss(item.id)}>
@@ -292,12 +282,5 @@
 
   .toast-copy.copied {
     color: var(--accent);
-  }
-
-  .toast-icon {
-    display: block;
-    width: 14px;
-    height: 14px;
-    pointer-events: none;
   }
 </style>
