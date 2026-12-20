@@ -335,19 +335,26 @@
     return shown.join(' / ')
   })
 
-  /** 画面に出す1行(何を待っているか)。無起動では空文字。 */
-  const prompt = $derived.by(() => {
-    if (command === null) return ''
-    if (waitSeconds !== null) return `計算中 ${waitSeconds} 秒`
-    if (expressionError !== null) return expressionError
+  /** 画面に出す1行(何を待っているか)と、それが通らない理由か(赤で出す)。無起動では空文字。 */
+  const notice = $derived.by((): { text: string; failed: boolean } => {
+    const guide = (text: string) => ({ text, failed: false })
+    const failure = (text: string) => ({ text, failed: true })
+    if (command === null) return guide('')
+    if (waitSeconds !== null) return guide(`計算中 ${waitSeconds} 秒`)
+    if (expressionError !== null) return failure(expressionError)
     // 選び間違い(選ばれすぎ・食えない面)は、ほかの引数を打つより先に直してもらう。
-    if (overflow !== '') return overflow
-    if (missing !== null) return promptFor(missing, values)
-    if (built && !built.ok) return built.reason
+    if (overflow !== '') return failure(overflow)
+    if (missing !== null) {
+      // 値があるのに揃っていない数値・文字列は、打った値が使えない(`argSatisfied`)。
+      const typed = missing.kind === 'number' || missing.kind === 'text' ? values[missing.name] : undefined
+      return { text: promptFor(missing, values), failed: typed !== undefined && typed !== '' }
+    }
+    if (built && !built.ok) return { text: built.reason, failed: built.invalid === true }
     // 断られている間は「Enterで確定」と言わない(押しても同じ理由で断られる)。
-    if (previewFailure !== null && previewFailure.key === previewKey) return `プレビューできない: ${previewFailure.message}`
-    return expressionEcho === '' ? 'Enterで確定 / Escで中断' : `${expressionEcho} ・ Enterで確定`
+    if (previewFailure !== null && previewFailure.key === previewKey) return failure(`プレビューできない: ${previewFailure.message}`)
+    return guide(expressionEcho === '' ? 'Enterで確定 / Escで中断' : `${expressionEcho} ・ Enterで確定`)
   })
+  const prompt = $derived(notice.text)
 
   /** 無起動のときの待ちの1行。起動中にツールバーの高さを保つ場所取りが同じ文字を持つ(折り返しが無起動のときと同じになる)。 */
   let idlePrompt = $state('')
@@ -1167,7 +1174,7 @@
         </button>
       {/each}
       {#if !commandActive}
-        <span id="command-prompt" class:dim={!ready}>{prompt}</span>
+        <span id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</span>
       {:else}
         <!-- 起動中は待ちの1行が引数の行(overlay)へ移る。ここに空けておかないと、ツールバーが縮んでビューポートが伸びる。 -->
         <span class="prompt-space" aria-hidden="true">{idlePrompt}</span>
@@ -1294,7 +1301,7 @@
       {/each}
       <button id="command-abort" onclick={abort}>中断 (Esc)</button>
       <!-- 起動中は引数の行に置いて折り返す(コマンド行は in-flow で、伸びるとビューポートの実寸が変わる)。 -->
-      <span id="command-prompt" class:dim={!ready}>{prompt}</span>
+      <span id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</span>
     </div>
   {/if}
   </div>

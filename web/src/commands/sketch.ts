@@ -100,7 +100,7 @@ export const ADD_LINE: CommandDef<'add_line'> = {
     if (!p0 || (!p1 && (length === undefined || angle === undefined))) return { ok: false, reason: '2点が要る' }
     // 長さと角度が両方あれば終点の位置は使われない。
     const line = lineFromPoints(p0, p1 ?? p0, length, angle)
-    if (line === null) return { ok: false, reason: '長さは0より大きい値' }
+    if (line === null) return { ok: false, invalid: true, reason: '長さは0より大きい値' }
     return { ok: true, args: { p0: line.p0, p1: line.p1 } }
   },
 }
@@ -153,7 +153,7 @@ export const ADD_CIRCLE: CommandDef<'add_circle'> = {
     if (!center || (!rim && diameter === undefined)) return { ok: false, reason: '中心と円周の点が要る' }
     // 直径があれば円周の点は使われない。
     const circle = circleFromPoints(center, rim ?? center, diameter)
-    if (circle === null) return { ok: false, reason: '直径は0より大きい値' }
+    if (circle === null) return { ok: false, invalid: true, reason: '直径は0より大きい値' }
     return { ok: true, args: { center: circle.center, diameter: circle.diameter } }
   },
 }
@@ -220,7 +220,7 @@ export const ADD_ELLIPSE: CommandDef<'add_ellipse'> = {
       height: typed(values, 'height'),
       angle: typed(values, 'angle'),
     })
-    if (ellipse === null) return { ok: false, reason: '縦と横の直径は0より大きい値' }
+    if (ellipse === null) return { ok: false, invalid: true, reason: '縦と横の直径は0より大きい値' }
     return { ok: true, args: ellipse }
   },
 }
@@ -290,7 +290,7 @@ export const ADD_RECTANGLE: CommandDef<'add_rectangle'> = {
     const angle = typed(values, 'angle') ?? 0
     if (centered) {
       const rect = centerRectFromPoints(first, second, typed(values, 'width'), typed(values, 'height'), angle)
-      if (rect === null) return { ok: false, reason: '幅と高さは0より大きい値' }
+      if (rect === null) return { ok: false, invalid: true, reason: '幅と高さは0より大きい値' }
       return { ok: true, args: { anchor: 'center', center: rect.center, width: rect.width, height: rect.height, angle } }
     }
     const rect = rectFromPoints(first, second, typed(values, 'width'), typed(values, 'height'), angle)
@@ -300,6 +300,7 @@ export const ADD_RECTANGLE: CommandDef<'add_rectangle'> = {
       const negativeAlone = (w === undefined || h === undefined) && ((w ?? 0) < 0 || (h ?? 0) < 0)
       return {
         ok: false,
+        invalid: true,
         reason: negativeAlone ? '負の値で逆向きにできるのは幅と高さを両方打ったとき' : '幅と高さは0より大きい値(両方打てば負は逆向き)',
       }
     }
@@ -334,7 +335,7 @@ export const ADD_ARC: CommandDef<'add_arc'> = {
     const via = values.via as Point2 | undefined
     if (!p0 || !p1 || !via) return { ok: false, reason: '始点・終点・円弧上の点が要る' }
     const arc = arcFromPoints(p0, p1, via, typed(values, 'radius'))
-    if (arc === null) return { ok: false, reason: '3点が一直線か、半径が弦の半分より小さい' }
+    if (arc === null) return { ok: false, invalid: true, reason: '3点が一直線か、半径が弦の半分より小さい' }
     return {
       ok: true,
       args: {

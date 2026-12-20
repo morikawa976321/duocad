@@ -109,9 +109,9 @@ function makeExtrude(kind: 'region' | 'face'): CommandDef {
       // コアの `selection.require_extrude_targets` と同じ断り方を先に出す(押せるのにサーバで断られる、をなくす)
       const targets = (values[selectionName] ?? []) as SelectionRef[]
       const regions = targets.filter((ref) => refKind(ref) === 'region')
-      if (regions.length > 0 && regions.length < targets.length) return { ok: false, reason: '面と領域は一緒に押し出せない' }
+      if (regions.length > 0 && regions.length < targets.length) return { ok: false, invalid: true, reason: '面と領域は一緒に押し出せない' }
       if (new Set(regions.map((ref) => ('sketch' in ref ? ref.sketch : ''))).size > 1) {
-        return { ok: false, reason: '別々のスケッチの領域は一緒に押し出せない' }
+        return { ok: false, invalid: true, reason: '別々のスケッチの領域は一緒に押し出せない' }
       }
       if (typeof distance !== 'number') return { ok: false, reason: '距離が数値でない' }
       if (typeof taper !== 'number') return { ok: false, reason: 'テーパー角が数値でない' }
@@ -280,9 +280,9 @@ export const LOFT: CommandDef<'loft'> = {
     const text = typeof values.shifts === 'string' ? values.shifts.trim() : ''
     if (text === '') return { ok: true, args: { mode, ...points } }
     const shifts = parseShifts(text)
-    if (shifts === null) return { ok: false, reason: '始点のずらしは整数をカンマ区切りで' }
+    if (shifts === null) return { ok: false, invalid: true, reason: '始点のずらしは整数をカンマ区切りで' }
     if (shifts.length !== regions.length) {
-      return { ok: false, reason: `始点のずらしは断面の数(${regions.length})だけ並べる` }
+      return { ok: false, invalid: true, reason: `始点のずらしは断面の数(${regions.length})だけ並べる` }
     }
     return { ok: true, args: { mode, ...points, shifts } }
   },
@@ -592,11 +592,11 @@ export const PATTERN_RECTANGULAR: CommandDef<'pattern_rectangular'> = {
       return { ok: false, reason: '間隔と個数が数値でない' }
     }
     if (dx === 0 && dy === 0 && nx * ny > 1) {
-      return { ok: false, reason: '間隔が両方0(複製が元と重なる)' }
+      return { ok: false, invalid: true, reason: '間隔が両方0(複製が元と重なる)' }
     }
     // 片方向だけ間隔0で個数が2以上だと、その方向の1つ目の複製が元と重なる(コアが断る)。
-    if (dx === 0 && nx > 1) return { ok: false, reason: 'X間隔が0でX個数が2以上(複製が元と重なる。X間隔を0以外にするかX個数を1にする)' }
-    if (dy === 0 && ny > 1) return { ok: false, reason: 'Y間隔が0でY個数が2以上(複製が元と重なる。Y間隔を0以外にするかY個数を1にする)' }
+    if (dx === 0 && nx > 1) return { ok: false, invalid: true, reason: 'X間隔が0でX個数が2以上(複製が元と重なる。X間隔を0以外にするかX個数を1にする)' }
+    if (dy === 0 && ny > 1) return { ok: false, invalid: true, reason: 'Y間隔が0でY個数が2以上(複製が元と重なる。Y間隔を0以外にするかY個数を1にする)' }
     if (nx === 1 && ny === 1) return { ok: false, reason: 'X個数かY個数を2以上にする(1×1は反復にならない)' }
     return { ok: true, args: { entities, dx, dy, nx, ny } }
   },

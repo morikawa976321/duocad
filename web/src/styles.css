@@ -41,8 +41,7 @@
   color-scheme: dark;
   --bg: oklch(17% 0.006 250);
   --panel: oklch(20.5% 0.006 250);
-  /* 区画境界(header/.toolbar/.sidebarのborder)と、input/button/.tagの枠を兼ねる。
-     枠が一緒に強くなるのは意図どおり(枠だけ弱くしたい理由が無い限りトークンを分けない)。 */
+  /* 区画境界(header/.toolbar/.sidebarのborder)。 */
   --line: oklch(40% 0.008 250);
   --line-soft: oklch(26% 0.007 250);
   --text: oklch(89% 0.008 95);
@@ -56,6 +55,8 @@
   --accent-soft: oklch(76% 0.15 68 / 0.16);
   --accent-line: oklch(76% 0.15 68 / 0.4);
   --input-bg: oklch(14% 0.006 250);
+  /* 打ち込む欄の枠。凹みの面はパネルとの比が 1.11:1 しかないので、枠で 3:1(実測 3.01)を持たせる。 */
+  --input-line: oklch(50% 0.007 250);
   /* 左右サイドバーの幅 `--data-panel-w` / `--sidebar-w` はここに置かない: 正は panelWidths.ts で、
      App.svelte が `.main` の style に書く(トーストも `--sidebar-w` を読んで右上へ寄る)。 */
   /* ビューポート左上に浮くブラウザ(`BrowserPanel.svelte`)の幅。**設定ダイアログが
@@ -78,8 +79,7 @@
 
   /* ---- 操作子の面 ----
      **ボタンは線ではなく面で見せる。** 打ち込む欄は凹み(--input-bg、地より暗い)・
-     押すものは出っぱり(--control-bg、地より明るい)で見分け、線は区画に譲る
-     (上の --line のコメントが言う「枠だけ弱くしたい理由」がこれである)。 */
+     押すものは出っぱり(--control-bg、地より明るい)で見分け、ボタンに線は持たせない。 */
   --control-bg: oklch(28.5% 0.007 250);
   --control-bg-hover: oklch(34% 0.009 250);
 }
@@ -430,12 +430,12 @@ button {
   border: 1px solid transparent;
 }
 
-/* 打ち込む欄は**凹ませる**(地より暗い面＋淡い枠)。 */
+/* 打ち込む欄は**凹ませる**(地より暗い面＋枠)。 */
 input {
   width: 7em;
   text-align: right;
   background: var(--input-bg);
-  border-color: var(--line-soft);
+  border-color: var(--input-line);
 }
 
 /* ブラウザ既定の薄字(#757575)は `--input-bg` の上で 4.5:1 に届かない(実測 4.33)。 */
@@ -522,6 +522,11 @@ input:focus,
 button:focus,
 select:focus {
   outline: 1px solid var(--accent);
+}
+
+/* 欄の枠を残すと、すぐ外の outline と二重線になる。 */
+input:focus {
+  border-color: transparent;
 }
 
 /* 押せないものは**面を薄める**。消し切らないのは、そこに操作があること自体は

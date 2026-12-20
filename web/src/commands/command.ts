@@ -462,9 +462,10 @@ export function pickedRefOf(value: unknown): SelectionRef | null {
   return typeof ref.index === 'number' ? (value as SelectionRef) : null
 }
 
+/** `invalid` は打った値・選び方が通らない断り(画面は赤で出す)。まだ指していない・打っていないだけの案内には付けない。 */
 export type BuildResult<Args = Record<string, unknown>> =
   | { ok: true; args: Args }
-  | { ok: false; reason: string }
+  | { ok: false; reason: string; invalid?: true }
 
 /**
  * コマンドの分類。送信経路の分岐はこれ1つで決まる。
@@ -544,7 +545,7 @@ export type BuiltCommandRequest = {
 
 type BuiltCommandResult =
   | { ok: true; args: Record<string, unknown>; request: BuiltCommandRequest }
-  | { ok: false; reason: string }
+  | { ok: false; reason: string; invalid?: true }
 
 export function buildArgs(command: CommandDef, values: ArgValues): BuiltCommandResult {
   const result = command.build(values)

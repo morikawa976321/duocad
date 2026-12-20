@@ -91,12 +91,13 @@
     display: flex;
     align-items: center;
     background: var(--input-bg);
-    border: 1px solid var(--line-soft);
+    border: 1px solid var(--input-line);
     cursor: text;
   }
 
   .suffix-field:focus-within {
     outline: 1px solid var(--accent);
+    border-color: transparent;
   }
 
   .suffix-field input {
