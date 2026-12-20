@@ -2,6 +2,7 @@
 (2) 場の格子が BIG_CELLS を超える題材では、作り直しが違う形で REDO_N 回続けて失敗したら、以後は REDO_EVERY 回に 1 回だけ試す。(3) 同じく、形が STILL_N 回続けて動かなければ、その周を終える。
 (2)(3) を小さい題材にも掛けると、k3 のレベルセットで、7 回失敗した後の 8 回目に通る作り直しを逃し、1.8% 重くなった。
 (4) BUDGET 秒を超えたら削るのをやめて確かめへ進む(外の時間切れだと形が残らない)。
+(7) 格子に結びつく mm の長さ(押し出し・戻しの半径、動かす帯、応力を拾う範囲、1 歩の削り、保持の近く、削りの体積の上限)を SH 倍にする。小さい題材は変わらない。
 (6) 削りで幅を守る範囲(接触点から格子点まで)を、1.5 mm と 0.9×格子の大きい方にする。小さい題材(格子 1.2 mm 前後)は変わらない。
 (5) 高応力の所だけの補強で 0° の目標に届かなかったら、最後に形全体を一様に太らせる(太らせても細い所はできない)。kb11 の剥がしは 0° 1.997、レベルセットは 1.797 で、補強の伸びが鈍って止まり、不合格の形を出していた。
 shaveE.py の第15版(方式名 sF-・qF-)。違い(大きい題材の時間を減らす。小さい題材の形は第14版と変わらないはず):
@@ -188,7 +189,7 @@ def contacts_(ev, phi, ctx, req):
     if len(m): p2, q2 = (tr.data[tr.query(x)[1]] for x in (fp, fq)); w = np.linalg.norm(p2 - m, axis=1) + np.linalg.norm(q2 - m, axis=1)
     else: p2, q2, w = fp, fq, ws
     if len(m):      # 向かい合う向きが近所(2.5 mm)でそろっていれば板、ばらけていれば棒とみなし、板と棒の値の間を取る
-        n = q2 - p2; n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); k = (req - hs) / hs; d, j = cKDTree(m).query(m, k=min(24, len(m)), distance_upper_bound=2.5); j = j.reshape(len(m), -1); ok = j < len(m); c2 = np.where(ok, np.einsum("ij,ikj->ik", n, n[np.minimum(j, len(m) - 1)]) ** 2, 0.0).sum(1) / np.maximum(ok.sum(1), 1)
+        n = q2 - p2; n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); k = (req - hs) / hs; d, j = cKDTree(m).query(m, k=min(24, len(m)), distance_upper_bound=2.5 * SH(ctx)); j = j.reshape(len(m), -1); ok = j < len(m); c2 = np.where(ok, np.einsum("ij,ikj->ik", n, n[np.minimum(j, len(m) - 1)]) ** 2, 0.0).sum(1) / np.maximum(ok.sum(1), 1)
         s = slab_t.look(n, k); t = hs * (s + np.maximum(k + ROD - s, 0.0) * np.clip((0.97 - c2) / 0.27, 0.0, 1.0)) + SPARE
     else: t = w
     return NS(p=p2, q=q2, w=w, ws=ws, t=t, bad=ws < req - hs, m=m)
@@ -202,7 +203,7 @@ def spread(x, P, A, r0, r1):
 def push(phi, ctx, req, c, extra):
     """違反した 2 点を、足りない分の半分 + extra ずつ外へ動かす。片側がふさがれていれば、反対側をその分だけ余計に動かす。"""
     need = np.maximum(0.5 * (c.t[c.bad] - c.w[c.bad]), 0.05) + extra; P, Q = c.p[c.bad], c.q[c.bad]; org = np.asarray(ctx.grid.origin); room = lambda X: np.maximum(ctx.phi_design[tuple(np.clip(np.floor((X - org) / ctx.h).astype(int), 0, np.array(phi.shape) - 1).T)], 0.0)
-    a, b = room(P), room(Q); na, nb = need + np.maximum(need - b, 0.0), need + np.maximum(need - a, 0.0); g = np.argwhere(np.abs(phi) <= 4.0); D = np.zeros(phi.shape); D[tuple(g.T)] = spread(org + (g + 0.5) * ctx.h, np.vstack([P, Q]), np.concatenate([na, nb]), 1.2, 3.0); return tidy(phi + D, ctx)[0]
+    a, b = room(P), room(Q); na, nb = need + np.maximum(need - b, 0.0), need + np.maximum(need - a, 0.0); g = np.argwhere(np.abs(phi) <= 4.0 * SH(ctx)); D = np.zeros(phi.shape); D[tuple(g.T)] = spread(org + (g + 0.5) * ctx.h, np.vstack([P, Q]), np.concatenate([na, nb]), 1.2 * SH(ctx), 3.0 * SH(ctx)); return tidy(phi + D, ctx)[0]
 
 
 def carve(phi, ctx, req, c, extra):
@@ -222,6 +223,11 @@ def severs(a, b, ctx, req, m):
 RAD = ((1.2, 2.4), (1.8, 3.6))      # 戻す範囲(そのまま戻す半径、なだらかに消える半径)
 
 
+def SH(ctx):
+    """(7) mm で置いた長さの倍率。小さい題材(格子 1.25 mm)は 1 で変わらない。hanger90(1.98 mm)は 1.59。"""
+    return max(1.0, ctx.h / 1.25)
+
+
 def undo(ev, phi, prev, ctx, req, rounds=2, both=False):
     """幅の違反の所だけ、削る前の場 prev へ戻す(まわり 1.2〜2.7 mm)。太らせた所はそのまま残す。戻すと縁に次の違反が出て連鎖するので、広げるのは 2 回まで。戻り (場, 残った違反の数, 最初の違反の点)。"""
     base = phi; back = prev - base if both else np.maximum(prev - base, 0.0); g = np.argwhere(np.abs(back) > 1e-6); tt = tuple(g.T); x = np.asarray(ctx.grid.origin) + (g + 0.5) * ctx.h; W = np.zeros(len(g)); first = np.zeros((0, 3)); n = 0; hist = []
@@ -230,7 +236,7 @@ def undo(ev, phi, prev, ctx, req, rounds=2, both=False):
         except Exception: return phi, -1, first  # noqa: BLE001
         n = int(c.bad.sum()); hist.append(n); first = c.m[c.bad] if k == 0 else first
         if not n or not len(g) or k == rounds: break
-        W = np.maximum(W, spread(x, np.vstack([c.m[c.bad], c.p[c.bad], c.q[c.bad]]), np.ones(3 * n), *RAD[k])); d = np.zeros(phi.shape); d[tt] = W * back[tt]; phi, _ = tidy(base + d, ctx)
+        W = np.maximum(W, spread(x, np.vstack([c.m[c.bad], c.p[c.bad], c.q[c.bad]]), np.ones(3 * n), *(SH(ctx) * np.asarray(RAD[k])))); d = np.zeros(phi.shape); d[tt] = W * back[tt]; phi, _ = tidy(base + d, ctx)
     UNDO.append(hist); return phi, n, first
 
 
@@ -256,7 +262,7 @@ def repair(ev, phi, ctx, req, rounds=9, prev=None):
         if k < 3: phi = push(phi, ctx, req, c, 0.05 * k); c = look(phi); continue
         if k == rounds - 1 and prev is not None: STUCK.append(np.vstack([first, c.m[c.bad]])); return prev, 0      # 全体を削る前へ戻し、直せなかった所のまわりを数回削らない
         if k == rounds - 1: note.append("球"); phi, n = widen(ev, phi, ctx, req, 3); break
-        opt = []; p1 = push(phi, ctx, req, c, 0.05 * k); c1 = look(p1); opt += [(int(c1.bad.sum()), vol(p1), p1, c1, "太")] if c1 is not None else []; p2, one = carve(phi, ctx, req, c, 0.3 + 0.1 * (k - 3)); c2 = look(p2) if one and vol(phi) - vol(p2) < 60.0 * n + 100.0 and not severs(phi, p2, ctx, req, c.m[c.bad]) else None; opt += [(int(c2.bad.sum()), vol(p2), p2, c2, "削")] if c2 is not None else []
+        opt = []; p1 = push(phi, ctx, req, c, 0.05 * k); c1 = look(p1); opt += [(int(c1.bad.sum()), vol(p1), p1, c1, "太")] if c1 is not None else []; p2, one = carve(phi, ctx, req, c, 0.3 + 0.1 * (k - 3)); c2 = look(p2) if one and vol(phi) - vol(p2) < (60.0 * n + 100.0) * SH(ctx) ** 3 and not severs(phi, p2, ctx, req, c.m[c.bad]) else None; opt += [(int(c2.bad.sum()), vol(p2), p2, c2, "削")] if c2 is not None else []
         if not opt: return phi, n
         b = min(opt, key=lambda o: o[:2]); note.append(f"{b[4]}{n}→{b[0]}"); phi, c = b[2], b[3]
     if note: LOG("    幅の直し", " ".join(note), "体積", round(v0), "→", round(vol(phi)), "残り", n)
@@ -265,16 +271,16 @@ def repair(ev, phi, ctx, req, rounds=9, prev=None):
 
 def step(phi, ctx, pts, util, req, calm, con=None, cold=COLD, hold=None):
     """表面の応力の比から、場を外(+)か内(−)へずらす。幅は見ないが、部材が消えないよう、直径が要求の 7 割の球が入らない所は内へずらさない。"""
-    h = ctx.h; c = np.argwhere(np.abs(phi) <= 4.0); x = np.asarray(ctx.grid.origin) + (c + 0.5) * h; tr = cKDTree(pts); far, near = tr.query(x); d, i = tr.query(pts, k=min(96, len(pts)), distance_upper_bound=R_U)
+    h = ctx.h; sh_ = SH(ctx); c = np.argwhere(np.abs(phi) <= 4.0 * sh_); x = np.asarray(ctx.grid.origin) + (c + 0.5) * h; tr = cKDTree(pts); far, near = tr.query(x); d, i = tr.query(pts, k=min(96, len(pts)), distance_upper_bound=R_U * sh_)
     u = np.where(np.isfinite(d), np.append(util, 0.0)[np.where(np.isfinite(d), i, len(util))], 0.0).max(axis=1)[near]
     ix = np.clip(((pts - np.asarray(ctx.grid.origin)) / h).astype(int), 0, np.array(phi.shape) - 1); room = ctx.phi_design[tuple(ix.T)]; stuck = (util > 1.0) & (room < amount(util, req) + 0.3)
     if stuck.any(): ds, js = cKDTree(pts[stuck]).query(x, k=min(32, int(stuck.sum())), distance_upper_bound=R_PUSH); ds, js = ds.reshape(len(x), -1), js.reshape(len(x), -1); u = np.maximum(u, np.append(util[stuck], 0.0)[js].max(axis=1))      # 届かない番号は末尾の 0 を指す
-    a = np.where(u > 1.0, amount(u, req), np.where(u < cold, -np.minimum(STEP_IN, 1.2 * (cold - u)) * calm, 0.0)); a[far > 6.0] = 0.0     # 応力を数えない所(固定・荷重・保持の近く)は動かさない
+    a = np.where(u > 1.0, amount(u, req), np.where(u < cold, -np.minimum(STEP_IN * sh_, 1.2 * (cold - u)) * calm, 0.0)); a[far > 6.0 * sh_] = 0.0     # 応力を数えない所(固定・荷重・保持の近く)は動かさない
     D, W = np.zeros(phi.shape), np.zeros(phi.shape); D[tuple(c.T)] = a; W[tuple(c.T)] = 1.0; D = ndi.gaussian_filter(D, 1.0) / np.maximum(ndi.gaussian_filter(W, 1.0), 0.2) * (W > 0)
     if con is not None and len(con.w):      # 向かい合う 2 点では、太さが t を割る所まで内へ動かさない
         P = np.vstack([con.p, con.q]); go = np.tile(np.clip(0.5 * (con.w - con.t), -0.1, None), 2); d, j = cKDTree(P).query(x, k=min(12, len(P)), distance_upper_bound=max(1.5, 0.9 * h));      # 格子点から接触点までは最大で格子の対角の半分(0.87h)。hanger90 の h=1.98 では 1.5 mm に届かない点ができる
         go = np.append(go, np.inf)[j.reshape(len(x), -1)].min(axis=1); D[tuple(c.T)] = np.maximum(D[tuple(c.T)], -go)
-    if hold is not None and len(hold): D[tuple(c.T)] = np.where(cKDTree(hold).query(x)[0] < 4.0, np.maximum(D[tuple(c.T)], 0.0), D[tuple(c.T)])
+    if hold is not None and len(hold): D[tuple(c.T)] = np.where(cKDTree(hold).query(x)[0] < 4.0 * sh_, np.maximum(D[tuple(c.T)], 0.0), D[tuple(c.T)])
     return tidy(phi + D, ctx)
 
 
@@ -441,10 +447,13 @@ def run_sdf_remodel(prob, *, case_name, src):
             if best or r is None: break
             ph = max(tried, key=lambda x: x[0])[1]
     if best is None and good and EVEN_ROUNDS:      # (5) 一様に太らせる。曲げの部材は安全率が太さのおよそ 3 乗で効くとみて、足りない分から厚みを決め、EVEN_GAIN 倍だけ多めに盛る
-        AL[0] = 0; ph = max(good, key=lambda x: x[0])[1]; r, L, wid = check(ph, "一様の前")      # 幅で落ちていない形から始める(比は傾きの違う確かめが混ざるので、0° で測り直す)
+        AL[0] = 0; rho[0] = 1.0; ph = max(good, key=lambda x: x[0])[1]; r, L, wid = check(ph, "一様の前")      # 幅で落ちていない形から始める(比は傾きの違う確かめが混ざるので、0° で測り直す)
+        dp = Lp = None
         for k in range(EVEN_ROUNDS):
             if r is None or best or L >= 1.0: break
-            d = EVEN_GAIN * ctx.r_min * ((1.0 / max(L, 0.5)) ** (1 / 3) - 1.0) + 0.01; ph, _ = tidy(ph + d, ctx); LOG("  一様に太らせる", round(d, 3), "mm")
+            if dp is None: d = EVEN_GAIN * ctx.r_min * ((1.0 / max(L, 0.5)) ** (1 / 3) - 1.0) + 0.01
+            else: d = 1.2 * (1.0 - L) * dp / (L - Lp) + 0.005 if L > Lp + 1e-4 else 2.0 * dp      # 2 回目からは、直前の 1 回の伸びから要る量を決める(kb11 のレベルセットでは、3 乗の見積もりの約 1/3 しか伸びなかった)
+            d = min(d, 1.0); ph, _ = tidy(ph + d, ctx); LOG("  一様に太らせる", round(d, 3), "mm"); Lp, dp = L, d
             r, L, wid = check(ph, "一様")
     if best and not rough and best[0] >= 0.995 * v_src: best = None
     if best: v, f = ev.mesh(best[1]); vol, mode = best[0], "shaved"
