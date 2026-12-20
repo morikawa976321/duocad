@@ -56,6 +56,28 @@ function empty() {
 }
 const cleared = []
 try {
+  // 閉曲線: 線は1本で、矩形選択が見る折れ線は区間ごと。編集中も、全体を選んでも、区間の点は描かない(指せはする)。
+  const loop = {
+    entityId: 'loop', kind: 'path',
+    params: { segments: [
+      { kind: 'line', params: { x0: 0, y0: 0, x1: 10, y1: 0 } },
+      { kind: 'arc', params: { cx: 5, cy: 0, radius: 5, start_deg: 0, end_deg: 180 } },
+    ] },
+  }
+  const loopDraw = (editing, picked) => ({ ...draw('loop', editing), handles: [loop], entities: [loop], regions: [], selectedHandles: picked })
+  update([loopDraw(true, [])])
+  const drawn = layer.get('loop')
+  assert.equal(drawn.handleLines.length, 1)
+  const { polylineWorld, piecesWorld } = drawn.handleLines[0].userData
+  assert.equal(piecesWorld.length, 2)
+  assert.equal(polylineWorld.length, piecesWorld[0].length + piecesWorld[1].length - 1, '継ぎ目の点は1つ')
+  assert.deepEqual(drawn.handleMeshes.map((mesh) => mesh.userData.point), ['0.x0', '0.x1', '1.cx'])
+  assert.ok(drawn.handleMeshes.every((mesh) => !mesh.visible))
+  update([loopDraw(true, [{ entityId: 'loop', point: null }])])
+  assert.ok(drawn.handleMeshes.every((mesh) => !mesh.visible), '全体を選んでも、動かせない点は出さない')
+  update([loopDraw(true, [{ entityId: 'loop', point: '0.x1' }])])
+  assert.deepEqual(drawn.handleMeshes.filter((mesh) => mesh.visible).map((mesh) => mesh.userData.point), ['0.x1'], '選んだ点は出す')
+  update([])
   const entry = draw()
   assert.equal(update([entry]), true)
   const scene = layer.get('a')
@@ -100,10 +122,10 @@ try {
   layer.applySketchHoverMaterials({ sketchId: 'a', entityId: 'line-a', point: 'x0' })
   assert.equal(lineOf('line-a').material, lineOf('line-b').material, '点を指したときは線を光らせない')
   assert.notEqual(handleOf('line-a', 'x0').material, handleOf('line-b', 'x0').material, '指した点が光る')
-  layer.applySketchHoverMaterials({ sketchId: 'a', entityId: 'line-a', point: 'x0' }, true)
+  layer.applySketchHoverMaterials({ sketchId: 'a', entityId: 'line-a', point: 'x0' }, () => true)
   assert.notEqual(lineOf('line-a').material, lineOf('line-b').material, '図形単位では端点を指しても線が光る')
   assert.equal(handleOf('line-a', 'x0').material, handleOf('line-b', 'x0').material, '図形単位では点を光らせない')
-  layer.applySketchHoverMaterials({ sketchId: 'a', entityId: 'point', point: 'cx' }, true)
+  layer.applySketchHoverMaterials({ sketchId: 'a', entityId: 'point', point: 'cx' }, () => true)
   assert.notEqual(handleOf('point', 'cx').material, handleOf('line-b', 'x0').material, '点の図形はその点が光る')
   layer.applySketchHoverMaterials(null)
   for (const tone of ['normal', 'warn']) {

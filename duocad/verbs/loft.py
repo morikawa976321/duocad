@@ -24,7 +24,7 @@ from ..document import BodyId, Document
 from ..entry import entry
 from ..oplog import Operation, register_verb
 from ..region import RegionRef
-from ..sketch import entity_point_pair, get_entity, get_sketch
+from ..sketch import entity_point_position, get_entity, get_sketch
 from ._common import editable_sketch
 from .extrude import (
     MODES,
@@ -124,9 +124,7 @@ def _point_in_space(doc: Document, point: dict) -> List[float]:
         return list(datum.point_of(point, what="loft point"))
     sketch = get_sketch(doc, point["sketch"])
     entity = get_entity(sketch, point["entity"])
-    x_key, y_key = entity_point_pair(entity.kind, point["point"])
-    values = dict(entity.params)
-    u, v = float(values[x_key]), float(values[y_key])
+    u, v = entity_point_position(entity.kind, entity.params, point["point"])
     frame = kernel_sketch.sketch_plane_frame(sketch.plane)
     return [frame["origin"][i] + u * frame["u"][i] + v * frame["v"][i] for i in range(3)]
 

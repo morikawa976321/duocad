@@ -34,6 +34,7 @@ EVALUATORS = [
     "eval_loft_shifts.mjs",
     "eval_min_width.mjs",
     "eval_panel_widths.mjs",
+    "eval_path_entity.mjs",
     "eval_pixel_ratio.mjs",
     "eval_plane_sight.mjs",
     "eval_polyline_pick.mjs",

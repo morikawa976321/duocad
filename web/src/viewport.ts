@@ -29,6 +29,7 @@ import { createResolutionTracker } from './resolutionTracker'
 import { BASE_EXTENT, mmPerPixel, uvBoxOfPoints, type CameraProjection } from './gridScale'
 import { createOriginGizmo } from './originGizmo'
 import { DATUM_AXIS_DIRECTIONS } from './commands/command'
+import { NO_GRAIN, type SelectionGrain } from './commands/grain'
 import { createGhostLayer } from './ghostLayer'
 import type { ScreenRect } from './axisHandle'
 import { createFeatureHandle, featureAnchor } from './featureHandle'
@@ -862,7 +863,7 @@ export function createViewport(container: HTMLElement): Viewport {
   /** ボディ単位の選択(`highlightBodies`)。 */
   let selectedBodyIds = new Set<string>()
   /** ホバーを持ち主の単位で光らせるか(`setHoverGrain`)。 */
-  let hoverGrain = { body: false, entity: false }
+  let hoverGrain: SelectionGrain = NO_GRAIN
   let browserHover: string | null = null
 
   function setBrowserHover(bodyId: string | null): void {
@@ -1335,12 +1336,16 @@ export function createViewport(container: HTMLElement): Viewport {
   }
 
   function applySketchHoverMaterials(): void {
-    sketchLayer.applySketchHoverMaterials(hoverSketchEntity, hoverGrain.entity)
+    // 点を置いている間は、閉曲線の点にも吸い付くので点のまま光らせる
+    sketchLayer.applySketchHoverMaterials(
+      hoverSketchEntity,
+      (kind) => hoverGrain.entity || (hoverGrain.path && kind === 'path' && !sketchCursorWanted),
+    )
   }
 
-  function setHoverGrain(grain: { body: boolean; entity: boolean }): void {
-    if (grain.body === hoverGrain.body && grain.entity === hoverGrain.entity) return
-    hoverGrain = { body: grain.body, entity: grain.entity }
+  function setHoverGrain(grain: SelectionGrain): void {
+    if (grain.body === hoverGrain.body && grain.entity === hoverGrain.entity && grain.path === hoverGrain.path) return
+    hoverGrain = { ...grain }
     applyFaceMaterials()
     applySketchHoverMaterials()
     invalidate()
@@ -1974,6 +1979,9 @@ export function createViewport(container: HTMLElement): Viewport {
 
     // 寸法はこの呼び出しの間不変なので1回だけ読んで使い回す(`projectRaw` 参照)
     const { width, height } = size()
+    /** その図形の折れ線のうち、まるごと矩形に入った区間(閉曲線のほかは区間1つ = 図形全体)。 */
+    const piecesInside = (line: SketchFatLine): THREE.Vector3[][] =>
+      ((line.userData.piecesWorld ?? []) as THREE.Vector3[][]).filter((piece) => band.polylineWorldInside(piece, rect, width, height))
 
     // 投影の起動中(`solidPickInSketch`)はスケッチモードでも通常の分岐でソリッドを集める(スケッチの図形は `pickKinds` が、
     // 領域は `regionPickTargets` が外す)
@@ -2082,11 +2090,11 @@ export function createViewport(container: HTMLElement): Viewport {
         const whole = new Set<string>()
         if (pickKinds.has('sketchLine')) {
           for (const line of scene.handleLines) {
-            const worldPoints = line.userData.polylineWorld as readonly THREE.Vector3[] | undefined
             const entityId = line.userData.entityId
-            if (!worldPoints || typeof entityId !== 'string') continue
-            if (!band.polylineWorldInside(worldPoints, rect, width, height)) continue
-            if (!polylineSeen(worldPoints.length, (index, out) => out.copy(worldPoints[index]), seen)) continue
+            if (typeof entityId !== 'string') continue
+            const pieceSeen = (piece: readonly THREE.Vector3[]) =>
+              polylineSeen(piece.length, (index, out) => out.copy(piece[index]), seen)
+            if (!piecesInside(line).some(pieceSeen)) continue
             whole.add(entityId)
             sketchEntities.push({ sketchId, entityId, point: null })
           }
@@ -2115,8 +2123,7 @@ export function createViewport(container: HTMLElement): Viewport {
       const target = sketchLayer.get(activeSketchId)
       const whole = new Set<string>()
       for (const line of target?.handleLines ?? []) {
-        const worldPoints = line.userData.polylineWorld as readonly THREE.Vector3[] | undefined
-        if (!worldPoints || !band.polylineWorldInside(worldPoints, rect, width, height)) continue
+        if (piecesInside(line).length === 0) continue
         const entityId = line.userData.entityId
         if (typeof entityId !== 'string') continue
         whole.add(entityId)

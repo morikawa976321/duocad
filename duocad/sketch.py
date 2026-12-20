@@ -379,6 +379,7 @@ class EntityKindOps:
 
     `points` は**動かせる点**の (xキー, yキー)(`move_sketch_entities` の「点」の定義)。寸法(半径・幅高さ・角度)は
     点ではない。長方形は基準の角1つだけで、残り3隅は `width`/`height`/`angle` から導出される。
+    閉曲線(`path`)は動かせる点を持たない(1点だけ動かすと1周が開く)。指せるだけの点は `entity_point_position` が引く。
     """
 
     validate: Callable[[Dict[str, float]], None]
@@ -388,8 +389,53 @@ class EntityKindOps:
     mirror: Callable[[Dict[str, float], float, float, float, float], Dict[str, float]]
     #: 動かせる点の (xキー, yキー)。**xキーがその点の名前**(選択の参照が持つ値)。
     points: Tuple[Tuple[str, str], ...] = ()
-    #: `params` のキー(述語 `param_eq` が名前を検査する。`Entity` の説明の一覧と同じ)。
+    #: `params` の数値のキー(述語 `param_eq` が名前を検査する。`Entity` の説明の一覧と同じ)。
     params: Tuple[str, ...] = ()
+
+
+# --------------------------------------------------------------------------------------
+# 閉曲線(`path`) —— 区間ごとに、元の種別の処理を呼ぶ
+# --------------------------------------------------------------------------------------
+def _each_segment(params: Dict[str, Any], apply: Callable[[EntityKindOps, Dict[str, float]], Dict[str, float]]) -> Dict[str, Any]:
+    """全部の区間に `apply` を掛けた新しい `params`。元の `segments` は書き換えない(写しどうしが同じ列を共有する)。"""
+    return {
+        "segments": [
+            {"kind": seg["kind"], "params": {**seg["params"], **apply(entity_kind_ops(seg["kind"]), dict(seg["params"]))}}
+            for seg in params["segments"]
+        ]
+    }
+
+
+def _validate_path(params: Dict[str, Any]) -> None:
+    segments = params["segments"]
+    if len(segments) < 2:
+        raise ValueError(f"path needs at least 2 segments, got {len(segments)}")
+    for seg in segments:
+        if seg["kind"] not in kernel_sketch.PATH_SEGMENT_KINDS:
+            raise ValueError(f"path segment kind must be one of {list(kernel_sketch.PATH_SEGMENT_KINDS)}, got {seg['kind']!r}")
+        require_valid_params(seg["kind"], seg["params"])
+
+
+def _translate_path(params: Dict[str, Any], dx: float, dy: float) -> Dict[str, Any]:
+    return _each_segment(params, lambda ops, seg: ops.translate(seg, dx, dy))
+
+
+def _rotate_path(params: Dict[str, Any], cx: float, cy: float, angle_deg: float, rotate_copies: bool) -> Dict[str, Any]:
+    """`rotate_copies=False`(向きを保つ)は全体の中心だけを回す。区間ごとに回すと、区間がばらばらの場所へ行って1周が開く。"""
+    if rotate_copies:
+        return _each_segment(params, lambda ops, seg: ops.rotate(seg, cx, cy, angle_deg, True))
+    mx, my = _center_path(params)
+    nmx, nmy = rotate_point(mx, my, cx, cy, angle_deg)
+    return _translate_path(params, nmx - mx, nmy - my)
+
+
+def _center_path(params: Dict[str, Any]) -> Tuple[float, float]:
+    u_min, u_max, v_min, v_max = kernel_sketch.entities_extent_2d(params["segments"])
+    return ((u_min + u_max) / 2.0, (v_min + v_max) / 2.0)
+
+
+def _mirror_path(params: Dict[str, Any], ax: float, ay: float, ux: float, uy: float) -> Dict[str, Any]:
+    return _each_segment(params, lambda ops, seg: ops.mirror(seg, ax, ay, ux, uy))
 
 
 _ENTITY_KIND_TABLE: Dict[str, EntityKindOps] = {
@@ -423,6 +469,7 @@ _ENTITY_KIND_TABLE: Dict[str, EntityKindOps] = {
         _validate_bezier, _translate_bezier, _rotate_bezier, _center_bezier, _mirror_bezier,
         points=kernel_sketch.BEZIER_POINT_KEYS, params=BEZIER_KEYS,
     ),
+    "path": EntityKindOps(_validate_path, _translate_path, _rotate_path, _center_path, _mirror_path),
 }
 
 ENTITY_KINDS = tuple(_ENTITY_KIND_TABLE.keys())
@@ -437,13 +484,33 @@ def entity_kind_ops(kind: str) -> EntityKindOps:
 
 
 def entity_param_keys(kind: str) -> Tuple[str, ...]:
-    """その種別の `params` のキー(文書に保存する名前)。表に無い種別は ValueError。"""
+    """その種別の `params` の数値のキー(文書に保存する名前)。表に無い種別は ValueError。"""
     return entity_kind_ops(kind).params
 
 
-def entity_ai_params(kind: str, params: Dict[str, float]) -> Dict[str, float]:
-    """AI に見せる名前の値(`describe_document` の表の列と、述語 `param_eq` の名前)。保存した `params` と違うのは
-    長方形だけで、基準の角 `x`,`y` の代わりに中心 `cx`,`cy` を持つ(円・楕円と同じ表し方)。角は表に出さない。"""
+def entity_segment_count(kind: str, params: Dict[str, Any]) -> int:
+    """図形が持つ区間の数(`path` のほかは1)。図形の数で重さを見積もる所が、閉曲線を1つと数えて見誤らないために使う。"""
+    return len(params["segments"]) if kind == "path" else 1
+
+
+def normalized_params(kind: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """`params` の写し。数値は float に揃える(保存ファイルの JSON には整数が混ざる)。"""
+    if kind == "path":
+        return {
+            "segments": [
+                {"kind": seg["kind"], "params": normalized_params(seg["kind"], seg["params"])} for seg in params["segments"]
+            ]
+        }
+    return {key: float(value) for key, value in params.items()}
+
+
+def entity_ai_params(kind: str, params: Dict[str, Any]) -> Dict[str, float]:
+    """AI に見せる名前の値(`describe_document` の表の列と、述語 `param_eq` の名前)。保存した `params` と違うのは2つ:
+    長方形は基準の角 `x`,`y` の代わりに中心 `cx`,`cy` を持つ(円・楕円と同じ表し方。角は表に出さない)。
+    閉曲線は区間の値を並べず、区間の数と範囲だけを持つ(区間の値は `measure` が返す)。"""
+    if kind == "path":
+        u_min, u_max, v_min, v_max = kernel_sketch.entities_extent_2d(params["segments"])
+        return {"segments": len(params["segments"]), "x_min": u_min, "y_min": v_min, "x_max": u_max, "y_max": v_max}
     if kind != "rectangle":
         return params
     cx, cy = kernel_sketch.rectangle_center(params)
@@ -461,6 +528,8 @@ def entity_param_names(kind: str) -> Tuple[str, ...]:
 
 def entity_param_value(kind: str, params: Dict[str, float], name: str) -> Optional[float]:
     """述語 `param_eq` が読む値。保存した `params` のキーでも、AI に見せる名前でも引ける。その名前を持たなければ None。"""
+    if name not in entity_param_names(kind):
+        return None
     if name in params:
         return params[name]
     return entity_ai_params(kind, params).get(name)
@@ -478,10 +547,45 @@ def entity_point_pair(kind: str, point: str) -> Tuple[str, str]:
     for x_key, y_key in entity_point_keys(kind):
         if x_key == point:
             return (x_key, y_key)
+    if kind == "path":
+        raise ValueError(
+            f"path has no movable point (got {point!r}): select the whole entity "
+            "(閉曲線は1点だけ動かすと開くので、図形全体でしか動かせない)"
+        )
     raise ValueError(
         f"{kind} has no movable point {point!r} "
         f"(one of {[x for x, _ in entity_point_keys(kind)]})"
     )
+
+
+#: 閉曲線の区間で指せる点の名前。画面の `web/src/entityKinds.ts` の `PATH_SEGMENT_POINTS` と同じでなければならない。
+#: ベジエの制御点は入れない: 曲線の上に無く、画面にも描かないので、見えない点に吸い付く。
+PATH_SEGMENT_POINTS = {"line": ("x0", "x1"), "arc": ("cx",), "bezier": ("x0", "x1")}
+
+
+def entity_point_position(kind: str, params: Dict[str, Any], point: str) -> Tuple[float, float]:
+    """図形の点の座標 (u, v)。**指せる点**(測定・ロフト・回転の中心・吸着)を引く口で、その種別に無い名前は ValueError。
+
+    動かせる点(`entity_point_keys`)に加えて、閉曲線の区間の点を `"<区間の番号>.<区間の点の名前>"`(例: `"3.x0"`。番号は
+    `segments` の 0 始まりの添字、名前は `PATH_SEGMENT_POINTS`)で指せる。
+    """
+    if kind == "path":
+        index, dot, name = point.partition(".")
+        segments = params["segments"]
+        if not (dot and index.isascii() and index.isdigit() and int(index) < len(segments)):
+            raise ValueError(
+                f'path has no point {point!r} (write "<segment index>.<point>" like "0.x0"; '
+                f"segment index is 0 to {len(segments) - 1})"
+            )
+        seg = segments[int(index)]
+        if name not in PATH_SEGMENT_POINTS[seg["kind"]]:
+            raise ValueError(
+                f"path segment {index} is a {seg['kind']} and has no point {name!r} "
+                f"(must be one of {list(PATH_SEGMENT_POINTS[seg['kind']])})"
+            )
+        return entity_point_position(seg["kind"], seg["params"], name)
+    x_key, y_key = entity_point_pair(kind, point)
+    return (float(params[x_key]), float(params[y_key]))
 
 
 def get_entity(sketch: "Sketch", entity_id: EntityId) -> "Entity":
@@ -566,7 +670,7 @@ def plane_log_args(plane_ref: dict) -> dict:
 class Entity:
     """スケッチ上の1図形。
 
-    `params` は**その図形が自分で持つ数値**(float)。**拘束ソルバは持たない** —— 図形どうしの関係は解かず、
+    `params` は**その図形が自分で持つ数値**(float。`path` だけは区間の列)。**拘束ソルバは持たない** —— 図形どうしの関係は解かず、
     値を名前で共有することもない。写しを返すのは `entity_params()`。
 
     キーは図形ごとに固定する(スカラー1個ずつ平らに持つ):
@@ -578,19 +682,23 @@ class Entity:
         rectangle : x, y, width, height, angle           (度・反時計回り。基準の角 (x,y) まわり)
         arc       : cx, cy, radius, start_deg, end_deg   (度・反時計回り・X軸から。0度をまたいでよい)
         bezier    : x0, y0, cx1, cy1, cx2, cy2, x1, y1   (始点・制御点1・制御点2・終点)
+        path      : segments = [{"kind", "params"}, ...]  (閉曲線1本。区間は line・arc・bezier で、1周の順に並ぶ)
+
+    `path` の区間の始点・終点の向きは、1周をたどる向きとそろっていない(円弧は常に反時計回り)。`segments` の列は
+    `dict(entity.params)` の写しどうしが共有するので書き換えず、変えるときは新しい列を作る。
     """
 
     id: EntityId
     kind: str
-    params: Dict[str, float] = field(default_factory=dict)
+    params: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.kind not in ENTITY_KINDS:
             raise ValueError(
                 f"kind must be one of {list(ENTITY_KINDS)!r}, got {self.kind!r}"
             )
-        # 写しを持つ(渡した dict が操作ログの args でも共有しない)。保存ファイルの JSON の整数も float に揃える。
-        self.params = {key: float(value) for key, value in self.params.items()}
+        # 写しを持つ(渡した dict が操作ログの args でも共有しない)。
+        self.params = normalized_params(self.kind, self.params)
 
 
 @dataclass
@@ -888,9 +996,10 @@ def _add_entity(
 
 def require_valid_params(kind: str, params: Dict[str, float]) -> None:
     """図形の数値が使える値かを検査する。作る口(追加・複製・移動)はどれもここを通す(通さないと半径0やNaNが入る)。"""
-    for name, value in params.items():
-        if not math.isfinite(value):
-            raise ValueError(f"{kind}.{name} must be a finite number, got {value!r}")
+    if kind != "path":  # 閉曲線の数値は区間ごとに `_validate_path` がここを通す
+        for name, value in params.items():
+            if not math.isfinite(value):
+                raise ValueError(f"{kind}.{name} must be a finite number, got {value!r}")
     entity_kind_ops(kind).validate(params)
 
 

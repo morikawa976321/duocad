@@ -5,7 +5,7 @@
  * 顔ぶれはスケッチの図形の吸着と揃える: 点の段に頂点・中心・軸の端・スケッチの図形との交点、中点の段に直線の中点、
  * 線の段に線そのもの(`sketchGuides.ts`)。
  */
-import { entityHandles, entityMidpoints, entityVisualCorners, intersectionsBetween } from './entityKinds'
+import { entityHandles, entityMidpoints, entityVisualCorners, intersectionsBetween, type EntityParams } from './entityKinds'
 import type { SketchGuides } from './viewportTypes'
 
 /** 候補1つ。`entity` は強調して描く線(`SketchGuides.entities` の添字)。線を持たない頂点は null。 */
@@ -45,7 +45,7 @@ export function guideMidpointTargets(guides: SketchGuides): GuideMidpoint[] {
 /** 点の段の候補のうち、ボディの線とスケッチの図形の交点(ボディの線どうし・スケッチの図形どうしは見ない)。 */
 export function guideSketchCrossings(
   guides: SketchGuides,
-  sketchEntities: ReadonlyArray<{ kind: string; params: Record<string, number> }>,
+  sketchEntities: ReadonlyArray<{ kind: string; params: EntityParams }>,
 ): GuideTarget[] {
   return intersectionsBetween(guides.entities, sketchEntities).map(({ u, v, index }) => ({ u, v, entity: index }))
 }

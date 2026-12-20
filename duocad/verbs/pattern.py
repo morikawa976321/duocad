@@ -26,6 +26,7 @@ from ..sketch import (
     add_entities,
     circular_pattern_step,
     entity_kind_ops,
+    entity_segment_count,
     get_sketch,
     new_entity_id,
     point_2d,
@@ -58,11 +59,16 @@ Placement = Callable[[str, Dict[str, float]], List[Dict[str, float]]]
 MAX_PATTERN_COPIES = 2500
 
 
-def _check_copy_count(sources: int, copies_per_source: int) -> None:
+def _check_copy_count(doc: Document, sketch_id: str, entity_ids: Sequence[str], copies_per_source: int) -> None:
+    """閉曲線(`path`)は区間の数で数える(重さは辺の数で決まる)。"""
+    sources = sum(
+        entity_segment_count(entity.kind, entity.params)
+        for entity in _source_entities(get_sketch(doc, sketch_id), sketch_id, entity_ids)
+    )
     total = sources * copies_per_source
     if total > MAX_PATTERN_COPIES:
         raise ValueError(
-            f"反復で増える図形が多すぎる({sources}個 × {copies_per_source}複製 = {total} > {MAX_PATTERN_COPIES})。"
+            f"反復で増える図形が多すぎる({sources}個 × {copies_per_source}複製 = {total} > {MAX_PATTERN_COPIES}。閉曲線は区間の数で数える)。"
             "個数か反復する図形を減らす"
         )
 
@@ -172,7 +178,7 @@ def pattern_rectangular(
     if not math.isfinite(delta_x) or not math.isfinite(delta_y):
         raise ValueError(f"dx/dy must be finite numbers, got dx={dx!r}, dy={dy!r}")
     entity_ids = _require_entities(entities, VERB_PATTERN_RECTANGULAR)
-    _check_copy_count(len(entity_ids), nx_i * ny_i - 1)
+    _check_copy_count(doc, sketch_id, entity_ids, nx_i * ny_i - 1)
     return _bake(
         doc,
         VERB_PATTERN_RECTANGULAR,
@@ -229,7 +235,7 @@ def pattern_circular(
         raise ValueError(f"total_angle must satisfy 0 < angle <= 360, got {total_angle!r}")
     cx, cy = point_2d(center, "center")
     entity_ids = _require_entities(entities, VERB_PATTERN_CIRCULAR)
-    _check_copy_count(len(entity_ids), count_i - 1)
+    _check_copy_count(doc, sketch_id, entity_ids, count_i - 1)
 
     sketch = get_sketch(doc, sketch_id)
     step = circular_pattern_step(count_i, angle)

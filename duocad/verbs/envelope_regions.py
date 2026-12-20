@@ -5,7 +5,8 @@
 隙間とへこみを埋め、それより広いへこみには沿う(凸包ではない)。`offset` は正で外へ・負で内へ。
 幾何は OCCT の2Dオフセット(角は円弧)で取る(`kernel_sketch.envelope_faces`)。出力の辺は線分・円弧・円・閉じた楕円・3次ベジエ
 に正確に直せるものは正確に、直せないもの(楕円のオフセット・楕円弧など)は3次ベジエの列で近似する
-(誤差 `kernel_sketch.APPROXIMATION_TOLERANCE` 以下。`kernel_sketch.edge_entities`)。
+(誤差 `kernel_sketch.APPROXIMATION_TOLERANCE` 以下。`kernel_sketch.edge_entities`)。2辺以上の1周は、閉曲線の図形
+(`path`)1つにまとめる。穴のある結果は、外周と穴で別々の図形になる。
 
 - 結果の面がちょうど1枚のときだけ成功する。内側に穴を持つ1枚も単一とみなす。2枚以上は分裂
   として、何個に分かれたかを添えて ValueError。**必要な radius・offset の最小値は求めない**。
@@ -46,10 +47,17 @@ MAX_DISTANCE = 1e5
 
 
 def boundary_entities(doc: Document, sketch_id: str, piece: object) -> List[dict]:
-    """包んだ面1枚の境界のスケッチ図形。スケッチの楕円と一致する閉じた辺は、その楕円に戻す(R だけで d=0 の楕円など)。"""
+    """包んだ面1枚の境界のスケッチ図形。閉曲線1本(外周・穴)につき1つで、2辺以上なら閉曲線の図形(`path`)にする。
+    `approximated` は近似した区間の数。スケッチの楕円と一致する閉じた辺は、その楕円に戻す(R だけで d=0 の楕円など)。"""
     sketch = get_sketch(doc, sketch_id)
     ellipses = [dict(entity.params) for entity in sketch.entities if entity.kind == "ellipse"]
-    return kernel_sketch.face_boundary_entities(sketch.plane, piece, ellipses)
+    entities: List[dict] = []
+    for loop in kernel_sketch.face_boundary_loops(sketch.plane, piece, ellipses):
+        approximated = sum(1 for entity in loop if entity.get("approximated"))
+        plain = [{"kind": entity["kind"], "params": dict(entity["params"])} for entity in loop]
+        made = plain[0] if len(plain) == 1 else {"kind": "path", "params": {"segments": plain}}
+        entities.append({**made, "approximated": approximated})
+    return entities
 
 
 def envelope_pieces(
@@ -131,7 +139,7 @@ def envelope_regions(
             "offset": offset,
             "entities": [{"kind": e["kind"], "params": dict(e["params"])} for e in entities],
             "created": created,
-            "approximated": sum(1 for e in entities if e.get("approximated")),
+            "approximated": sum(e["approximated"] for e in entities),
         },
     )
 

@@ -1,7 +1,16 @@
 import * as THREE from 'three'
 
 import { type ViewResolution } from './adaptiveResolution'
-import { entityHandles, entityHasIndependentPoints, entityPoints, sketchIntersections } from './entityKinds'
+import {
+  entityHandles,
+  entityHasIndependentPoints,
+  entityHasMovablePoints,
+  entityPieces,
+  entityPoints,
+  joinPieces,
+  sketchIntersections,
+  type EntityParams,
+} from './entityKinds'
 import { planePoint } from './planeMath'
 import { createBatch, type SceneBatch } from './sceneBatch'
 import { buildSketchLine, createSketchLineMaterial, withLineDepthBias, type SketchFatLine } from './sketchLine'
@@ -68,7 +77,7 @@ export interface SketchLayer {
   redraw(resolution: ViewResolution): boolean
   setLineResolution(width: number, height: number): void
   applyRegionMaterials(hover: RegionHover): void
-  applySketchHoverMaterials(hover: SketchEntityHit | null, wholeEntity?: boolean): void
+  applySketchHoverMaterials(hover: SketchEntityHit | null, foldsPoint?: (kind: string) => boolean): void
   showGhosts(sketchId: string, entities: SketchDraw['entities'], resolution: ViewResolution, tone?: 'normal' | 'warn'): void
   clearGhost(): void
   rebuilds(): number
@@ -156,17 +165,21 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
 
   function buildEntityLine(
     frame: SketchDraw['frame'],
-    entity: { kind: string; params: Record<string, number> },
+    entity: { kind: string; params: EntityParams },
     material: SketchLineMaterial,
     resolution: ViewResolution,
   ): { object: SketchFatLine; geometry: THREE.BufferGeometry; points: Array<[number, number]> } | null {
     // 今の画面の粗さで折る(`resolutionTracker.applied()`)
-    const points = entityPoints(entity.kind, entity.params, resolution)
+    const pieces = entityPieces(entity.kind, entity.params, resolution)
+    const points = joinPieces(pieces)
     if (points.length < 2) return null
-    const worldPoints = points.map(([u, v]) => toWorld(frame, u, v))
+    const worldPieces = pieces.map((piece) => piece.map(([u, v]) => toWorld(frame, u, v)))
+    const worldPoints = joinPieces(worldPieces)
     const built = buildSketchLine(worldPoints, material)
     if (!built) return null
     built.object.userData.polylineWorld = worldPoints
+    // 矩形選択が区間ごとに見る(閉曲線は、区間が1本でもまるごと入れば全体を選ぶ)
+    built.object.userData.piecesWorld = worldPieces
     return { object: built.object, geometry: built.geometry, points }
   }
 
@@ -201,7 +214,9 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
     for (const line of scene.handleLines) line.userData.selected = pickedWhole.has(line.userData.entityId as string)
     for (const mesh of scene.handleMeshes) {
       const entityId = mesh.userData.entityId as string
-      mesh.userData.selected = pickedWhole.has(entityId) || pickedPoints.has(`${entityId}|${mesh.userData.point as string}`)
+      mesh.userData.selected =
+        (mesh.userData.followsWhole === true && pickedWhole.has(entityId)) ||
+        pickedPoints.has(`${entityId}|${mesh.userData.point as string}`)
     }
     scene.selectedPointKeys = pickedPoints
     if (!scene.editing) {
@@ -332,7 +347,7 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
           }
         }
         // 点の図形は折れ線を持たないので、視点合わせの範囲へ位置そのものを入れる
-        if (handle.kind === 'point') points.push([handle.params.cx, handle.params.cy])
+        if (handle.kind === 'point') points.push(...entityPoints(handle.kind, handle.params))
         if (!editing) {
           // 点は普段描かない(ホバー中・選択中だけ `replaceMark`)。点の図形だけは編集していないスケッチでも常に描く
           // (本人決定 2026-10-18。docs/DESIGN_DECISIONS.md)。
@@ -350,6 +365,8 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
         // (ピック可能な座標は変えない。`pickPointsAt` は mesh.visible を見ない)。
         // 点の図形は点の印のほかに描くものが無いので常に見せる。
         const showPointsAtRest = handle.kind === 'point' || entityHasIndependentPoints(handle.kind)
+        // 閉曲線を選んでも区間の点は出さない(出すと、動かせない点が動かせるように見える)
+        const followsWhole = entityHasMovablePoints(handle.kind)
         for (const point of entityHandles(handle.kind, handle.params)) {
           if (!Number.isFinite(point.u) || !Number.isFinite(point.v)) continue
           const world = toWorld(entry.frame, point.u, point.v)
@@ -359,7 +376,7 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
             new THREE.BufferAttribute(new Float32Array([world.x, world.y, world.z]), 3),
           )
           geometry.computeBoundingSphere()
-          const picked = selected || pickedPoints.has(`${handle.entityId}|${point.key}`)
+          const picked = (selected && followsWhole) || pickedPoints.has(`${handle.entityId}|${point.key}`)
           const mesh = new THREE.Points(
             geometry,
             sketchHandleMaterialFor(picked ? 'selected' : 'plain', false),
@@ -370,6 +387,7 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
           mesh.userData.point = point.key
           mesh.userData.selected = picked
           mesh.userData.showAtRest = showPointsAtRest
+          mesh.userData.followsWhole = followsWhole
           handleMeshes.push(batch.add(mesh, geometry))
         }
       }
@@ -431,13 +449,17 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
    * スケッチの線・点の材質を決める。選択とホバーの両方を見る唯一の場所。`handleLines`/`handleMeshes` を
    * 歩いて `.material` を差し替えるだけ。点は必ず辺の上に乗るので、点がホバーされているときは
    * 線を光らせない(`hoverSketchEntity.point === null` を線側の条件に入れて排他にする)。
-   * `wholeEntity` の間は点を指しても図形の線を光らせる(図形ごとに効くコマンドの起動中。線を持たない点の図形はその点のまま)。
+   * `foldsPoint` が真を返す図形は、点を指しても図形の線を光らせる(点のクリックが図形全体の選択になるとき。
+   * 線を持たない点の図形はその点のまま)。
    */
-  function applySketchHoverMaterials(hover: SketchEntityHit | null, wholeEntity = false): void {
-    const hasLine = (hit: SketchEntityHit): boolean =>
-      sketches.get(hit.sketchId)?.handleLines.some((line) => line.userData.entityId === hit.entityId) ?? false
+  function applySketchHoverMaterials(hover: SketchEntityHit | null, foldsPoint: (kind: string) => boolean = () => false): void {
+    const scene = hover === null ? undefined : sketches.get(hover.sketchId)
+    const kind = scene?.handles.find((item) => item.entityId === hover?.entityId)?.kind
+    const hasLine = scene?.handleLines.some((line) => line.userData.entityId === hover?.entityId) ?? false
     const hoverSketchEntity =
-      wholeEntity && hover !== null && hover.point !== null && hasLine(hover) ? { ...hover, point: null } : hover
+      hover !== null && hover.point !== null && kind !== undefined && hasLine && foldsPoint(kind)
+        ? { ...hover, point: null }
+        : hover
     for (const [sketchId, entry] of sketches) {
       for (const line of entry.handleLines) {
         const entityId = line.userData.entityId as string
@@ -493,7 +515,7 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
 
   function showSketchGhosts(
     sketchId: string,
-    entities: Array<{ kind: string; params: Record<string, number>; sketch_id?: string }>,
+    entities: Array<{ kind: string; params: EntityParams; sketch_id?: string }>,
     resolution: ViewResolution,
     tone: 'normal' | 'warn' = 'normal',
   ): void {
@@ -507,7 +529,8 @@ export function createSketchLayer(sketchRoot = new THREE.Group()): SketchLayer {
       const target = sketches.get(entity.sketch_id ?? sketchId)
       if (!target) continue
       if (entity.kind === 'point') {
-        const world = toWorld(target.frame, entity.params.cx, entity.params.cy)
+        const [[u, v]] = entityPoints(entity.kind, entity.params)
+        const world = toWorld(target.frame, u, v)
         pointPositions.push(world.x, world.y, world.z)
         continue
       }

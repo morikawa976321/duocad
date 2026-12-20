@@ -9,21 +9,22 @@ import assert from 'node:assert/strict'
 
 import './ts_resolve_hook.mjs'
 
-const { foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN } = await import('../web/src/commands/grain.ts')
+const { boxTakes, foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN } = await import('../web/src/commands/grain.ts')
 const { pickedLabel, pickedRefOf } = await import('../web/src/commands/command.ts')
 const features = await import('../web/src/commands/features.ts')
 const sketch = await import('../web/src/commands/sketch.ts')
+const { MEASURE } = await import('../web/src/commands/measure.ts')
 
-const BODY = { body: true, entity: false }
-const ENTITY = { body: false, entity: true }
-const noPoints = () => false
+const BODY = { body: true, entity: false, path: true }
+const ENTITY = { body: false, entity: true, path: true }
+const noPoints = () => 'line'
 
 // ============================================================== コマンド定義から粒度を読む
 assert.deepEqual(grainOf(null), NO_GRAIN, '無起動は畳まない')
 for (const command of [features.MOVE_BODY, features.MIRROR_BODY, features.SPLIT_BODY, features.BOOLEAN_BODY]) {
   assert.equal(grainOf(command).body, true, `${command.id} はボディ単位で選ぶ`)
 }
-assert.deepEqual(grainOf(features.DELETE_SELECTION), { body: true, entity: true }, '削除はボディも図形も丸ごと')
+assert.deepEqual(grainOf(features.DELETE_SELECTION), { body: true, entity: true, path: true }, '削除はボディも図形も丸ごと')
 assert.equal(grainOf(features.PATTERN_RECTANGULAR).entity, true, '反復の `entities` は図形単位')
 assert.equal(grainOf(sketch.MIRROR_SKETCH_ENTITIES).entity, true, 'スケッチの鏡映は図形単位')
 assert.deepEqual(grainOf(sketch.MOVE_SKETCH_ENTITIES), NO_GRAIN, 'スケッチの移動は点だけを動かせるので点のまま')
@@ -49,10 +50,26 @@ assert.deepEqual(foldRef(endpoint, ENTITY, noPoints), wholeLine, '線の端点�
 assert.equal(foldRef(endpoint, BODY, noPoints), endpoint, 'ボディ単位は図形の点を畳まない')
 const lonePoint = { sketch: 's', entity: 'p', point: 'cx' }
 assert.equal(
-  foldRef(lonePoint, ENTITY, (sketchId, entityId) => sketchId === 's' && entityId === 'p'),
+  foldRef(lonePoint, ENTITY, (sketchId, entityId) => (sketchId === 's' && entityId === 'p' ? 'point' : undefined)),
   lonePoint,
   '点の図形の点は畳まない(コアが `point` 無しを cx へ書き直すので、畳むと鍵が食い違う)',
 )
+
+// ============================================================== 閉曲線の点は、点の位置を読むコマンドの間だけ点のまま
+const MEASURING = { body: false, entity: false, path: false }
+const isPath = () => 'path'
+const joint = { sketch: 's', entity: 'loop', point: '3.x0' }
+const wholeLoop = { sketch: 's', entity: 'loop', point: null }
+assert.deepEqual(grainOf(MEASURE), MEASURING, '測定は閉曲線の点を測れる')
+assert.deepEqual(foldRef(joint, NO_GRAIN, isPath), wholeLoop, '何も起動していなければ、端点の近くを押しても閉曲線全体')
+assert.deepEqual(foldRef(joint, grainOf(sketch.MOVE_SKETCH_ENTITIES), isPath), wholeLoop, '閉曲線の点は動かせないので、移動でも全体')
+assert.equal(foldRef(joint, MEASURING, isPath), joint, '測定の間は点のまま')
+assert.equal(foldRef(endpoint, NO_GRAIN, noPoints), endpoint, '線の端点は畳まない(点だけを動かせる)')
+assert.equal(boxTakes(wholeLoop, NO_GRAIN, isPath), true, '区間がまるごと入った閉曲線は矩形で選べる')
+assert.equal(boxTakes(joint, NO_GRAIN, isPath), false, '端が1つ入っただけの閉曲線は矩形で選ばない')
+assert.equal(boxTakes(joint, ENTITY, isPath), false, '図形単位のコマンドの間も同じ')
+assert.equal(boxTakes(joint, MEASURING, isPath), true, '測定の間は囲んだ点を選べる')
+assert.equal(boxTakes(endpoint, ENTITY, noPoints), true, '線は端だけ囲んでも今までどおり')
 
 // ============================================================== 並びを畳む
 assert.deepEqual(
@@ -71,7 +88,7 @@ assert.deepEqual(hoverGrainOf(BODY, null), BODY, '選択を待つ間はボディ
 assert.deepEqual(hoverGrainOf(BODY, 'face'), NO_GRAIN, '鏡映面・切る平面の面1枚を待つ間は面1枚')
 assert.deepEqual(hoverGrainOf(BODY, 'edge'), BODY, '回転軸の辺を待つ間も、面を押せばボディが入る')
 assert.deepEqual(hoverGrainOf(NO_GRAIN, 'body'), BODY, 'ボディのピックはボディ全体')
-assert.deepEqual(hoverGrainOf(ENTITY, 'sketchPoint'), NO_GRAIN, '回転中心の点を待つ間は点')
+assert.deepEqual(hoverGrainOf(ENTITY, 'sketchPoint'), MEASURING, '回転中心の点を待つ間は、閉曲線の点も点')
 assert.deepEqual(hoverGrainOf(NO_GRAIN, 'sketchEntity'), ENTITY, '軸・平面に線を待つ間は線まるごと')
 
 // ============================================================== ボディを直接ピックする

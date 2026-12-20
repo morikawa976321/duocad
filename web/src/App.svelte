@@ -36,7 +36,7 @@
     type SelectableKind,
   } from './commands/command'
   import { categoryOf } from './commands/category'
-  import { foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN, type SelectionGrain } from './commands/grain'
+  import { boxTakes, foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN, type SelectionGrain } from './commands/grain'
   import {
     MOVE_BODY,
     SKETCH_FEATURE_COMMANDS,
@@ -1699,21 +1699,21 @@
     return pickedRef(bodyId, faceIndex)
   }
 
-  /** スケッチの図形の参照を、起動中のコマンドの粒度へ畳む(図形ごとに効くコマンドの間は点を落とす)。 */
+  /** スケッチの図形の参照を、起動中のコマンドの粒度へ畳む(図形ごとに効くコマンドの間と、閉曲線は点を落とす)。 */
   function sketchClickRef(sketchId: string, entityId: string, point: string | null): SelectionRef {
-    return foldRef(sketchEntityRef(sketchId, entityId, point), wantedGrain, isPointEntity)
+    return foldRef(sketchEntityRef(sketchId, entityId, point), wantedGrain, entityKindOf)
   }
 
-  function isPointEntity(sketchId: string, entityId: string): boolean {
+  function entityKindOf(sketchId: string, entityId: string): string | undefined {
     const sketch = sketches.find((item) => item.sketch_id === sketchId)
-    return sketch?.entities.find((item) => item.entity_id === entityId)?.kind === 'point'
+    return sketch?.entities.find((item) => item.entity_id === entityId)?.kind
   }
 
   /** 矩形選択のまとまりを粒度へ畳み、同じ持ち主に畳まれたまとまりを1つにする(同じボディの面と辺を囲んでも1つ)。 */
   function foldUnits(units: SelectionRef[][]): SelectionRef[][] {
     const seen = new Set<string>()
     return units
-      .map((unit) => foldRefs(unit, wantedGrain, isPointEntity))
+      .map((unit) => foldRefs(unit, wantedGrain, entityKindOf))
       .filter((unit) => {
         const key = unit.map(refKey).join('|')
         if (seen.has(key)) return false
@@ -1752,7 +1752,10 @@
       ...chainUnits.values(),
       ...event.vertices.map((item) => [vertexRef(item.bodyId, item.vertexIndex)]),
       ...event.regions.map((item) => [regionRef(item.sketchId, item.index)]),
-      ...event.sketchEntities.map((item) => [sketchEntityRef(item.sketchId, item.entityId, item.point)]),
+      ...event.sketchEntities
+        .map((item) => sketchEntityRef(item.sketchId, item.entityId, item.point))
+        .filter((ref) => boxTakes(ref, wantedGrain, entityKindOf))
+        .map((ref) => [ref]),
     ])
     const picked = units.flat()
     const current = currentItems()
@@ -1789,7 +1792,7 @@
    */
   function foldSelection(grain: SelectionGrain): void {
     const current = currentItems()
-    const folded = foldRefs(current, grain, isPointEntity)
+    const folded = foldRefs(current, grain, entityKindOf)
     if (folded.length === current.length && folded.every((ref, index) => sameRef(ref, current[index]))) return
     presetSelection(folded)
   }

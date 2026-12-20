@@ -378,7 +378,7 @@ PREDICATE_HELP = (
     '{"op": "on_boundary_of_face", "face": 面の番号}(その面1枚の縁の辺すべて。穴の縁も含む) / '
     '{"op": "on_outer_boundary_of_face", "face": 面の番号}(その面の外周の辺だけ。穴の縁は含まない。どちらも body が要る)。'
     "同じ平面に面が何枚もあることがあるので、平面に乗る辺を漏れなく選ぶときは within を使う。"
-    '図形の条件: {"op": "kind_is", "value": "point"|"line"|"circle"|"ellipse"|"rectangle"|"arc"|"bezier"} / '
+    '図形の条件: {"op": "kind_is", "value": "point"|"line"|"circle"|"ellipse"|"rectangle"|"arc"|"bezier"|"path"} / '
     '{"op": "param_eq", "name": "diameter" や "cx" など表の列名, "value": 数}(差が 1e-6 以下なら等しい。長方形の位置は中心 cx,cy)。'
     "refs とは同時に渡せない"
 )
@@ -395,6 +395,8 @@ COMMANDS: tuple[Command, ...] = (
             "種類ごとの表 entities.<種類> = {cols, rows} で取る。"
             "rows の1行が図形1つ(先頭が entity_id、続く値は cols の順。値の無い所は null)。"
             "長方形の位置は中心 cx,cy(円・楕円と同じ。基準の角は表に無く、cx,cy,width,height,angle から計算できる)。"
+            "path は線分・円弧・ベジエが1周つながった閉曲線1つ(envelope_regions が作る)で、表には区間の数 segments と範囲だけが載る"
+            "(区間の値は、その図形を選んで measure)。"
             "set_visible や describe_shape、pattern_* を呼ぶ前に、どのボディ・スケッチ・図形が"
             "存在するかを知るために使う。"
             "document_open が false なら人が文書を開いていない(トップ画面)ので、"
@@ -595,7 +597,7 @@ COMMANDS: tuple[Command, ...] = (
                 'ボディ丸ごとは {"body": body_id, "kind": "body"}、'
                 'スケッチの領域は {"sketch": sketch_id, "index": 番号}(番号は1始まり)、'
                 'スケッチの図形は {"sketch": sketch_id, "entity": entity_id, "point": null}'
-                "(point に x0 などの点の名前を入れるとその点だけ)、"
+                "(point に x0 などの点の名前を入れるとその点だけ。閉曲線 path の点は 0.x0 のように区間の番号を付ける)、"
                 '原点の7パーツは {"datum": "origin"|"X"|"Y"|"Z"|"XY"|"XZ"|"YZ"}(測定・スケッチを貼る平面に使える)。'
                 "同じボディ・スケッチのものはまとめて書ける: "
                 '{"body": body_id, "faces"|"edges"|"vertices": [番号, ...]}、'
@@ -1012,7 +1014,7 @@ COMMANDS: tuple[Command, ...] = (
                 "start_point",
                 "object",
                 "最初の断面の前を収束させる点(尖らせる)。スケッチの図形の点 "
-                '{"sketch": sketch_id, "entity": entity_id, "point": "x0"}(点の図形 cx、線分の端点 x0 / x1、円・楕円・円弧の中心 cx など)'
+                '{"sketch": sketch_id, "entity": entity_id, "point": "x0"}(点の図形 cx、線分の端点 x0 / x1、円・楕円・円弧の中心 cx、閉曲線 path は区間の番号を付けて 0.x0 など)'
                 '、または原点 {"datum": "origin"}',
                 required=False,
             ),
@@ -1237,7 +1239,7 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "スケッチの図形の位置・向きを直すときに呼ぶ。選択のスケッチの点"
             "(線の端点・円/弧の中心・長方形の基準の角・ベジエの制御点)または辺"
-            "(図形1つ全体)を、mode='translate'(既定)なら dx, dy だけ動かし、"
+            "(図形1つ全体。閉曲線 path は全体だけ)を、mode='translate'(既定)なら dx, dy だけ動かし、"
             "mode='rotate' ならスケッチ平面の法線まわりに angle 度だけ回す。"
             "copy=true なら元を残して複製する。対象は選択から取る(引数では受けない)。"
             "**半径・幅高さのような寸法は動かせない**(位置と向きだけ)。"
@@ -1286,7 +1288,7 @@ COMMANDS: tuple[Command, ...] = (
                 "object",
                 "回転中心を既存の点で指す "
                 '{"sketch": sketch_id, "entity": entity_id, "point": "x0"}。'
-                "point を省くとその図形の最初の点(線は始点・円/弧は中心・長方形は基準の角)。"
+                "point を省くとその図形の最初の点(線は始点・円/弧は中心・長方形は基準の角。閉曲線 path は省けず、0.x0 の形で書く)。"
                 '原点 {"datum": "origin"} も指せる(スケッチ平面へ垂直に落とした点が中心)。'
                 "center とは同時に渡せない",
                 required=False,
@@ -1480,9 +1482,10 @@ COMMANDS: tuple[Command, ...] = (
         category="sketch",
         description=(
             "選択の複数の領域を、へこみに沿って包む**単一の閉じた領域線**を、同じスケッチへ足すときに呼ぶ。"
-            "元の領域の線は残る。結果の線は線分・円弧・円・楕円・3次ベジエ。楕円やベジエを含む領域を丸め・オフセットした"
+            "元の領域の線は残る。結果は閉曲線1本につき図形1つ(線分・円弧・3次ベジエが1周つながった path。円・楕円になるときはその図形)で、"
+            "穴は外周と別の図形。楕円やベジエを含む領域を丸め・オフセットした"
             "曲線のように正確な図形に直せない辺は、誤差 0.001 mm 以下の3次ベジエの列で近似する(応答の approximated が"
-            "近似した図形の数)。結果が1つの領域にならない(何個かに分かれる・"
+            "近似した区間の数)。結果が1つの領域にならない(何個かに分かれる・"
             "オフセットで消える)と失敗して何も変わらない。対象は選択から取る(引数では受けない)。"
             "選択が複数のスケッチにまたがるのも失敗する。"
         ),

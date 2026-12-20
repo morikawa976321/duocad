@@ -10,7 +10,7 @@
 import { DATUM_AXIS_DIRECTIONS, datumKind, pickedRefOf, refsOfKind } from './commands/command'
 import { MOVE_BODY } from './commands/features'
 import { MOVE_SKETCH_ENTITIES } from './commands/sketch'
-import { entityHandles, type GhostSource } from './entityKinds'
+import { entityHandles, entityHasMovablePoints, type GhostSource } from './entityKinds'
 import type { DatumName, EdgesPayload, Point2, SelectionState, SketchEntity, SketchState, VerticesPayload } from './session'
 import type { BodyGhostRotation } from './viewportTypes'
 
@@ -171,6 +171,8 @@ function pickedSketchPoint(ctx: GhostContext, value: unknown): Point2 | null {
   const sketch = ctx.sketches.find((item) => item.sketch_id === ref.sketch)
   const entity = sketch?.entities.find((item) => item.entity_id === ref.entity)
   if (!entity) return null
+  // 閉曲線には「最初の点」が無く、コアも断る
+  if ((ref.point === null || ref.point === undefined) && !entityHasMovablePoints(entity.kind)) return null
   const handles = entityHandles(entity.kind, entity.params)
   const handle =
     ref.point === null || ref.point === undefined ? handles[0] : handles.find((item) => item.key === ref.point)

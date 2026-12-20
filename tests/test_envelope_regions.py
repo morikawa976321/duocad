@@ -51,6 +51,15 @@ def _created_entities(session: Session, sketch_id: str, created: list) -> list:
     ]
 
 
+def _curves(entities: list) -> list:
+    """図形の並びを、閉曲線(`path`)は区間へほどいて並べる(区間は図形と同じ `{"kind", "params"}`)。"""
+    return [curve for entity in entities for curve in entity["params"].get("segments", [entity])]
+
+
+def _created_curves(session: Session, sketch_id: str, created: list) -> list:
+    return _curves(_created_entities(session, sketch_id, created))
+
+
 def _area_of_created(session: Session, sketch_id: str, created: list) -> float:
     """足した図形だけでスケッチ領域を数え直し、**ちょうど1領域**であることを確かめて面積を返す。"""
     found = kernel_sketch.sketch_regions(PLANE, _created_entities(session, sketch_id, created))
@@ -94,7 +103,7 @@ def test_output_edges_are_lines_and_arcs_only(session: Session) -> None:
     sketch_id = _sketch_with_rects(session, [(0, 0, 10, 10), (12, 3, 10, 10)])
     applied = _envelope(session, sketch_id, 2.0, 1.5)
 
-    kinds = {entity["kind"] for entity in _created_entities(session, sketch_id, applied["created"])}
+    kinds = {curve["kind"] for curve in _created_curves(session, sketch_id, applied["created"])}
     assert kinds <= {"line", "arc", "circle"} and "arc" in kinds
 
 
@@ -249,7 +258,7 @@ def test_ellipse_offset_is_approximated_by_beziers_within_the_tolerance(session:
     平行曲線を断っている(以前の挙動)か、近似の誤差が上限を超えている。"""
     sketch_id = _ellipse_sketch(session)
     applied = _envelope(session, sketch_id, 0.0, offset)
-    created = _created_entities(session, sketch_id, applied["created"])
+    created = _created_curves(session, sketch_id, applied["created"])
     assert {entity["kind"] for entity in created} == {"bezier"}
     assert applied["approximated"] == len(created)
     worst = max(
@@ -265,7 +274,7 @@ def test_approximated_beziers_join_with_continuous_tangents(session: Session) ->
     """近似したベジエは隣と同じ点でつながり、つなぎ目の接線の向きがそろう。落ちたら押し出した側面に折れ目ができる。"""
     sketch_id = _ellipse_sketch(session)
     applied = _envelope(session, sketch_id, 0.0, 2.0)
-    created = _created_entities(session, sketch_id, applied["created"])
+    created = _created_curves(session, sketch_id, applied["created"])
     ends = {}
     for entity in created:
         p = entity["params"]
@@ -307,7 +316,7 @@ def test_half_ellipse_offset_approximates_the_elliptic_arc_and_keeps_the_steiner
     session.add_line(sketch_id, [-15.0, 0.0], [15.0, 0.0])
     offset = 1.0
     applied = _envelope(session, sketch_id, 0.0, offset, regions=[1])
-    created = _created_entities(session, sketch_id, applied["created"])
+    created = _created_curves(session, sketch_id, applied["created"])
     assert applied["approximated"] > 0
     assert {entity["kind"] for entity in created} <= {"bezier", "line", "arc"}
     a, b = width / 2.0, height / 2.0
@@ -350,9 +359,9 @@ def test_preview_shows_split_pieces_without_failing_or_touching_the_document(ses
     assert split["sketch_id"] == sketch_id and split["pieces"] == 2
     joined = _preview(session, sketch_id, 3.0, 0.0)["sketch_ghost"]
     assert joined["pieces"] == 1
-    assert {entity["kind"] for entity in joined["entities"]} <= {"line", "arc", "circle"}
-    assert [entity["kind"] for entity in split["entities"]] == ["line"] * 8, "2枚の長方形の辺がそのまま全部出る"
-    assert "arc" in {entity["kind"] for entity in joined["entities"]}
+    assert [entity["kind"] for entity in split["entities"]] == ["path"] * 2, "分裂した2枚が1枚ずつの閉曲線で出る"
+    assert [curve["kind"] for curve in _curves(split["entities"])] == ["line"] * 8, "2枚の長方形の辺がそのまま全部出る"
+    assert {curve["kind"] for curve in _curves(joined["entities"])} == {"line", "arc"}
     assert _preview(session, sketch_id, 0.0, -30.0)["sketch_ghost"] == {"sketch_id": sketch_id, "entities": [], "pieces": 0}
     assert _snapshot(session, sketch_id) == before
 
@@ -407,7 +416,7 @@ def _circles_and_rectangles(session: Session, shift: float = 0.0) -> str:
 def _enveloped_area(session: Session, radius: float, offset: float, shift: float = 0.0) -> float:
     sketch_id = _circles_and_rectangles(session, shift)
     applied = _envelope(session, sketch_id, radius, offset, regions=[2, 4])
-    kinds = {entity["kind"] for entity in _created_entities(session, sketch_id, applied["created"])}
+    kinds = {curve["kind"] for curve in _created_curves(session, sketch_id, applied["created"])}
     assert kinds <= {"line", "arc", "circle"}
     return _area_of_created(session, sketch_id, applied["created"])
 
@@ -609,7 +618,7 @@ def test_three_ellipse_rings_enveloped_leave_no_entity_shorter_than_the_toleranc
         session.add_ellipse(sketch_id, [cx, cy], inner[0], inner[1], 0.0)
         session.add_ellipse(sketch_id, [cx, cy], outer[0], outer[1], 0.0)
     applied = _envelope(session, sketch_id, radius, offset)
-    created = _created_entities(session, sketch_id, applied["created"])
+    created = _created_curves(session, sketch_id, applied["created"])
     assert min(_entity_length(entity) for entity in created) >= kernel_sketch.APPROXIMATION_TOLERANCE
     assert _area_of_created(session, sketch_id, applied["created"]) > 0.0
 

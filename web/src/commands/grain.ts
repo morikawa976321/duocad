@@ -14,9 +14,14 @@ export interface SelectionGrain {
   body: boolean
   /** スケッチの点を図形の参照へ畳む(`entities` 引数か、選択引数の `wholeEntities`)。 */
   entity: boolean
+  /**
+   * 閉曲線の点だけを図形の参照へ畳む。閉曲線の点は動かせず、選んで使うのは点の位置を読むコマンド(選択引数の
+   * `readsPoints`)だけなので、その起動中のほかは常に畳む。
+   */
+  path: boolean
 }
 
-export const NO_GRAIN: SelectionGrain = { body: false, entity: false }
+export const NO_GRAIN: SelectionGrain = { body: false, entity: false, path: true }
 
 export function grainOf(command: CommandDef | null): SelectionGrain {
   const args = command?.args ?? []
@@ -25,6 +30,7 @@ export function grainOf(command: CommandDef | null): SelectionGrain {
     entity: args.some(
       (spec) => spec.kind === 'entities' || (spec.kind === 'selection' && spec.wholeEntities === true),
     ),
+    path: !args.some((spec) => spec.kind === 'selection' && spec.readsPoints === true),
   }
 }
 
@@ -36,37 +42,48 @@ export function hoverGrainOf(grain: SelectionGrain, pick: PickTarget | null): Se
   return {
     body: pick === 'body' || (grain.body && pick !== 'face'),
     entity: pick === 'sketchEntity' || (grain.entity && pick !== 'sketchPoint'),
+    path: grain.path && pick !== 'sketchPoint',
   }
 }
 
-/** その図形が点の図形か(`kind: 'point'`)。呼び出し側が配信されたスケッチから引く。 */
-export type IsPointEntity = (sketchId: string, entityId: string) => boolean
+/** その図形の種別(見つからなければ undefined)。呼び出し側が配信されたスケッチから引く。 */
+export type EntityKindOf = (sketchId: string, entityId: string) => string | undefined
 
 /**
  * 参照を粒度の持ち主へ畳む。点の図形の点は畳まない: 図形そのものが点で、コアは `point` の無い参照を
  * `point: 'cx'` へ書き直す(`selection._as_point_of_point_entity`)ので、畳むと画面の鍵とコアの鍵が食い違う。
  */
-export function foldRef(ref: SelectionRef, grain: SelectionGrain, isPointEntity: IsPointEntity): SelectionRef {
+export function foldRef(ref: SelectionRef, grain: SelectionGrain, kindOf: EntityKindOf): SelectionRef {
   const kind = refKind(ref)
   if (grain.body && (kind === 'face' || kind === 'edge' || kind === 'vertex')) return bodyRef((ref as ShapeRef).body)
-  if (grain.entity && kind === 'sketch_entity') {
+  if ((grain.entity || grain.path) && kind === 'sketch_entity') {
     const item = ref as SketchEntityRef
-    const point = item.point ?? null
-    if (point !== null && !isPointEntity(item.sketch, item.entity)) return sketchEntityRef(item.sketch, item.entity, null)
+    if ((item.point ?? null) === null) return ref
+    const entityKind = kindOf(item.sketch, item.entity)
+    const folds = entityKind === 'path' || (grain.entity && entityKind !== 'point')
+    if (folds) return sketchEntityRef(item.sketch, item.entity, null)
   }
   return ref
+}
+
+/**
+ * 矩形に入ったスケッチの図形を選択に入れるか。閉曲線は区間が1本でもまるごと入れば図形全体の参照で来るので、点を図形へ
+ * 畳む間は点だけの当たりを捨てる(畳むと、端が1つ入っただけで閉曲線全体が選ばれる)。
+ */
+export function boxTakes(ref: SketchEntityRef, grain: SelectionGrain, kindOf: EntityKindOf): boolean {
+  return ref.point === null || kindOf(ref.sketch, ref.entity) !== 'path' || !(grain.path || grain.entity)
 }
 
 /** 並びを畳み、同じ持ち主を1つにする(最初に現れた順。コアの `require_bodies` と同じ)。 */
 export function foldRefs(
   refs: readonly SelectionRef[],
   grain: SelectionGrain,
-  isPointEntity: IsPointEntity,
+  kindOf: EntityKindOf,
 ): SelectionRef[] {
   const seen = new Set<string>()
   const folded: SelectionRef[] = []
   for (const ref of refs) {
-    const next = foldRef(ref, grain, isPointEntity)
+    const next = foldRef(ref, grain, kindOf)
     const key = refKey(next)
     if (seen.has(key)) continue
     seen.add(key)

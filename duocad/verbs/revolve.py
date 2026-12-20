@@ -28,7 +28,7 @@ from ..entry import entry
 from ..oplog import Operation, register_verb
 from ..region import RegionRef
 from ..sketch import get_entity, get_sketch
-from ._common import editable_sketch
+from ._common import editable_sketch, require_line_axis
 from .extrude import (
     MODES,
     Build,
@@ -125,8 +125,7 @@ def _axis_in_sketch(doc: Document, sketch_id: str, axis: Any) -> tuple:
             f"revolve axis must be a line of the regions' sketch {sketch_id!r}, got sketch {axis['sketch']!r}"
         )
     entity = get_entity(get_sketch(doc, sketch_id), axis["entity"])
-    if entity.kind != "line":
-        raise ValueError(f"revolve axis must reference a line entity, got kind={entity.kind!r}")
+    require_line_axis(entity, "revolve axis")
     values = dict(entity.params)
     ax, ay = float(values["x0"]), float(values["y0"])
     bx, by = float(values["x1"]), float(values["y1"])

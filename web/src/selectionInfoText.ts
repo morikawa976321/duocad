@@ -4,7 +4,7 @@
  */
 import { datumLabel } from './commands/command'
 import { fixed3 } from './measureText'
-import type { EntityKind } from './entityKinds'
+import { isPathParams, type EntityKind, type EntityParams, type NumericParams, type PathParams } from './entityKinds'
 import type { MeasureItem } from './session'
 
 export interface InfoRow {
@@ -39,6 +39,7 @@ const ENTITY_NAMES: Record<EntityKind, string> = {
   rectangle: '長方形',
   arc: '円弧',
   bezier: 'ベジェ曲線',
+  path: '閉曲線',
 }
 
 /** 点の名前(`sketch.py` の `EntityKindOps.points` の x キー)。 */
@@ -49,6 +50,12 @@ const POINT_NAMES: Record<string, string> = {
   x: '基準の角',
   cx1: '制御点1',
   cx2: '制御点2',
+}
+
+/** 閉曲線の区間の点は `"<区間の番号>.<点の名前>"`。番号は参照のまま出す(AI が読む `segments` の添字と同じ)。 */
+function pointName(point: string): string {
+  const [index, name] = point.split('.')
+  return name === undefined ? (POINT_NAMES[point] ?? point) : `区間 ${index} の${POINT_NAMES[name] ?? name}`
 }
 
 function xyz(values: number[]): string {
@@ -86,10 +93,12 @@ export function selectionInfoTitle(item: MeasureItem, names: InfoNames): string 
     case 'region':
       return `領域 · ${names.sketch(item.sketch)} #${item.index}`
     case 'sketch_entity': {
-      const shape = `${ENTITY_NAMES[item.entity_kind] ?? item.entity_kind} ${names.entity(item.sketch, item.entity)}`
+      const name = ENTITY_NAMES[item.entity_kind] ?? item.entity_kind
+      const count = isPathParams(item.params) ? `(${item.params.segments.length}本)` : ''
+      const shape = `${name}${count} ${names.entity(item.sketch, item.entity)}`
       // 点の図形はそれ自体が点(選択は `point: 'cx'` で来る。「点の中心」とは書かない)
       if (item.point === null || item.entity_kind === 'point') return `${shape} · ${names.sketch(item.sketch)}`
-      return `点 · ${names.sketch(item.sketch)} / ${shape}の${POINT_NAMES[item.point] ?? item.point}`
+      return `点 · ${names.sketch(item.sketch)} / ${shape}の${pointName(item.point)}`
     }
     case 'datum':
       return `原点 · ${datumLabel(item.datum)}`
@@ -145,7 +154,16 @@ export function selectionInfoRows(item: MeasureItem): InfoRow[] {
   }
 }
 
-function entityRows(kind: EntityKind, p: Record<string, number>, length: number | undefined): InfoRow[] {
+/** 閉曲線の区間を種別ごとに数えた1行。 */
+function pathRows({ segments }: PathParams): InfoRow[] {
+  const kinds = [...new Set(segments.map((segment) => segment.kind))]
+  const counts = kinds.map((kind) => `${ENTITY_NAMES[kind]} ${segments.filter((segment) => segment.kind === kind).length}本`)
+  return [{ label: '区間', value: counts.join('・') }]
+}
+
+function entityRows(kind: EntityKind, params: EntityParams, length: number | undefined): InfoRow[] {
+  if (isPathParams(params)) return pathRows(params)
+  const p: NumericParams = params
   switch (kind) {
     case 'point':
       return [{ label: '座標', value: uv(p.cx, p.cy) }]
@@ -187,5 +205,7 @@ function entityRows(kind: EntityKind, p: Record<string, number>, length: number 
         { label: '始点', value: uv(p.x0, p.y0) },
         { label: '終点', value: uv(p.x1, p.y1) },
       ]
+    case 'path':
+      return []
   }
 }

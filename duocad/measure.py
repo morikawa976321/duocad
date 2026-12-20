@@ -323,8 +323,7 @@ def _measure_item(session: Any, ref: dict, kind: str) -> tuple[dict, Union[Measu
             "point": ref.get("point"),
         }
         if ref.get("point") is not None:
-            x_key, y_key = sketch.entity_point_pair(target.kind, str(ref["point"]))
-            item["position"] = [resolved[x_key], resolved[y_key]]
+            item["position"] = list(sketch.entity_point_position(target.kind, resolved, str(ref["point"])))
             world = _to_world(frame, item["position"])
             item["world"] = list(world)
             return item, Point(point=world)
@@ -334,7 +333,7 @@ def _measure_item(session: Any, ref: dict, kind: str) -> tuple[dict, Union[Measu
         if target.kind != "line":
             return item, (
                 f"スケッチの図形まるごとで測れるのは線分だけ(選んだのは {target.kind})。"
-                "中心や端点は点として指せる"
+                + ('閉曲線の区間の点は "0.x0" のように、区間の番号と点の名前で指せる' if target.kind == "path" else "中心や端点は点として指せる")
             )
         item["length"] = math.hypot(resolved["x1"] - resolved["x0"], resolved["y1"] - resolved["y0"])
         start = _to_world(frame, (resolved["x0"], resolved["y0"]))

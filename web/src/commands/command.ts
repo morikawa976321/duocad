@@ -223,6 +223,8 @@ export interface SelectionArgSpec extends ArgSpecCommon {
    * 起動中は点のクリックを図形の参照へ畳んで選ぶ(`grain.ts`)。`move_sketch_entities` は点だけを動かすので付けない。
    */
   wholeEntities?: true
+  /** スケッチの点の位置を読む引数(測定)。起動中は閉曲線の区間の点も、図形へ畳まずに点のまま選ぶ(`grain.ts`)。 */
+  readsPoints?: true
   min: number
   max: number | null
 }

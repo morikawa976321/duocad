@@ -463,32 +463,47 @@ _MAX_APPROXIMATION_SEGMENTS = 512
 _APPROXIMATION_SAMPLES = 15
 
 
+#: 閉曲線(`path`)の区間にできる図形の種別。
+PATH_SEGMENT_KINDS = ("line", "arc", "bezier")
+
+
 def face_boundary_entities(plane: dict, face: Any, ellipses: Sequence[dict] = ()) -> List[dict]:
-    """面の境界(外周と穴)を、スケッチ図形 `{"kind", "params"}` の並びにする(辺ごとの直し方は `edge_entities`)。
+    """面の境界(外周と穴)を、スケッチ図形 `{"kind", "params"}` の並びにする(`face_boundary_loops` を平らに並べたもの)。"""
+    return [entity for loop in face_boundary_loops(plane, face, ellipses) for entity in loop]
+
+
+def face_boundary_loops(plane: dict, face: Any, ellipses: Sequence[dict] = ()) -> List[List[dict]]:
+    """面の境界(外周と穴)を、閉曲線1本ごとのスケッチ図形の並びにする(辺ごとの直し方は `edge_entities`)。
+    2つ以上の図形の組は、端がつながって1周する。つながりを確かめられなかった1周は、図形1つずつの組に分ける。
 
     `ellipses` は元の領域にあった楕円の図形の params。1周のループの辺がすべて同じ楕円に乗っていれば、ループを
     その楕円1つにする(楕円を R で広げて R で縮めると、元の楕円がずらし曲線の4辺になって返る)。
     """
     ax3 = _brep_planar._ax3_from_plane(plane)
-    entities: List[dict] = []
+    loops: List[List[dict]] = []
     wire_map = _brep_topology.indexed_map(face, TopAbs_ShapeEnum.TopAbs_WIRE)
     for w in range(1, wire_map.Extent() + 1):
         edge_map = _brep_topology.indexed_map(wire_map.FindKey(w), TopAbs_ShapeEnum.TopAbs_EDGE)
         edges = [TopoDS.Edge_s(edge_map.FindKey(i)) for i in range(1, edge_map.Extent() + 1)]
         matched = next((params for params in ellipses if all(_edge_on_ellipse(ax3, e, params) for e in edges)), None)
         if matched is not None:
-            entities.append({"kind": "ellipse", "params": dict(matched)})
+            loops.append([{"kind": "ellipse", "params": dict(matched)}])
             continue
-        entities.extend(_loop_entities(ax3, TopoDS.Wire_s(wire_map.FindKey(w)), edges))
-    return entities
+        entities, closed = _loop_entities(ax3, TopoDS.Wire_s(wire_map.FindKey(w)), edges)
+        if closed and all(entity["kind"] in PATH_SEGMENT_KINDS for entity in entities):
+            loops.append(entities)
+        else:
+            loops.extend([entity] for entity in entities)
+    return loops
 
 
 #: 1周の境界で、隣り合う辺の図形の端点のずれを埋める上限[mm]。これより離れたずれは形の誤りなので、動かさずに残す。
 _LOOP_GAP_LIMIT = APPROXIMATION_TOLERANCE
 
 
-def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]:
-    """ワイヤ1周の辺を順にスケッチ図形にし、隣り合う辺の図形の端点を同じ点にそろえる。
+def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> Tuple[List[dict], bool]:
+    """ワイヤ1周の辺を順にスケッチ図形にし、隣り合う辺の図形の端点を同じ点にそろえる。2つ目の戻り値は、端が
+    つながって1周したか。
 
     外部の罠: `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を、頂点の許容差を膨らませてつないだワイヤを返すことがある
     (2026-12-01 実測: 楕円の輪3つを R=11, d=7.5 で包み、最後の広げが近似し直しの経路を通った結果。頂点の許容差が最大
@@ -518,7 +533,7 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
     if not _chained(pieces):
         pieces = _chain_order(pieces)
         if not _chained(pieces):
-            return [entity for edge in edges for entity in edge_entities(ax3, edge)]
+            return [entity for edge in edges for entity in edge_entities(ax3, edge)], False
 
     entities: List[dict] = []
     for index, (made, _, end) in enumerate(pieces):
@@ -527,7 +542,7 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
         bridge = _join_ends(_nearest_end(made, end), _nearest_end(following, start))
         if bridge is not None:
             entities.append(bridge)
-    return _without_slivers([entity for entity in entities if not _collapsed_line(entity)])
+    return _without_slivers([entity for entity in entities if not _collapsed_line(entity)]), True
 
 
 def _chained(pieces: Sequence[Tuple[List[dict], Tuple[float, float], Tuple[float, float]]]) -> bool:
@@ -1281,6 +1296,19 @@ def _bbox_rectangle(params: dict) -> Tuple[float, float, float, float]:
     return (min(us), max(us), min(vs), max(vs))
 
 
+def _edges_path(ax3: "gp_Ax3", params: dict) -> List[Any]:
+    """区間の辺を、区間の順に並べる(区間をばらばらの図形として持つスケッチと同じ辺の並び)。"""
+    return [edge for segment in params["segments"] for edge in _entity_edges(ax3, segment)]
+
+
+def _bbox_path(params: dict) -> Tuple[float, float, float, float]:
+    return _entities_bbox_2d(params["segments"])
+
+
+def _extent_path(params: dict) -> Tuple[float, float, float, float]:
+    return entities_extent_2d(params["segments"])
+
+
 @dataclass(frozen=True)
 class _KernelEntityKindOps:
     """図形1種別ぶんのOCP依存演算(辺生成・2D bbox)。
@@ -1301,6 +1329,7 @@ _KERNEL_ENTITY_KIND_TABLE: Dict[str, _KernelEntityKindOps] = {
     "arc": _KernelEntityKindOps(_edges_arc, _bbox_arc),
     "rectangle": _KernelEntityKindOps(_edges_rectangle, _bbox_rectangle),
     "bezier": _KernelEntityKindOps(_edges_bezier, _bbox_bezier),
+    "path": _KernelEntityKindOps(_edges_path, _bbox_path),
 }
 
 
@@ -1329,6 +1358,7 @@ def _entities_bbox_2d(entities: list) -> Tuple[float, float, float, float]:
 _EXTENT_OVERRIDES: Dict[str, Callable[[dict], Tuple[float, float, float, float]]] = {
     "arc": _extent_arc,
     "bezier": _extent_bezier,
+    "path": _extent_path,
 }
 
 
