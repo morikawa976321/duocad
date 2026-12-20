@@ -16,26 +16,21 @@ from typing import Any, Callable, Dict, Iterator, List, Sequence, Tuple
 
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Splitter
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Splitter
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_Copy,
     BRepBuilderAPI_MakeEdge,
-    BRepBuilderAPI_MakeFace,
-    BRepBuilderAPI_MakeWire,
+    BRepBuilderAPI_MakeVertex,
 )
-from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepClass import BRepClass_FaceClassifier
-from OCP.Bnd import Bnd_Box
-from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
-from OCP.BRepTools import BRepTools_WireExplorer
-from OCP.Geom import Geom_BezierCurve, Geom_TrimmedCurve
-from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_CurveType, GeomAbs_Shape, GeomAbs_SurfaceType
-from OCP.GeomConvert import GeomConvert_ApproxCurve, GeomConvert_BSplineCurveToBezierCurve
-from OCP.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum, TopAbs_State
-from OCP.TopoDS import TopoDS, TopoDS_Iterator, TopoDS_Shape  # noqa: F401  TopoDS_Shape は型注釈だけ
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.Geom import Geom_BezierCurve
+from OCP.GeomAbs import GeomAbs_CurveType, GeomAbs_SurfaceType
+from OCP.GeomConvert import GeomConvert_BSplineCurveToBezierCurve
+from OCP.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Iterator, TopoDS_Shape  # noqa: F401  TopoDS_Shape は型注釈だけ
 from OCP.TopTools import TopTools_ListOfShape
 from OCP.TColgp import TColgp_Array1OfPnt
-from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Elips, gp_Pln, gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Elips, gp_Pnt, gp_Vec
 
 from . import (
     brep_geometry as _brep_geometry,
@@ -215,246 +210,15 @@ def sketch_regions(plane: dict, entities: list) -> List[dict]:
     return regions
 
 
-def envelope_faces(
-    plane: dict, faces: Sequence[Any], radius: float, offset: float
-) -> List[Any]:
-    """選択領域の面 `faces` を D(offset)( D(-radius)( D(radius)(和集合) ) ) で包んだ面の並び。
-
-    D(r) は半径 r の円とのミンコフスキー和(r<0 は縮小)。角の接続は円弧(`GeomAbs_Arc`)で、
-    出力の辺は元の直線・円弧と、radius・offset による円弧だけになる(近似はしない)。
-    戻り値は**単一とは限らない**(分裂した数を判定するのは呼び出し側)。空リストはオフセットで
-    領域が消えたこと。`radius` は 0 以上、`offset` は負も許す。
-    """
-    if not faces:
-        return []
-    ax3 = _brep_planar._ax3_from_plane(plane)
-    if radius > 0.0:
-        pieces = _closing(ax3, list(faces), radius)
-    else:
-        pieces = _brep_planar._union_faces(list(faces))
-    if offset > 0.0:
-        pieces = _dilate_faces(ax3, pieces, offset)
-    elif offset < 0.0:
-        pieces = _erode_faces(ax3, pieces, -offset)
-    return _brep_planar._shape_faces(_brep_planar._unified(_brep_topology.compound(pieces)))
-
-
-#: 包んだ結果からはみ出した元の領域の面積の上限(元の面積に対する比)。正しい結果でも境界が接する所に残る細片を許す。
-_CLOSING_LEFTOVER = 1.0e-6
-
-
-def _closing(ax3: "gp_Ax3", faces: List[Any], radius: float) -> List[Any]:
-    """D(-radius)( D(radius)(面の和集合) )。元の面をはみ出す結果は壊れたものとして捨て、別の経路で取り直す。
-
-    外部の罠: 楕円のオフセット曲線を辺に持つ面の和は1枚にまとまらず断片のまま残ることがあり、`_erode_faces` の `箱 − 断片` で
-    断片の一部が引かれずに残って、図形を内側から削る。例外も出さない。どの距離で起きるかは、面を辺で接したまま渡すか1枚に
-    まとめてから渡すかで入れ替わる(2026-12-02 実測: 楕円の輪3つと内側3つ、和の面積 921.2。そのまま渡すと R=12 で 478.9・
-    R=12.5 で 533.8・R=13 で空。まとめて渡すと R=8 で 407.9・R=15 で 276.5。正しくは R=8 で 1054.8・R=12 で 1073.9)。
-    """
-    area = sum(_brep_geometry._face_props(face)[0] for face in faces)
-    merged = _brep_planar._shape_faces(_brep_planar._unified(_brep_topology.compound(_brep_planar._union_faces(faces))))
-    for candidate in (faces, merged):
-        try:
-            closed = _erode_faces(ax3, _dilate_faces(ax3, candidate, radius), radius)
-            left = _brep_planar._shape_faces(_brep_planar._boolean(BRepAlgoAPI_Cut(), faces, closed)) if closed else faces
-        except ValueError:
-            continue
-        if sum(_brep_geometry._face_props(face)[0] for face in left) <= _CLOSING_LEFTOVER * area:
-            return closed
-    raise ValueError(f"へこみを埋める計算(半径 {radius} mm)が壊れた形を返した。R を少し変えてください")
-
-
-def _erode_faces(ax3: "gp_Ax3", faces: Sequence[Any], distance: float) -> List[Any]:
-    """面の和集合を `distance` だけ縮める(補集合を広げて引く)。消えたら空リスト。
-
-    **負のオフセットを OCCT に直接頼まない**: 同心円で囲まれた面(座金の形)の内向きオフセットは
-    どの距離でも `IsDone()=False` で失敗し、円が完全に潰れる距離(r 以上)でも同じ失敗になる。
-    正のオフセットは同じ形で通るので、`縮小 = 十分大きな箱 − (箱 − 面) の拡大` で取る。
-    """
-    box_3d = Bnd_Box()
-    for face in faces:
-        BRepBndLib.Add_s(face, box_3d)
-    x0, y0, z0, x1, y1, z1 = box_3d.Get()
-    corners = [_brep_planar._to_uv(ax3, x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
-    u_min, u_max = min(c[0] for c in corners), max(c[0] for c in corners)
-    v_min, v_max = min(c[1] for c in corners), max(c[1] for c in corners)
-    margin = 2.0 * distance + 1.0
-    box = _brep_planar._plane_face(ax3, u_min - margin, u_max + margin, v_min - margin, v_max + margin)
-    complement = _brep_planar._shape_faces(_brep_planar._boolean(BRepAlgoAPI_Cut(), [box], list(faces)))
-    grown = _dilate_faces(ax3, complement, distance)
-    return _brep_planar._shape_faces(_brep_planar._boolean(BRepAlgoAPI_Cut(), [box], grown))
-
-
-def _dilate_faces(ax3: "gp_Ax3", faces: Sequence[Any], distance: float) -> List[Any]:
-    """面の和集合を `distance`(正)だけ広げ、つながった成分ごとの面の並びにする。
-
-    `BRepOffsetAPI_MakeOffset` は面を渡してもワイヤの並びしか返さないので、外周と穴を
-    `_faces_from_wires` で組み直す。
-    """
-    result: List[Any] = []
-    for face in faces:
-        grown = None
-        for candidate in _offset_candidates(ax3, face):
-            try:
-                grown = _dilate_face(ax3, candidate, distance)
-            except ValueError:
-                grown = None
-            if grown is not None and _plausible_dilation(face, grown):
-                break
-        else:
-            if grown is None:
-                raise ValueError(f"2Dオフセット(距離 {distance} mm)に失敗した")
-            raise ValueError(f"2Dオフセット(距離 {distance} mm)が壊れた形を返した")
-        result.extend(grown)
-    return _brep_planar._union_faces(result)
-
-
-def _offset_candidates(ax3: "gp_Ax3", face: Any) -> Iterator[Any]:
-    """広げる面の候補を、元の形に近い順に出す: 元の面、直線・円に乗らないオフセット曲線の辺を近似し直した面、残りのオフセット曲線の辺も近似し直した面。
-    前の候補と同じになるものは出さない。
-
-    外部の罠: 楕円の継ぎ目の付近に、ブーリアンが長さ 1e-4 mm ほどのオフセット曲線の辺を残す。短すぎて標本点が直線に乗り、
-    最初の近似し直しから漏れる。近似した辺の間にこれが残ると、距離によらず `IsDone()=False` になる(2026-12-01 実測: 楕円の輪3つを
-    R=11, d=7.5 で包むと、(12, 17.8) に長さ 4.1e-4 mm と 9.9e-5 mm の2辺が残り、d=5〜11 のどれでも失敗した。入力の座標を
-    1e-14 mm 変えると通る)。その2辺も近似すると 2228.02 の1枚に広がる。
-    """
-    yield face
-    retry = _offset_ready(ax3, face)
-    if retry is not face:
-        yield retry
-    everything = _offset_ready(ax3, retry, lines_and_circles=True)
-    if everything is not retry:
-        yield everything
-
-
-def _dilate_face(ax3: "gp_Ax3", face: Any, distance: float) -> List[Any]:
-    maker = BRepOffsetAPI_MakeOffset(face, GeomAbs_Arc)
-    maker.Perform(distance)
-    if not maker.IsDone():
-        raise ValueError(f"2Dオフセット(距離 {distance} mm)に失敗した")
-    shape = maker.Shape()
-    if shape is None or _brep_topology.is_null(shape):
-        raise ValueError(f"2Dオフセット(距離 {distance} mm)が空の結果を返した")
-    wire_map = _brep_topology.indexed_map(shape, TopAbs_ShapeEnum.TopAbs_WIRE)
-    wires = [TopoDS.Wire_s(wire_map.FindKey(i)) for i in range(1, wire_map.Extent() + 1)]
-    # 入れ子の数え上げは入力の面ごと(別の面のオフセット結果は重なりうる)。
-    return _faces_from_wires(ax3, wires)
-
-
-def _plausible_dilation(face: Any, grown: Sequence[Any]) -> bool:
-    """つながった面を広げた結果としてありうるか(つながった1枚で、面積が減らない)。"""
-    return len(grown) == 1 and _brep_geometry._face_props(grown[0])[0] >= _brep_geometry._face_props(face)[0] - _brep_planar._ENVELOPE_TOLERANCE
-
-
-#: オフセットの前に楕円由来のオフセット曲線を置き換える多項式の B-スプラインの誤差の上限[mm]。出力の近似(`APPROXIMATION_TOLERANCE`)
-#: より3桁小さく、最終の誤差にほとんど足さない。
-_REOFFSET_TOLERANCE = 1.0e-6
-
-
-def _offset_ready(ax3: "gp_Ax3", face: Any, lines_and_circles: bool = False) -> Any:
-    """広げると失敗した・壊れた形が返った面の、直線・円に乗らないオフセット曲線の辺(`lines_and_circles` なら乗るものも)を
-    多項式の B-スプラインで近似し直した面。近似する辺が無ければ元の面。
-
-    外部の罠: 楕円を広げて縮めた面(辺が楕円のオフセットのオフセット)を `BRepOffsetAPI_MakeOffset` でさらに広げると、例外も
-    `IsDone()=False` も出さずに壊れたワイヤを返す(2026-10-22 実測: 20×10 の楕円を R=1, d=1.5 で包むと、面積 43.3 と −16.8 の
-    2枚に分かれた。正しくは 236.81 の1枚)。同じ面で距離によっては `IsDone()=False` になる(角度 30 度の同じ楕円で R=1, d=2。
-    近似し直すと 266.53 の1枚)。`BRepBuilderAPI_NurbsConvert` で有理 B-スプラインにすると access violation で
-    プロセスごと落ちる。有理でない多項式の B-スプライン(C2 を頼むので5次)に近似し直すと正しく広がる。
-    壊れたときだけ使う: 辺ごとに近似すると継ぎ目の接線がわずかに折れ、広げた結果の継ぎ目に短い円弧が挟まる。
-    直線・円に乗るオフセット曲線(円と長方形の領域で出る)は、それでも広げられないときまで触らない(最後に円弧へ直せなくなる)。
-    """
-    wire_map = _brep_topology.indexed_map(face, TopAbs_ShapeEnum.TopAbs_WIRE)
-    rebuilt_wires: List[Any] = []
-    changed = False
-    for w in range(1, wire_map.Extent() + 1):
-        builder = BRepBuilderAPI_MakeWire()
-        explorer = BRepTools_WireExplorer(TopoDS.Wire_s(wire_map.FindKey(w)))
-        while explorer.More():
-            edge = explorer.Current()
-            replacement = _reoffset_edge(ax3, edge, lines_and_circles)
-            changed = changed or replacement is not None
-            builder.Add(replacement if replacement is not None else edge)
-            explorer.Next()
-        if not builder.IsDone():
-            return face
-        rebuilt_wires.append(builder.Wire())
-    if not changed:
-        return face
-    rebuilt = _faces_from_wires(ax3, rebuilt_wires)
-    return rebuilt[0] if len(rebuilt) == 1 else face
-
-
-def _reoffset_edge(ax3: "gp_Ax3", edge: Any, lines_and_circles: bool = False) -> Any:
-    """直線・円に乗らない(`lines_and_circles` なら乗るものも)オフセット曲線の辺を、多項式の B-スプラインの辺にしたもの。
-    それ以外・近似できないなら None。"""
-    curve = BRepAdaptor_Curve(edge)
-    if curve.GetType() != GeomAbs_CurveType.GeomAbs_OffsetCurve:
-        return None
-    first, last = curve.FirstParameter(), curve.LastParameter()
-
-    def uv(parameter: float) -> Tuple[float, float]:
-        point = curve.Value(parameter)
-        return _brep_planar._to_uv(ax3, point.X(), point.Y(), point.Z())
-
-    if not lines_and_circles and _entities_of_offset_curve(uv, first, last) is not None:
-        return None
-    approx = GeomConvert_ApproxCurve(
-        Geom_TrimmedCurve(BRep_Tool.Curve_s(edge, first, last), first, last),
-        _REOFFSET_TOLERANCE, GeomAbs_Shape.GeomAbs_C2, 200, 3,
-    )
-    if not approx.HasResult() or approx.MaxError() > _REOFFSET_TOLERANCE:
-        return None
-    maker = BRepBuilderAPI_MakeEdge(approx.Curve())
-    return maker.Edge() if maker.IsDone() else None
-
-
-def _faces_from_wires(ax3: "gp_Ax3", wires: Sequence[Any]) -> List[Any]:
-    """ワイヤの集まりを、入れ子の深さ(偶数=外周・奇数=穴)で面(外周+穴)へ組む。
-
-    `BRepBuilderAPI_MakeFace` はワイヤの向きによらず有界な面を作る(時計回りでも面積は正)ので、
-    向きでは外周と穴を区別できない —— 他のワイヤの面が、上のワイヤの1点を含むかで数える。
-    """
-    pln = gp_Pln(ax3)
-    entries: List[dict] = []
-    for wire in wires:
-        made = BRepBuilderAPI_MakeFace(pln, wire, True)
-        if not made.IsDone():
-            continue
-        face = made.Face()
-        edge = TopoDS.Edge_s(_brep_topology.indexed_map(wire, TopAbs_ShapeEnum.TopAbs_EDGE).FindKey(1))
-        curve = BRepAdaptor_Curve(edge)
-        point = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2.0)
-        entries.append({"face": face, "point": point, "area": _brep_geometry._face_props(face)[0]})
-
-    for entry in entries:
-        entry["containers"] = [
-            other
-            for other in entries
-            if other is not entry
-            and BRepClass_FaceClassifier(other["face"], entry["point"], _brep_planar._ENVELOPE_TOLERANCE).State()
-            == TopAbs_State.TopAbs_IN
-        ]
-        entry["depth"] = len(entry["containers"])
-
-    holes_of: Dict[int, List[dict]] = {}
-    for hole in (e for e in entries if e["depth"] % 2 == 1):
-        owners = [c for c in hole["containers"] if c["depth"] % 2 == 0]
-        if owners:
-            owner = min(owners, key=lambda c: c["area"])
-            holes_of.setdefault(id(owner), []).append(hole)
-
-    faces: List[Any] = []
-    for entry in sorted((e for e in entries if e["depth"] % 2 == 0), key=lambda e: -e["area"]):
-        face = entry["face"]
-        for hole in holes_of.get(id(entry), []):
-            face = _brep_planar._shape_faces(_brep_planar._boolean(BRepAlgoAPI_Cut(), [face], [hole["face"]]))[0]
-        faces.append(face)
-    return faces
-
-
 #: 正確な図形に直せない辺を3次ベジエの列で近似するときの、誤差の上限[mm]。図形の大きさに比例させない固定値
 #: (3D プリントの精度より2桁小さい。区間の数は誤差がおよそ区間長の4乗に比例するので、大きさの 1/4 乗でしか増えない)。
 APPROXIMATION_TOLERANCE = 1.0e-3
+
+#: 2本の閉曲線が同じ場所にあるとみなす線どうしの距離[mm]。どちらも `APPROXIMATION_TOLERANCE` までずれた近似でありうる。
+SAME_CURVE_TOLERANCE = 2.0 * APPROXIMATION_TOLERANCE
+
+#: `same_curve` が1区間で距離を測る点の数(両端を含む)。
+_SAME_CURVE_SAMPLES = 5
 
 #: 近似の1辺あたりの区間の上限。これを超えるのは曲線が尖っている・微分が壊れているときで、黙って細切れの線を出さずに断る。
 _MAX_APPROXIMATION_SEGMENTS = 512
@@ -463,35 +227,50 @@ _MAX_APPROXIMATION_SEGMENTS = 512
 _APPROXIMATION_SAMPLES = 15
 
 
+#: 閉曲線(`path`)の区間にできる図形の種別。
+PATH_SEGMENT_KINDS = ("line", "arc", "bezier")
+
+
 def face_boundary_entities(plane: dict, face: Any, ellipses: Sequence[dict] = ()) -> List[dict]:
-    """面の境界(外周と穴)を、スケッチ図形 `{"kind", "params"}` の並びにする(辺ごとの直し方は `edge_entities`)。
+    """面の境界(外周と穴)を、スケッチ図形 `{"kind", "params"}` の並びにする(`face_boundary_loops` を平らに並べたもの)。"""
+    return [entity for loop in face_boundary_loops(plane, face, ellipses) for entity in loop]
+
+
+def face_boundary_loops(plane: dict, face: Any, ellipses: Sequence[dict] = ()) -> List[List[dict]]:
+    """面の境界(外周と穴)を、閉曲線1本ごとのスケッチ図形の並びにする(辺ごとの直し方は `edge_entities`)。
+    2つ以上の図形の組は、端がつながって1周する。つながりを確かめられなかった1周は、図形1つずつの組に分ける。
 
     `ellipses` は元の領域にあった楕円の図形の params。1周のループの辺がすべて同じ楕円に乗っていれば、ループを
-    その楕円1つにする(楕円を R で広げて R で縮めると、元の楕円がずらし曲線の4辺になって返る)。
+    その楕円1つにする(包む計算は楕円を円弧の列に直すので、形の変わらなかった楕円も円弧の列で返る)。
     """
     ax3 = _brep_planar._ax3_from_plane(plane)
-    entities: List[dict] = []
+    loops: List[List[dict]] = []
     wire_map = _brep_topology.indexed_map(face, TopAbs_ShapeEnum.TopAbs_WIRE)
     for w in range(1, wire_map.Extent() + 1):
         edge_map = _brep_topology.indexed_map(wire_map.FindKey(w), TopAbs_ShapeEnum.TopAbs_EDGE)
         edges = [TopoDS.Edge_s(edge_map.FindKey(i)) for i in range(1, edge_map.Extent() + 1)]
         matched = next((params for params in ellipses if all(_edge_on_ellipse(ax3, e, params) for e in edges)), None)
         if matched is not None:
-            entities.append({"kind": "ellipse", "params": dict(matched)})
+            loops.append([{"kind": "ellipse", "params": dict(matched)}])
             continue
-        entities.extend(_loop_entities(ax3, TopoDS.Wire_s(wire_map.FindKey(w)), edges))
-    return entities
+        entities, closed = _loop_entities(ax3, TopoDS.Wire_s(wire_map.FindKey(w)), edges)
+        if closed and all(entity["kind"] in PATH_SEGMENT_KINDS for entity in entities):
+            loops.append(entities)
+        else:
+            loops.extend([entity] for entity in entities)
+    return loops
 
 
 #: 1周の境界で、隣り合う辺の図形の端点のずれを埋める上限[mm]。これより離れたずれは形の誤りなので、動かさずに残す。
 _LOOP_GAP_LIMIT = APPROXIMATION_TOLERANCE
 
 
-def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]:
-    """ワイヤ1周の辺を順にスケッチ図形にし、隣り合う辺の図形の端点を同じ点にそろえる。
+def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> Tuple[List[dict], bool]:
+    """ワイヤ1周の辺を順にスケッチ図形にし、隣り合う辺の図形の端点を同じ点にそろえる。2つ目の戻り値は、端が
+    つながって1周したか。
 
     外部の罠: `BRepOffsetAPI_MakeOffset` は、端点のずれた辺を、頂点の許容差を膨らませてつないだワイヤを返すことがある
-    (2026-12-01 実測: 楕円の輪3つを R=11, d=7.5 で包み、最後の広げが近似し直しの経路を通った結果。頂点の許容差が最大
+    (2026-12-01 実測: 楕円の輪3つを R=11, d=7.5 で包んだ結果。頂点の許容差が最大
     2.5e-4 mm、辺の端点のずれが 4.8e-5 mm と 1.4e-4 mm)。図形の端点は曲線の端から取るので、ずれがそのまま図形に写り、
     スケッチの領域判定では閉じない。線分・ベジエの端点を相手へ寄せ、両側が円弧ならその間を線分でつなぐ。
     辺はワイヤに入っている順と向きでたどる: そのずれた所では頂点が共有されておらず、`BRepTools_WireExplorer` は
@@ -518,7 +297,7 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
     if not _chained(pieces):
         pieces = _chain_order(pieces)
         if not _chained(pieces):
-            return [entity for edge in edges for entity in edge_entities(ax3, edge)]
+            return [entity for edge in edges for entity in edge_entities(ax3, edge)], False
 
     entities: List[dict] = []
     for index, (made, _, end) in enumerate(pieces):
@@ -527,7 +306,7 @@ def _loop_entities(ax3: "gp_Ax3", wire: Any, edges: Sequence[Any]) -> List[dict]
         bridge = _join_ends(_nearest_end(made, end), _nearest_end(following, start))
         if bridge is not None:
             entities.append(bridge)
-    return _without_slivers([entity for entity in entities if not _collapsed_line(entity)])
+    return _without_slivers([entity for entity in entities if not _collapsed_line(entity)]), True
 
 
 def _chained(pieces: Sequence[Tuple[List[dict], Tuple[float, float], Tuple[float, float]]]) -> bool:
@@ -553,7 +332,7 @@ def _chain_order(pieces: Sequence[Tuple[List[dict], Tuple[float, float], Tuple[f
 def _without_slivers(entities: List[dict]) -> List[dict]:
     """端のそろった1周から、長さが `APPROXIMATION_TOLERANCE` 未満の図形を落とし、前後の図形の端を1点にそろえる。
 
-    外部の罠: `BRepOffsetAPI_MakeOffset`(GeomAbs_Arc)は、ほぼ滑らかな継ぎ目(近似し直した辺の継ぎ目)にも距離を半径とする
+    外部の罠: `BRepOffsetAPI_MakeOffset`(GeomAbs_Arc)は、ほぼ滑らかな継ぎ目にも距離を半径とする
     ほぼ 0° の円弧を挟み、楕円の継ぎ目には 1e-4 mm ほどの辺を並べる(2026-12-02 実測: 楕円の輪3つを R=11, d=7.5 で包むと、
     (12, 25.3) に 9.2e-6 mm の円弧2つ・2.6e-5 mm のつなぎの線分・1e-4 mm 台の線分6本が並ぶ)。押し出すと極小の辺になり、
     面取り・フィレットが失敗する。
@@ -590,7 +369,7 @@ def _without_slivers_once(entities: List[dict]) -> List[dict]:
         before = _nearest_end([previous], _entity_ends(run[0])[0][2])
         after = _nearest_end([following], _entity_ends(run[-1])[0][2])
         joint = _merge_ends(before, after)
-        if joint is not None:
+        if joint is not None and not _collapsed_line(joint):
             kept.append(joint)
         index = run_end
     return kept
@@ -711,10 +490,15 @@ def _move_end(entity: dict, keys: Tuple[str, str], point: Tuple[float, float]) -
         params[handle[1]] += dy
 
 
+#: 長さが無くなったとみなす線分の長さ[mm]。2026-12-20 実測: 楕円の並び 850 通りを包んで端をそろえた線分は、1e-12 台が 164 本、
+#: 次に短いのは 1e-4 台。
+_COLLAPSED_LENGTH = 1.0e-9
+
+
 def _collapsed_line(entity: dict) -> bool:
     """端点をそろえた結果、長さが無くなった線分(隣どうしは同じ点でつながっているので、消しても閉じたまま)。"""
     params = entity["params"]
-    return entity["kind"] == "line" and math.hypot(params["x1"] - params["x0"], params["y1"] - params["y0"]) <= 1.0e-12
+    return entity["kind"] == "line" and math.hypot(params["x1"] - params["x0"], params["y1"] - params["y0"]) <= _COLLAPSED_LENGTH
 
 
 def edge_entities(ax3: "gp_Ax3", edge: Any) -> List[dict]:
@@ -742,7 +526,7 @@ def edge_entities(ax3: "gp_Ax3", edge: Any) -> List[dict]:
         circle = curve.Circle()
         centre = circle.Location()
         cx, cy = _brep_planar._to_uv(ax3, centre.X(), centre.Y(), centre.Z())
-        return [_circular_entity(uv, first, last, cx, cy, circle.Radius())]
+        return _circular_entities(uv, first, last, cx, cy, circle.Radius())
     if kind == GeomAbs_CurveType.GeomAbs_Ellipse and _closed_edge(uv, first, last):
         return [{"kind": "ellipse", "params": _ellipse_params(ax3, curve.Ellipse())}]
     if kind == GeomAbs_CurveType.GeomAbs_OffsetCurve:
@@ -794,15 +578,15 @@ def _polynomial_beziers(ax3: "gp_Ax3", curve: Any, kind: Any, first: float, last
     return entities
 
 
-#: 辺が元の楕円の上にあるとみなす距離[mm]。楕円を R で広げて R で縮めて戻った辺の実測の残差より十分大きく、
-#: 近似の誤差の上限(`APPROXIMATION_TOLERANCE`)より十分小さい。
-_ELLIPSE_MATCH_TOLERANCE = 1.0e-6
+#: 辺が元の楕円の上にあるとみなす距離[mm]。楕円を直した円弧の誤差(`kernel_envelope.FIT_TOLERANCE`)より大きく、
+#: 近似の誤差の上限(`APPROXIMATION_TOLERANCE`)より小さい。
+_ELLIPSE_MATCH_TOLERANCE = 6.0e-4
 
 
 def _edge_on_ellipse(ax3: "gp_Ax3", edge: Any, params: dict) -> bool:
     """辺の標本点がすべて楕円 `params` の上にあるか。
 
-    距離は、楕円の枠で同じ角の位置にある楕円上の点までの長さで測る(楕円上の点は 0、外れた点は真の最短距離以上)。
+    距離は、楕円の式の値を勾配の大きさで割って測る(楕円の近くでは真の最短距離に等しい。差は距離の2乗の桁)。
     """
     curve = BRepAdaptor_Curve(edge)
     first, last = curve.FirstParameter(), curve.LastParameter()
@@ -817,8 +601,8 @@ def _edge_on_ellipse(ax3: "gp_Ax3", edge: Any, params: dict) -> bool:
         x, y = _brep_planar._to_uv(ax3, point.X(), point.Y(), point.Z())
         local_x = (x - cx) * cos_a + (y - cy) * sin_a
         local_y = -(x - cx) * sin_a + (y - cy) * cos_a
-        theta = math.atan2(local_y / b, local_x / a)
-        if math.hypot(local_x - a * math.cos(theta), local_y - b * math.sin(theta)) > _ELLIPSE_MATCH_TOLERANCE:
+        slope = 2.0 * math.hypot(local_x / (a * a), local_y / (b * b))
+        if abs((local_x / a) ** 2 + (local_y / b) ** 2 - 1.0) > _ELLIPSE_MATCH_TOLERANCE * slope:
             return False
     return True
 
@@ -896,13 +680,15 @@ def _arc_error(
     return worst
 
 
-def _circular_entity(
+def _circular_entities(
     uv: Callable[[float], Tuple[float, float]], first: float, last: float, cx: float, cy: float, radius: float
-) -> dict:
-    """中心と半径の円の、辺 `[first, last]` にあたる円弧(閉じた辺は円)のスケッチ図形。"""
+) -> List[dict]:
+    """中心と半径の円の、辺 `[first, last]` にあたる円弧(閉じた辺は円、点に縮んだ辺は空)のスケッチ図形。"""
+    if _closed_edge(uv, first, last):
+        return [{"kind": "circle", "params": {"cx": cx, "cy": cy, "diameter": 2.0 * radius}}]
     (sx, sy), (ex, ey) = uv(first), uv(last)
     if math.hypot(ex - sx, ey - sy) <= _brep_planar._ENVELOPE_TOLERANCE:
-        return {"kind": "circle", "params": {"cx": cx, "cy": cy, "diameter": 2.0 * radius}}
+        return []
     mx, my = uv((first + last) / 2.0)
     start = math.degrees(math.atan2(sy - cy, sx - cx))
     end = math.degrees(math.atan2(ey - cy, ex - cx))
@@ -910,10 +696,7 @@ def _circular_entity(
     # 辺の向きと円の軸の向きは独立なので、始点→中点→終点の回り方から反時計回りの端点を決める。
     if (middle - start) % 360.0 > (end - start) % 360.0:
         start, end = end, start
-    return {
-        "kind": "arc",
-        "params": {"cx": cx, "cy": cy, "radius": radius, "start_deg": start, "end_deg": end},
-    }
+    return [{"kind": "arc", "params": {"cx": cx, "cy": cy, "radius": radius, "start_deg": start, "end_deg": end}}]
 
 
 #: オフセット曲線の辺を線分・円に直すとき、標本点が直線・円に乗っているとみなす距離[mm]。
@@ -948,7 +731,7 @@ def _entities_of_offset_curve(uv: Callable[[float], Tuple[float, float]], first:
     if fitted is not None:
         cx, cy, radius = fitted
         if all(abs(math.hypot(p[0] - cx, p[1] - cy) - radius) <= _OFFSET_FIT_TOLERANCE for p in points):
-            return [_circular_entity(uv, first, last, cx, cy, radius)]
+            return _circular_entities(uv, first, last, cx, cy, radius)
     return None
 
 
@@ -1034,8 +817,11 @@ def _edges_circle(ax3: "gp_Ax3", params: dict) -> List[Any]:
 
 
 def _closed_edge(uv: Callable[[float], Tuple[float, float]], first: float, last: float) -> bool:
-    (sx, sy), (ex, ey) = uv(first), uv(last)
-    return math.hypot(ex - sx, ey - sy) <= _brep_planar._ENVELOPE_TOLERANCE
+    """円・楕円の辺が全周か。端どうしの近さだけでは決めない: `BRepOffsetAPI_MakeOffset` は滑らかな継ぎ目に、長さ 3e-8 mm の
+    円弧を挟むことがある(実測)。"""
+    start = uv(first)
+    tolerance = _brep_planar._ENVELOPE_TOLERANCE
+    return math.dist(start, uv(last)) <= tolerance < math.dist(start, uv((first + last) / 2.0))
 
 
 def _ellipse_params(ax3: "gp_Ax3", ellipse: "gp_Elips") -> dict:
@@ -1281,6 +1067,19 @@ def _bbox_rectangle(params: dict) -> Tuple[float, float, float, float]:
     return (min(us), max(us), min(vs), max(vs))
 
 
+def _edges_path(ax3: "gp_Ax3", params: dict) -> List[Any]:
+    """区間の辺を、区間の順に並べる(区間をばらばらの図形として持つスケッチと同じ辺の並び)。"""
+    return [edge for segment in params["segments"] for edge in _entity_edges(ax3, segment)]
+
+
+def _bbox_path(params: dict) -> Tuple[float, float, float, float]:
+    return _entities_bbox_2d(params["segments"])
+
+
+def _extent_path(params: dict) -> Tuple[float, float, float, float]:
+    return entities_extent_2d(params["segments"])
+
+
 @dataclass(frozen=True)
 class _KernelEntityKindOps:
     """図形1種別ぶんのOCP依存演算(辺生成・2D bbox)。
@@ -1301,6 +1100,7 @@ _KERNEL_ENTITY_KIND_TABLE: Dict[str, _KernelEntityKindOps] = {
     "arc": _KernelEntityKindOps(_edges_arc, _bbox_arc),
     "rectangle": _KernelEntityKindOps(_edges_rectangle, _bbox_rectangle),
     "bezier": _KernelEntityKindOps(_edges_bezier, _bbox_bezier),
+    "path": _KernelEntityKindOps(_edges_path, _bbox_path),
 }
 
 
@@ -1329,6 +1129,7 @@ def _entities_bbox_2d(entities: list) -> Tuple[float, float, float, float]:
 _EXTENT_OVERRIDES: Dict[str, Callable[[dict], Tuple[float, float, float, float]]] = {
     "arc": _extent_arc,
     "bezier": _extent_bezier,
+    "path": _extent_path,
 }
 
 
@@ -1337,6 +1138,38 @@ def entities_extent_2d(entities: list) -> Tuple[float, float, float, float]:
     return _union_bbox_2d(
         entities, lambda kind: _EXTENT_OVERRIDES.get(kind) or _kernel_entity_kind_ops(kind).bbox
     )
+
+
+def same_curve(left: Sequence[dict], right: Sequence[dict]) -> bool:
+    """合同な2つの閉曲線(区間の並び)が、同じ場所に重なっているか。区間の切れ目・並び・向きの違いは見ない。
+
+    区間の数値どうしでは比べられない: 対称な輪を対称の中心で回しても、円弧の端の角度は 3.6e-5 度ずれ、継ぎ目を
+    つなぐ 1e-12 mm の線分の場所も変わる(実測)。
+    """
+    if any(abs(a - b) > SAME_CURVE_TOLERANCE for a, b in zip(entities_extent_2d(left), entities_extent_2d(right))):
+        return False
+    ax3 = gp_Ax3()
+    target = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(target)
+    for edge in _drawn_edges(ax3, right):
+        builder.Add(target, edge)
+    for edge in _drawn_edges(ax3, left):
+        curve = BRepAdaptor_Curve(edge)
+        first, last = curve.FirstParameter(), curve.LastParameter()
+        for index in range(_SAME_CURVE_SAMPLES):
+            point = curve.Value(first + (last - first) * index / (_SAME_CURVE_SAMPLES - 1))
+            distance = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(point).Vertex(), target)
+            if not distance.IsDone() or distance.Value() > SAME_CURVE_TOLERANCE:
+                return False
+    return True
+
+
+def _drawn_edges(ax3: "gp_Ax3", entities: Sequence[dict]) -> Iterator[Any]:
+    """点に縮んだ図形を除いた辺(1e-12 mm の線分の辺は曲線を持たず、`BRepAdaptor_Curve` が例外を出す)。"""
+    for entity in entities:
+        if _entity_length(entity) > _brep_planar._ENVELOPE_TOLERANCE:
+            yield from _entity_edges(ax3, entity)
 
 
 def _union_bbox_2d(

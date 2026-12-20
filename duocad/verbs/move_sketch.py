@@ -32,11 +32,13 @@ from ..entry import entry
 from ..sketch import (
     add_entities,
     entity_kind_ops,
-    entity_point_pair,
     entity_point_keys,
+    entity_point_pair,
+    entity_point_position,
     get_entity,
     get_sketch,
     new_entity_id,
+    normalized_params,
     remove_entities,
     require_valid_params,
     rotate_point,
@@ -78,7 +80,7 @@ def _normalize_targets(doc: Document, targets: Sequence[dict]) -> List[dict]:
         sketch = get_sketch(doc, sketch_id)
         entity = get_entity(sketch, entity_id)
         if point is not None:
-            entity_point_pair(entity.kind, str(point))
+            entity_point_position(entity.kind, entity.params, str(point))
         key = (sketch_id, entity_id, None if point is None else str(point))
         if point is None:
             whole.add((sketch_id, entity_id))
@@ -99,8 +101,7 @@ def _write_params(entity: Entity, values: Dict[str, float]) -> None:
     """数値を図形へ書き戻す。まだ持っていないキーは足す(`angle` を持たない時代のログから再生した長方形を回すと
     ここへ来る。undo は `_restore_previous` がそのキーを外す)。
     """
-    for key, value in values.items():
-        entity.params[key] = float(value)
+    entity.params.update(normalized_params(entity.kind, values))
 
 
 # --------------------------------------------------------------------------------------
@@ -112,15 +113,12 @@ def _write_params(entity: Entity, values: Dict[str, float]) -> None:
 def _point_of(doc: Document, sketch_id: str, entity_id: str, point: Any) -> tuple:
     """図形の点1つの座標 (u, v)。`point=None` なら種別の最初の点(`sketch.entity_point_keys` の先頭)。"""
     entity = get_entity(get_sketch(doc, sketch_id), entity_id)
-    values = dict(entity.params)
     if point is None:
         pairs = entity_point_keys(entity.kind)
         if not pairs:
-            raise ValueError(f"{entity.kind} has no movable point to use as a center")
-        x_key, y_key = pairs[0]
-    else:
-        x_key, y_key = entity_point_pair(entity.kind, str(point))
-    return (float(values[x_key]), float(values[y_key]))
+            raise ValueError(f'{entity.kind} has no default center: name a point like "0.x0"')
+        point = pairs[0][0]
+    return entity_point_position(entity.kind, entity.params, str(point))
 
 
 def _center_of_targets(doc: Document, targets: Sequence[dict]) -> tuple:
@@ -135,8 +133,7 @@ def _center_of_targets(doc: Document, targets: Sequence[dict]) -> tuple:
         if item["point"] is None:
             points.append(entity_kind_ops(entity.kind).center_2d(values))
         else:
-            x_key, y_key = entity_point_pair(entity.kind, str(item["point"]))
-            points.append((float(values[x_key]), float(values[y_key])))
+            points.append(entity_point_position(entity.kind, values, str(item["point"])))
     return (
         sum(point[0] for point in points) / len(points),
         sum(point[1] for point in points) / len(points),

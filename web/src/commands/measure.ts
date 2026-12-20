@@ -27,6 +27,7 @@ export const MEASURE: CommandDef<'measure'> = {
       min: 2,
       max: 2,
       pickVertices: true,
+      readsPoints: true,
       shapes: { faces: ['plane', 'mesh'], edges: ['line'] },
       hint: MEASURABLE,
     },

@@ -23,6 +23,7 @@ DUOCAD_DIR = Path(__file__).resolve().parent.parent / "duocad"
 # `kernel_meshing.py`(OCCTの面分割の段階制御と境界交差の再分割)・
 # `mesh_geometry.py`(三角形境界の接続検査とCADソリッド化。位相の列挙と compound の定型)・
 # `kernel_sketch.py`(スケッチ平面の枠・図形の辺・領域検出)・
+# `kernel_envelope.py` / `kernel_arc_fit.py`(領域を包む形 / 曲線の辺を円弧の列に直す)・
 # `kernel_split.py`(平面でのボディの分割)・
 # `kernel_extrude.py`(面と領域の押し出し)・
 # `kernel_project.py`(ソリッドの辺・面・外形のスケッチ平面への投影)は
@@ -34,6 +35,8 @@ OCP_ALLOWED = frozenset(
         "kernel_brep.py",
         "kernel_meshing.py",
         "kernel_sketch.py",
+        "kernel_envelope.py",
+        "kernel_arc_fit.py",
         "kernel_extrude.py",
         "kernel_chains.py",
         "kernel_dihedral.py",

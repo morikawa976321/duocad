@@ -77,7 +77,8 @@ def test_selecting_a_sketch_entity_that_does_not_exist_is_an_error(session: Sess
 def test_every_kind_has_points_and_a_translation_moves_all_of_them(session: Session) -> None:
     """全種別が点の定義を持ち(表に1行足し忘れると move が黙って何もできない)、点のキーは
     図形の平行移動で必ず動く(動かない寸法のキーが点の表に紛れていない)。"""
-    for kind in sketch.ENTITY_KINDS:
+    kinds = set(sketch.ENTITY_KINDS) - {"path"}  # 閉曲線は動かせる点を持たない(tests/test_path_entity.py)
+    for kind in kinds:
         assert sketch.entity_point_keys(kind), f"{kind} に動かせる点が1つも無い"
 
     sketch_id, _ = _line(session)
@@ -88,7 +89,7 @@ def test_every_kind_has_points_and_a_translation_moves_all_of_them(session: Sess
     session.add_point(sketch_id, [2.0, 1.0])
     _add_bezier(session, sketch_id)
     entities = sketch.get_sketch(session.document, sketch_id).entities
-    assert {entity.kind for entity in entities} == set(sketch.ENTITY_KINDS), "題材が全種別を含まない(種別を足したらここにも足す)"
+    assert {entity.kind for entity in entities} == kinds, "題材が全種別を含まない(種別を足したらここにも足す)"
     for entity in entities:
         before = _params(session, sketch_id, entity.id)
         after = {**before, **sketch.entity_kind_ops(entity.kind).translate(before, 1.0, 2.0)}

@@ -78,6 +78,7 @@
   import type { CommandState, SelectionRef, SelectionState } from '../session'
   import type { PickShapes } from '../viewportTypes'
   import { COMMAND_CATEGORY } from '../generated/protocol'
+  import NumberField from '../NumberField.svelte'
 
   let {
     selection,
@@ -334,19 +335,26 @@
     return shown.join(' / ')
   })
 
-  /** 画面に出す1行(何を待っているか)。無起動では空文字。 */
-  const prompt = $derived.by(() => {
-    if (command === null) return ''
-    if (waitSeconds !== null) return `計算中 ${waitSeconds} 秒`
-    if (expressionError !== null) return expressionError
+  /** 画面に出す1行(何を待っているか)と、それが通らない理由か(赤で出す)。無起動では空文字。 */
+  const notice = $derived.by((): { text: string; failed: boolean } => {
+    const guide = (text: string) => ({ text, failed: false })
+    const failure = (text: string) => ({ text, failed: true })
+    if (command === null) return guide('')
+    if (waitSeconds !== null) return guide(`計算中 ${waitSeconds} 秒`)
+    if (expressionError !== null) return failure(expressionError)
     // 選び間違い(選ばれすぎ・食えない面)は、ほかの引数を打つより先に直してもらう。
-    if (overflow !== '') return overflow
-    if (missing !== null) return promptFor(missing, values)
-    if (built && !built.ok) return built.reason
+    if (overflow !== '') return failure(overflow)
+    if (missing !== null) {
+      // 値があるのに揃っていない数値・文字列は、打った値が使えない(`argSatisfied`)。
+      const typed = missing.kind === 'number' || missing.kind === 'text' ? values[missing.name] : undefined
+      return { text: promptFor(missing, values), failed: typed !== undefined && typed !== '' }
+    }
+    if (built && !built.ok) return { text: built.reason, failed: built.invalid === true }
     // 断られている間は「Enterで確定」と言わない(押しても同じ理由で断られる)。
-    if (previewFailure !== null && previewFailure.key === previewKey) return `プレビューできない: ${previewFailure.message}`
-    return expressionEcho === '' ? 'Enterで確定 / Escで中断' : `${expressionEcho} ・ Enterで確定`
+    if (previewFailure !== null && previewFailure.key === previewKey) return failure(`プレビューできない: ${previewFailure.message}`)
+    return guide(expressionEcho === '' ? 'Enterで確定 / Escで中断' : `${expressionEcho} ・ Enterで確定`)
   })
+  const prompt = $derived(notice.text)
 
   /** 無起動のときの待ちの1行。起動中にツールバーの高さを保つ場所取りが同じ文字を持つ(折り返しが無起動のときと同じになる)。 */
   let idlePrompt = $state('')
@@ -1052,20 +1060,24 @@
     return (numberText[spec.name] ?? '').trim()
   }
 
+  function unreadable(spec: NumberArgSpec): boolean {
+    const raw = rawNumber(spec)
+    return raw !== '' && !evaluateExpression(raw).ok
+  }
+
   function round4(value: number): string {
     return String(Math.round(value * 1e4) / 1e4)
   }
 
   function placeholderFor(spec: NumberArgSpec): string {
     if (spec.optional === true && (numberText[spec.name] ?? '') === '') return '既定'
-    const resting = spec.unit
-    if (spec.fromPoints !== true || (numberText[spec.name] ?? '') !== '') return resting
+    if (spec.fromPoints !== true || (numberText[spec.name] ?? '') !== '') return ''
     const named = ghostBuilt?.args[spec.name]
     const live =
       typeof named === 'number' && Number.isFinite(named)
         ? named
         : (ghostBuilt !== null ? (spec.live?.(ghostBuilt.args) ?? null) : null)
-    return typeof live === 'number' && Number.isFinite(live) ? live.toFixed(2) : resting
+    return typeof live === 'number' && Number.isFinite(live) ? live.toFixed(2) : ''
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -1162,7 +1174,7 @@
         </button>
       {/each}
       {#if !commandActive}
-        <span id="command-prompt" class:dim={!ready}>{prompt}</span>
+        <span id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</span>
       {:else}
         <!-- 起動中は待ちの1行が引数の行(overlay)へ移る。ここに空けておかないと、ツールバーが縮んでビューポートが伸びる。 -->
         <span class="prompt-space" aria-hidden="true">{idlePrompt}</span>
@@ -1271,17 +1283,16 @@
     <!-- 無起動・スケッチの「選ぶ」では出さない。`#command-abort` はDOMに無いことが完了条件なので、`{#if}` でDOMから外す。 -->
     <div class="command-row">
       {#each numberArgs as spec (spec.name)}
-        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label} {spec.unit}</label>
-        <input
+        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label}</label>
+        <NumberField
           id={spec.inputId}
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
+          unit={spec.unit}
           title={spec.hint}
+          invalid={unreadable(spec)}
           placeholder={placeholderFor(spec)}
           value={numberText[spec.name] ?? ''}
           oninput={(event) => {
-            numberText = { ...numberText, [spec.name]: (event.target as HTMLInputElement).value }
+            numberText = { ...numberText, [spec.name]: event.currentTarget.value }
             lastEditedId = spec.inputId
           }}
           onblur={flushNow}
@@ -1290,7 +1301,7 @@
       {/each}
       <button id="command-abort" onclick={abort}>中断 (Esc)</button>
       <!-- 起動中は引数の行に置いて折り返す(コマンド行は in-flow で、伸びるとビューポートの実寸が変わる)。 -->
-      <span id="command-prompt" class:dim={!ready}>{prompt}</span>
+      <span id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</span>
     </div>
   {/if}
   </div>
@@ -1312,5 +1323,10 @@
   input.path {
     flex: 1 1 320px;
     min-width: 160px;
+  }
+
+  /* 単位が次の引数の見出しにくっついて読めないよう、欄どうしは行の隙間より広く空ける。 */
+  .command-row :global(.number-field) {
+    margin-right: 8px;
   }
 </style>

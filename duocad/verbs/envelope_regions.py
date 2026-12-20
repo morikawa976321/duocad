@@ -3,9 +3,9 @@
 結果 = D(offset)( D(-radius)( D(radius)(選択領域の和集合) ) )。D(r) は半径 r の円との
 ミンコフスキー和(負は縮小)。前半の D(-radius)∘D(radius) はクロージングで、幅 2*radius 未満の
 隙間とへこみを埋め、それより広いへこみには沿う(凸包ではない)。`offset` は正で外へ・負で内へ。
-幾何は OCCT の2Dオフセット(角は円弧)で取る(`kernel_sketch.envelope_faces`)。出力の辺は線分・円弧・円・閉じた楕円・3次ベジエ
-に正確に直せるものは正確に、直せないもの(楕円のオフセット・楕円弧など)は3次ベジエの列で近似する
-(誤差 `kernel_sketch.APPROXIMATION_TOLERANCE` 以下。`kernel_sketch.edge_entities`)。
+幾何は `kernel_envelope.envelope_faces`。楕円・ベジエの辺は、先に誤差 `kernel_envelope.FIT_TOLERANCE` 以下の円弧の列に直して
+から包むので、出力の辺は線分と円弧だけになる(形の変わらなかった楕円は元の楕円に戻し、R = d = 0 なら元の辺のまま)。
+2辺以上の1周は、閉曲線の図形(`path`)1つにまとめる。穴のある結果は、外周と穴で別々の図形になる。
 
 - 結果の面がちょうど1枚のときだけ成功する。内側に穴を持つ1枚も単一とみなす。2枚以上は分裂
   として、何個に分かれたかを添えて ValueError。**必要な radius・offset の最小値は求めない**。
@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from typing import List, Sequence, Tuple
 
-from .. import kernel_sketch
+from .. import kernel_envelope, kernel_sketch
 from ..document import Document
 from ..oplog import Operation, register_verb
 from .. import selection
@@ -45,11 +45,28 @@ VERB_ENVELOPE_REGIONS = "envelope_regions"
 MAX_DISTANCE = 1e5
 
 
-def boundary_entities(doc: Document, sketch_id: str, piece: object) -> List[dict]:
-    """包んだ面1枚の境界のスケッチ図形。スケッチの楕円と一致する閉じた辺は、その楕円に戻す(R だけで d=0 の楕円など)。"""
+def boundary_entities(
+    doc: Document, sketch_id: str, piece: object, fitted_centers: Sequence[Tuple[float, float]]
+) -> List[dict]:
+    """包んだ面1枚の境界のスケッチ図形。閉曲線1本(外周・穴)につき1つで、2辺以上なら閉曲線の図形(`path`)にする。
+    `approximated` は、曲線を直した円弧(中心が `fitted_centers` にある)などの近似した区間の数。スケッチの楕円と一致する
+    1周は、その楕円に戻す(R だけで d=0 のときに形の変わらなかった楕円など)。"""
     sketch = get_sketch(doc, sketch_id)
     ellipses = [dict(entity.params) for entity in sketch.entities if entity.kind == "ellipse"]
-    return kernel_sketch.face_boundary_entities(sketch.plane, piece, ellipses)
+    entities: List[dict] = []
+    for loop in kernel_sketch.face_boundary_loops(sketch.plane, piece, ellipses):
+        approximated = sum(1 for entity in loop if entity.get("approximated") or _is_fitted(entity, fitted_centers))
+        plain = [{"kind": entity["kind"], "params": dict(entity["params"])} for entity in loop]
+        made = plain[0] if len(plain) == 1 else {"kind": "path", "params": {"segments": plain}}
+        entities.append({**made, "approximated": approximated})
+    return entities
+
+
+def _is_fitted(entity: dict, fitted_centers: Sequence[Tuple[float, float]]) -> bool:
+    if entity["kind"] != "arc":
+        return False
+    center = (entity["params"]["cx"], entity["params"]["cy"])
+    return any(math.dist(center, fitted) < 1.0e-6 for fitted in fitted_centers)
 
 
 def envelope_pieces(
@@ -57,8 +74,8 @@ def envelope_pieces(
     regions: Sequence[RegionRef],
     radius: float = 0.0,
     offset: float = 0.0,
-) -> Tuple[str, List]:
-    """`regions` を包んだ面の並びと、それが属するスケッチIDを返す。文書は変えない。
+) -> Tuple[str, kernel_envelope.Envelope]:
+    """`regions` を包んだ結果と、それが属するスケッチIDを返す。文書は変えない。
 
     面の数は判定しない(分裂・消失の判定は呼び出し側。プレビューは分裂した形も見せる)。
     """
@@ -92,7 +109,7 @@ def envelope_pieces(
         faces.append(match["face"])
 
     sketch = get_sketch(doc, sketch_id)
-    return sketch_id, kernel_sketch.envelope_faces(sketch.plane, faces, radius, offset)
+    return sketch_id, kernel_envelope.envelope_faces(sketch.plane, faces, radius, offset)
 
 
 def envelope_regions(
@@ -107,14 +124,15 @@ def envelope_regions(
     """
     radius, offset = float(radius), float(offset)
     refs = list(regions)
-    sketch_id, pieces = envelope_pieces(doc, refs, radius, offset)
+    sketch_id, envelope = envelope_pieces(doc, refs, radius, offset)
+    pieces = envelope.pieces
     if not pieces:
         raise ValueError("オフセットで領域が消えます。d を 0 に近づけてください")
     if len(pieces) > 1:
         raise ValueError(f"{len(pieces)} 個に分かれます。R か d を大きくしてください")
 
     sketch = get_sketch(doc, sketch_id)
-    entities = boundary_entities(doc, sketch_id, pieces[0])
+    entities = boundary_entities(doc, sketch_id, pieces[0], envelope.fitted_centers)
     for entity in entities:
         require_valid_params(entity["kind"], entity["params"])
     created = add_entities(
@@ -131,7 +149,7 @@ def envelope_regions(
             "offset": offset,
             "entities": [{"kind": e["kind"], "params": dict(e["params"])} for e in entities],
             "created": created,
-            "approximated": sum(1 for e in entities if e.get("approximated")),
+            "approximated": sum(e["approximated"] for e in entities),
         },
     )
 

@@ -348,6 +348,14 @@ def require_same_uv_plane(doc: Document, reference_sketch_id: str, target_sketch
         )
 
 
+def require_line_axis(entity: Any, what: str) -> None:
+    """軸に使う図形が線分でなければ ValueError。"""
+    if entity.kind == "line":
+        return
+    hint = " (閉曲線の中の直線は軸に使えない。軸にする線分を別に引くこと)" if entity.kind == "path" else ""
+    raise ValueError(f"{what} must reference a line entity, got kind={entity.kind!r}{hint}")
+
+
 def overlaps_original(kind: str, values: dict, current: dict, *, fresh: bool) -> bool:
     """複製の `values` が元の `current` と重なるか。
 

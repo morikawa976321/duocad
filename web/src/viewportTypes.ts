@@ -2,7 +2,9 @@
 import * as THREE from 'three'
 
 import { type ViewResolution } from './adaptiveResolution'
+import type { SelectionGrain } from './commands/grain'
 import type { FeatureHandleSpec } from './commands/handleValue'
+import type { EntityParams } from './entityKinds'
 import type { InterferenceVisual } from './interferenceTypes'
 import type { BasePlaneName, DatumName, EdgeGeometry, OptimizeDebugGrid } from './session'
 
@@ -337,7 +339,7 @@ export interface SketchEntityHit {
  */
 export interface SketchGuides {
   sketchId: string
-  entities: ReadonlyArray<{ kind: string; params: Record<string, number> }>
+  entities: ReadonlyArray<{ kind: string; params: EntityParams }>
   points: ReadonlyArray<readonly [number, number]>
 }
 
@@ -417,7 +419,7 @@ export interface SketchDraw {
    */
   livePatterns: boolean
   /** 反復を展開した描画対象。`params` はコアの `Entity.params` と同じキー。 */
-  entities: Array<{ kind: string; params: Record<string, number> }>
+  entities: Array<{ kind: string; params: EntityParams }>
   regions: Array<{ index: number; positions: Float32Array | number[]; indices: Uint32Array | number[] }>
   /** 選択中の領域の添字(強調して描く)。 */
   selectedRegions: number[]
@@ -425,7 +427,7 @@ export interface SketchDraw {
    * 文書の図形(`entity_id` つき)。点・辺のピックと点の表示に使う。旧形式の反復の複製は `entities`(= コアの `drawn`)に
    * しか無く `entity_id` を持たないので指せない。
    */
-  handles: Array<{ entityId: string; kind: string; params: Record<string, number> }>
+  handles: Array<{ entityId: string; kind: string; params: EntityParams }>
   /** 選択中の図形(強調して描く)。`point` が null なら図形全体。 */
   selectedHandles: Array<{ entityId: string; point: string | null }>
 }
@@ -563,9 +565,9 @@ export interface Viewport {
   /**
    * ホバーを、指したものの持ち主の単位で光らせる(既定はどちらも `false`)。`body` はボディの全面、`entity` はスケッチの
    * 図形全体(点を指しても図形の線を光らせる。点の図形はその点のまま)。持ち主ごとに効くコマンドの起動中だけ立てる
-   * (`commands/grain.ts`。クリックで選ばれるものとホバーで光るものを揃える)。
+   * (`commands/grain.ts`。クリックで選ばれるものとホバーで光るものを揃える)。`path` は閉曲線だけを同じ扱いにする。
    */
-  setHoverGrain(grain: { body: boolean; entity: boolean }): void
+  setHoverGrain(grain: SelectionGrain): void
   setBrowserHover(bodyId: string | null): void
   /**
    * その辺と同じ連なりの辺の添字(`groupEdgeChains(false)` の間はその辺だけ)。
@@ -662,7 +664,7 @@ export interface Viewport {
    */
   showSketchGhosts(
     sketchId: string,
-    entities: Array<{ kind: string; params: Record<string, number>; sketch_id?: string }>,
+    entities: Array<{ kind: string; params: EntityParams; sketch_id?: string }>,
     tone?: 'normal' | 'warn',
   ): void
   /**

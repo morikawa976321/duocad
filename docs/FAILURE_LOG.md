@@ -64,7 +64,7 @@ R=12 だけ面積 478.9(正しくは 1073.9)の形が返った。これを値の
 | extrude・revolve(join / cut) | 同じ上下限(相手は柱・回転体を束ねたもの) | `kernel_extrude._combine_region_solids`・`extrude_faces` |
 | revolve | 回転体の体積 = 回した角度 × 面積 × 重心から軸までの距離(パップスの定理) | `kernel_extrude._require_pappus` |
 | fillet・chamfer | 辺が全部凸なら体積が減り、全部凹なら増える(混ざるときは見ない) | `kernel._built_blend` |
-| envelope_regions | 包んだ結果が選んだ領域をはみ出さない | `kernel_sketch._closing` |
+| envelope_regions | オフセットの段ごとに、結果の輪郭が元の輪郭からちょうど R・d の距離にあり、欠けも無い(許容 1e-4 mm) | `kernel_envelope._offset_error` |
 
 許容は入力の体積の 1e-5(`brep_checks.VOLUME_BOUNDS_RTOL`)。置いた値で、実測から決めたものではない。パップスの検算は面積・体積とも
 Eps 付きの積分で求める(既定の積分は有理 B スプラインの楕円で 0.4% 外れ、正しい回転体を断った)。fillet の OCCT の結果が

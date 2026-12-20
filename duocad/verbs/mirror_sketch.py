@@ -28,7 +28,7 @@ from ..sketch import (
     remove_entities,
     require_valid_params,
 )
-from ._common import editable_sketch, overlaps_original, require_same_uv_plane
+from ._common import editable_sketch, overlaps_original, require_line_axis, require_same_uv_plane
 
 VERB_MIRROR_SKETCH_ENTITIES = "mirror_sketch_entities"
 
@@ -67,8 +67,7 @@ def _axis_line(doc: Document, axis: Any) -> tuple:
         )
     axis_sketch, axis_entity = str(axis["sketch"]), str(axis["entity"])
     entity = get_entity(get_sketch(doc, axis_sketch), axis_entity)
-    if entity.kind != "line":
-        raise ValueError(f"axis must reference a line entity, got kind={entity.kind!r}")
+    require_line_axis(entity, "axis")
     values = dict(entity.params)
     ax, ay = float(values["x0"]), float(values["y0"])
     bx, by = float(values["x1"]), float(values["y1"])

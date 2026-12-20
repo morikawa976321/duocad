@@ -37,11 +37,14 @@ def _ghost(session: Session, verb: str, args: dict, *, editing=None, bodies=(), 
 
 
 def _canonical(entities: list) -> list:
-    """図形の並びを、順序に依らず比べられる形にする(種別と、丸めた params の並び)。"""
-    return sorted(
-        (item["kind"], tuple(sorted((key, round(value, 9) + 0.0) for key, value in item["params"].items())))
-        for item in entities
-    )
+    """図形の並びを、順序に依らず比べられる形にする(種別と、丸めた params の並び。閉曲線は区間の並び)。"""
+    return sorted(_canonical_one(item) for item in entities)
+
+
+def _canonical_one(item: dict) -> tuple:
+    if item["kind"] == "path":
+        return ("path", tuple(_canonical_one(segment) for segment in item["params"]["segments"]))
+    return (item["kind"], tuple(sorted((key, round(value, 9) + 0.0) for key, value in item["params"].items())))
 
 
 def _entity(session: Session, sketch_id: str, entity_id: str) -> dict:
@@ -99,6 +102,43 @@ def test_a_circular_pattern_of_a_tilted_rectangle_keeps_rectangles(session: Sess
         session, sketch_id, rectangle, "pattern_circular", {"center": [0.0, 0.0], "count": 4, "total_angle": 360.0},
         lambda: pattern_circular(session.document, sketch_id, [rectangle], (0.0, 0.0), 4),
     )
+
+
+#: 区間にできる種別を1つずつ持つ閉曲線。
+PATH = {
+    "segments": [
+        {"kind": "line", "params": {"x0": 10.0, "y0": 0.0, "x1": 0.0, "y1": 0.0}},
+        {"kind": "arc", "params": {"cx": 10.0, "cy": 5.0, "radius": 5.0, "start_deg": -90.0, "end_deg": 90.0}},
+        {"kind": "bezier", "params": {"x0": 10.0, "y0": 10.0, "cx1": 4.0, "cy1": 14.0, "cx2": -2.0, "cy2": 6.0, "x1": 0.0, "y1": 0.0}},
+    ]
+}
+
+
+def _path(session: Session) -> tuple:
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    sketch.get_sketch(session.document, sketch_id).entities.append(sketch.Entity(id="path", kind="path", params=PATH))
+    return sketch_id, "path"
+
+
+def test_the_ghosts_of_a_path_are_where_the_core_puts_it(session: Session) -> None:
+    """落ちたら: 包んだ線の反復・移動の下書きと、確定した形が別の場所に出る。"""
+    sketch_id, path = _path(session)
+    circular = {"center": [40.0, 3.0], "count": 3, "total_angle": 120.0}
+    _pattern_agrees(
+        session, sketch_id, path, "pattern_circular", circular,
+        lambda: pattern_circular(session.document, sketch_id, [path], (40.0, 3.0), 3, total_angle=120.0),
+    )
+    session.undo()
+    _pattern_agrees(
+        session, sketch_id, path, "pattern_rectangular", {"dx": 30.0, "dy": 25.0, "nx": 2, "ny": 2},
+        lambda: pattern_rectangular(session.document, sketch_id, [path], 30.0, 25.0, 2, 2),
+    )
+    session.undo()
+    for args in ({"dx": 3.0, "dy": -4.0}, {"mode": "rotate", "angle": -35.0, "center": [2.0, 7.0]}):
+        _select(session, [{"sketch": sketch_id, "entity": path, "point": None}])
+        ghosts = _ghost(session, "move_sketch_entities", {"copy": False, **args}, editing=sketch_id)["sketch"]
+        session.move_sketch_entities(**args)
+        assert _canonical(ghosts) == _canonical([_entity(session, sketch_id, path)])
 
 
 def _line(session: Session) -> tuple:

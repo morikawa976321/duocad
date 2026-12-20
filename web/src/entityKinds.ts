@@ -12,7 +12,27 @@ import {
 } from './adaptiveResolution'
 
 /** 図形の種別。この表のキーが唯一の正。 */
-export type EntityKind = 'point' | 'line' | 'circle' | 'ellipse' | 'rectangle' | 'arc' | 'bezier'
+export type EntityKind = 'point' | 'line' | 'circle' | 'ellipse' | 'rectangle' | 'arc' | 'bezier' | 'path'
+
+/** 閉曲線(`path`)のほかの種別の `params`。 */
+export type NumericParams = Record<string, number>
+
+/** 閉曲線の区間1つ。1周の順に並ぶが、始点・終点の向きは1周をたどる向きとそろっていない(円弧は常に反時計回り)。 */
+export interface PathSegment {
+  kind: 'line' | 'arc' | 'bezier'
+  params: NumericParams
+}
+
+export interface PathParams {
+  segments: PathSegment[]
+}
+
+/** コアの `Entity.params`(`duocad/sketch.py`)。 */
+export type EntityParams = NumericParams | PathParams
+
+export function isPathParams(params: EntityParams | undefined): params is PathParams {
+  return Array.isArray((params as PathParams | undefined)?.segments)
+}
 
 /**
  * 交点探索用の幾何プリミティブ。直線区間・円・円弧・楕円の4種(`EntityKindSpec.intersectables`)。
@@ -24,41 +44,53 @@ export type IntersectableCurve =
   | { kind: 'arc'; center: readonly [number, number]; radius: number; startDeg: number; endDeg: number }
   | { kind: 'ellipse'; center: readonly [number, number]; semiU: number; semiV: number; angleDeg: number }
 
-interface EntityKindSpec {
+/** 図形の点1つ。`key` はコアの参照が持つ `point` の値そのもの。 */
+export interface EntityHandle {
+  key: string
+  u: number
+  v: number
+}
+
+interface EntityKindSpec<P extends EntityParams = NumericParams> {
   /** この種別を作るverb名(`add_*`。`ghostEntity` の逆引きに使う)。`bezier` は作るverbが無い(`import_svg` だけが作る)ので省略でき、verbが無い種別は幽霊も持たない。 */
   verb?: string
   /** verbの `build()` が作った引数から、コアの `Entity.params` と同じキーへ移し替える。`verb` があるときだけ要る。 */
-  fromArgs?(args: Record<string, unknown>): Record<string, number>
+  fromArgs?(args: Record<string, unknown>): P
   /** `params` を dx/dy だけ平行移動した `params`。コアの `duocad/sketch.py` の `_translate_*` と同じ規則でなければならない(ずれるとプレビューと確定結果が違う場所に出る)。 */
-  translate(params: Record<string, number>, dx: number, dy: number): Record<string, number>
+  translate(params: P, dx: number, dy: number): P
   /** `params` を (cx,cy) まわりに `angleDeg` 度(反時計回り)回した姿。種別は変わらない(コアの `EntityKindOps.rotate` と同じ)。`rotateCopies=false` は向きを変えず位置だけ回す。 */
   rotate(
-    params: Record<string, number>,
+    params: P,
     cx: number,
     cy: number,
     angleDeg: number,
     rotateCopies: boolean,
-  ): Record<string, number>
+  ): P
   /** `params` を (u,v) の折れ線へ(円・円弧は分割線で近似)。コアの `Entity.params`(`duocad/sketch.py` の `Entity` docstring)のキーをそのまま読む。`resolution` は今の画面での細かさ(`adaptiveResolution.ts`)。 */
-  toPoints(params: Record<string, number>, resolution: ViewResolution): Array<[number, number]>
+  toPoints(params: P, resolution: ViewResolution): Array<[number, number]>
+  /** 折れ線が複数の区間からなる種別だけが持つ、区間ごとの折れ線(1周の順・1周の向き)。つないだものが `toPoints`。 */
+  pieces?(params: P, resolution: ViewResolution): Array<Array<[number, number]>>
   /**
    * 動かせる点の (xキー, yキー)。コアの `EntityKindOps.points`(`duocad/sketch.py`)と同じ並びでなければならない(参照が持つ `point` はこのxキーそのもの)。
    * 寸法(半径・幅高さ・角度)は入れない。長方形は基準の角1つだけで、残り3隅は `width`/`height`/`angle` の導出値。
+   * 閉曲線は空(1点だけ動かすと開く)。
    */
   pointKeys: ReadonlyArray<readonly [string, string]>
+  /** 指せる点(吸着・測定・ロフト・回転の中心)が動かせる点と違う種別だけが持つ。省略は `pointKeys` の点。 */
+  handles?(params: P): EntityHandle[]
   /**
    * `pointKeys` にない見た目だけの角(`viewport.ts` の `sketchCornerAt` が `entityVisualCorners` 経由で読む。当たり判定・カーソルの □/× 表示に効く)。
    * 独立に動かせないだけで輪郭上の頂点であり、`snap()` は同じ座標へ厳密に落ちる。省略した種別は追加の角を持たない(円・円弧はサンプル点を角と誤認すると線上に□が出る)。
    */
-  visualCorners?(params: Record<string, number>): Array<[number, number]>
+  visualCorners?(params: P): Array<[number, number]>
   /** 交点探索用の幾何プリミティブ(`sketchIntersections` が図形間の交点に使う)。同じ図形の区間どうし(長方形の隣り合う辺)は対象にしない(`visualCorners` が持つ)。ベジエは持たない(交点に数値的な求根が要る)。 */
-  intersectables?(params: Record<string, number>): IntersectableCurve[]
+  intersectables?(params: P): IntersectableCurve[]
   /**
    * 与えた (u,v) をこの図形の輪郭へ落とす(スナップ)。拘束ではない(duocadは拘束ソルバを持たない。`duocad/sketch.py` の `Entity`)ので、図形を後から動かしても付いていかない。
    * `snapToSketchEntity` からクリック(addPoint)と幽霊(hoverPoint)の両方が呼ぶ(片方だけ直すと吸い付く位置と確定結果がずれる)。
    * `resolution` は当たり判定(`sketchEntityAt`)と同じ折れ線の粗さ(`viewport.viewResolution()`)。bezierのように `toPoints` の近似で当たる種別はずれると「見えている線と落ちる場所が違う」になる。
    */
-  snap(params: Record<string, number>, u: number, v: number, resolution: ViewResolution): [number, number]
+  snap(params: P, u: number, v: number, resolution: ViewResolution): [number, number]
 }
 
 /**
@@ -339,7 +371,60 @@ function projectToEllipse(params: Record<string, number>, u: number, v: number):
   return swapped ? frame.world(ly, lx) : frame.world(lx, ly)
 }
 
-const ENTITY_KIND_TABLE: Record<EntityKind, EntityKindSpec> = {
+/**
+ * 閉曲線の区間で指せる点の名前。コアの `sketch.PATH_SEGMENT_POINTS` と同じでなければならない。ベジエの制御点は曲線の上に
+ * 無く、描きもしないので入れない。
+ */
+const PATH_SEGMENT_POINTS: Record<PathSegment['kind'], readonly string[]> = {
+  line: ['x0', 'x1'],
+  arc: ['cx'],
+  bezier: ['x0', 'x1'],
+}
+
+function eachSegment(params: PathParams, apply: (segment: PathSegment) => EntityParams): PathParams {
+  return {
+    segments: params.segments.map((segment) => ({
+      kind: segment.kind,
+      params: { ...segment.params, ...(apply(segment) as NumericParams) },
+    })),
+  }
+}
+
+/** 区間ごとの折れ線を、前の区間の終わりに近い端から始まるよう向け直して並べる。 */
+function pathPieces(params: PathParams, resolution: ViewResolution): Array<Array<[number, number]>> {
+  const pieces = params.segments.map((segment) => entityPoints(segment.kind, segment.params, resolution))
+  const gap = (a: [number, number], b: [number, number]) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+  const last = (piece: Array<[number, number]>) => piece[piece.length - 1]
+  const toSecond = (point: [number, number]) => Math.min(gap(point, pieces[1][0]), gap(point, last(pieces[1])))
+  if (toSecond(pieces[0][0]) < toSecond(last(pieces[0]))) pieces[0].reverse()
+  for (let index = 1; index < pieces.length; index += 1) {
+    const end = last(pieces[index - 1])
+    if (gap(last(pieces[index]), end) < gap(pieces[index][0], end)) pieces[index].reverse()
+  }
+  return pieces
+}
+
+/** 区間ごとの折れ線を、継ぎ目の点を1つにしてつなぐ。 */
+export function joinPieces<T>(pieces: ReadonlyArray<readonly T[]>): T[] {
+  return pieces.flatMap((piece, index) => (index === 0 ? piece : piece.slice(1)))
+}
+
+/** (u,v) に最も近い区間。 */
+function nearestSegment(params: PathParams, u: number, v: number, resolution: ViewResolution): PathSegment {
+  let best = params.segments[0]
+  let bestDistSq = Infinity
+  for (const segment of params.segments) {
+    const at = snapToEntity(segment.kind, segment.params, u, v, resolution)
+    const distSq = (at[0] - u) ** 2 + (at[1] - v) ** 2
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq
+      best = segment
+    }
+  }
+  return best
+}
+
+const ENTITY_KIND_TABLE: Record<Exclude<EntityKind, 'path'>, EntityKindSpec> & { path: EntityKindSpec<PathParams> } = {
   // 点は辺を持たない: 折れ線は1点だけで線にならず(`viewport.ts` は点の印で描く)、交点も持たない
   point: {
     pointKeys: [['cx', 'cy']],
@@ -599,11 +684,41 @@ const ENTITY_KIND_TABLE: Record<EntityKind, EntityKindSpec> = {
       )
     },
   },
+  // 作る verb は無い(`envelope_regions` だけが作る)。どの処理も区間ごとに元の種別の処理を呼ぶ。
+  path: {
+    pointKeys: [],
+    handles: (params) =>
+      params.segments.flatMap((segment, index) =>
+        entityHandles(segment.kind, segment.params)
+          .filter((handle) => PATH_SEGMENT_POINTS[segment.kind].includes(handle.key))
+          .map((handle) => ({ ...handle, key: `${index}.${handle.key}` })),
+      ),
+    translate: (params, dx, dy) =>
+      eachSegment(params, (segment) => entityKindSpec(segment.kind).translate(segment.params, dx, dy)),
+    rotate(params, cx, cy, angleDeg, rotateCopies) {
+      // 向きを保つ回転は全体の中心だけを回す(コアの `_rotate_path`)。画面はこの指定を使わないので、写しを持たない。
+      if (!rotateCopies) throw new Error('path: rotateCopies=false は画面に実装していない')
+      return eachSegment(params, (segment) => entityKindSpec(segment.kind).rotate(segment.params, cx, cy, angleDeg, true))
+    },
+    toPoints: (params, resolution) => joinPieces(pathPieces(params, resolution)),
+    pieces: pathPieces,
+    // 円弧の端は点(`handles`)を持たないので、円弧どうしの継ぎ目をここで足す
+    visualCorners: (params) =>
+      params.segments
+        .flatMap((segment) => entityIntersectables(segment.kind, segment.params))
+        .filter((curve) => curve.kind === 'arc')
+        .flatMap((curve) => curveEnds(curve).map((end) => end.at)),
+    intersectables: (params) => params.segments.flatMap((segment) => entityIntersectables(segment.kind, segment.params)),
+    snap(params, u, v, resolution) {
+      const segment = nearestSegment(params, u, v, resolution)
+      return snapToEntity(segment.kind, segment.params, u, v, resolution)
+    },
+  },
 }
 
 // `verb` を持つ種別だけを入れる(`bezier` を `undefined` キーで入れると、verbの綴り間違いがそこへ落ちて幽霊が別の図形になる)。
 const VERB_TO_KIND: Record<string, EntityKind> = Object.fromEntries(
-  (Object.entries(ENTITY_KIND_TABLE) as Array<[EntityKind, EntityKindSpec]>)
+  (Object.entries(ENTITY_KIND_TABLE) as Array<[EntityKind, EntityKindSpec<EntityParams>]>)
     .filter(([, spec]) => spec.verb !== undefined)
     .map(([kind, spec]) => [spec.verb as string, kind]),
 )
@@ -617,22 +732,24 @@ export function entityPointKeys(): Readonly<Record<string, ReadonlyArray<readonl
   )
 }
 
-function entityKindSpec(kind: string): EntityKindSpec {
-  const spec = (ENTITY_KIND_TABLE as Record<string, EntityKindSpec>)[kind]
+/** 種別と `params` の形の対応はコアが保証する(`Entity.__post_init__`)ので、ここで型を広げて引く。 */
+function entityKindSpec(kind: string): EntityKindSpec<EntityParams> {
+  const spec = (ENTITY_KIND_TABLE as Record<string, EntityKindSpec<EntityParams>>)[kind]
   if (!spec) throw new Error(`unknown entity kind: ${kind}`)
   return spec
 }
 
-/** その図形の動かせる点を `{key, u, v}` で返す(`move_sketch_entities` の選択の的)。`key` はコアの参照が持つ `point` の値そのもの。表に無い種別は例外。 */
-export function entityHandles(
-  kind: string,
-  params: Record<string, number>,
-): Array<{ key: string; u: number; v: number }> {
-  return entityKindSpec(kind).pointKeys.map(([xKey, yKey]) => ({
-    key: xKey,
-    u: params[xKey],
-    v: params[yKey],
-  }))
+/** その図形の指せる点(動かせる点と、閉曲線の区間の点)。コアの `sketch.entity_point_position` が同じ名前を受ける。表に無い種別は例外。 */
+export function entityHandles(kind: string, params: EntityParams): EntityHandle[] {
+  const spec = entityKindSpec(kind)
+  if (spec.handles) return spec.handles(params)
+  const values = params as NumericParams
+  return spec.pointKeys.map(([xKey, yKey]) => ({ key: xKey, u: values[xKey], v: values[yKey] }))
+}
+
+/** 動かせる点を持つか。持たない閉曲線は、点を選んでも図形全体でしか動かない。 */
+export function entityHasMovablePoints(kind: string): boolean {
+  return entityKindSpec(kind).pointKeys.length > 0
 }
 
 /**
@@ -645,19 +762,19 @@ export function entityHasIndependentPoints(kind: string): boolean {
 }
 
 /** その図形の「見た目だけの角」(`EntityKindSpec.visualCorners`)を列挙する。`move_sketch_entities` の的にならず、`viewport.ts` の当たり判定が本物の点と同じ優先度で拾う。持たない種別は空配列(正常系なので例外にしない)。 */
-export function entityVisualCorners(kind: string, params: Record<string, number>): Array<[number, number]> {
+export function entityVisualCorners(kind: string, params: EntityParams): Array<[number, number]> {
   return entityKindSpec(kind).visualCorners?.(params) ?? []
 }
 
 /** その図形の交点探索用プリミティブ(`EntityKindSpec.intersectables`)を列挙する。持たない種別(ベジエ)は空配列。 */
-export function entityIntersectables(kind: string, params: Record<string, number>): IntersectableCurve[] {
+export function entityIntersectables(kind: string, params: EntityParams): IntersectableCurve[] {
   return entityKindSpec(kind).intersectables?.(params) ?? []
 }
 
 /** その図形の直線区間の中点(`viewport.ts` の当たり判定がカーソル強調の垂直ティックに使う)。円・円弧・ベジエは対象外。 */
 export function entityMidpoints(
   kind: string,
-  params: Record<string, number>,
+  params: EntityParams,
 ): Array<{ u: number; v: number; direction: readonly [number, number] }> {
   const out: Array<{ u: number; v: number; direction: readonly [number, number] }> = []
   for (const curve of entityIntersectables(kind, params)) {
@@ -815,7 +932,7 @@ function curveIntersections(a: IntersectableCurve, b: IntersectableCurve): Array
  * (閉じた式で解けない)。
  */
 export function sketchIntersections(
-  handles: ReadonlyArray<{ entityId: string; kind: string; params: Record<string, number> }>,
+  handles: ReadonlyArray<{ entityId: string; kind: string; params: EntityParams }>,
 ): Array<{ u: number; v: number; entityIds: readonly [string, string] }> {
   const points: Array<{ u: number; v: number; entityIds: readonly [string, string] }> = []
   // 図形ごとの区間と外接矩形を先に1回だけ作り、外接矩形が離れている組は解かない(長方形 150 個で全組 11,175)。
@@ -846,11 +963,11 @@ export function sketchIntersections(
  * 吸着先(`sketchGuides.ts`)とスケッチの図形の交点に使う。求める組と解き方は `sketchIntersections` と同じ。
  */
 export function intersectionsBetween(
-  a: ReadonlyArray<{ kind: string; params: Record<string, number> }>,
-  b: ReadonlyArray<{ kind: string; params: Record<string, number> }>,
+  a: ReadonlyArray<{ kind: string; params: EntityParams }>,
+  b: ReadonlyArray<{ kind: string; params: EntityParams }>,
 ): Array<{ u: number; v: number; index: number }> {
   const points: Array<{ u: number; v: number; index: number }> = []
-  const prepare = (item: { kind: string; params: Record<string, number> }) => {
+  const prepare = (item: { kind: string; params: EntityParams }) => {
     const curves = entityIntersectables(item.kind, item.params)
     return { curves, box: curvesBox(curves) }
   }
@@ -917,10 +1034,20 @@ function boxesTouch(a: readonly number[], b: readonly number[]): boolean {
  */
 export function entityPoints(
   kind: string,
-  params: Record<string, number>,
+  params: EntityParams,
   resolution: ViewResolution = DEFAULT_RESOLUTION,
 ): Array<[number, number]> {
   return entityKindSpec(kind).toPoints(params, resolution)
+}
+
+/** 図形の折れ線を区間ごとに分けたもの(閉曲線のほかは1本)。`joinPieces` でつなぐと `entityPoints` と同じ。 */
+export function entityPieces(
+  kind: string,
+  params: EntityParams,
+  resolution: ViewResolution = DEFAULT_RESOLUTION,
+): Array<Array<[number, number]>> {
+  const spec = entityKindSpec(kind)
+  return spec.pieces?.(params, resolution) ?? [spec.toPoints(params, resolution)]
 }
 
 /**
@@ -932,7 +1059,7 @@ export function entityPoints(
  */
 export function snapToEntity(
   kind: string,
-  params: Record<string, number>,
+  params: EntityParams,
   u: number,
   v: number,
   resolution: ViewResolution = DEFAULT_RESOLUTION,
@@ -954,11 +1081,16 @@ export function snapToEntity(
  */
 export function snapToEntityGrid(
   kind: string,
-  params: Record<string, number>,
+  params: EntityParams,
   u: number,
   v: number,
   resolution: ViewResolution = DEFAULT_RESOLUTION,
 ): [number, number] {
+  if (isPathParams(params)) {
+    // 最も近い区間だけで決める: 全区間の交点を候補にすると、格子線と交わらない区間の上から離れた区間へ飛ぶ
+    const segment = nearestSegment(params, u, v, resolution)
+    return snapToEntityGrid(segment.kind, segment.params, u, v, resolution)
+  }
   const projected = snapToEntity(kind, params, u, v, resolution)
   const curves = entityIntersectables(kind, params)
   if (curves.length === 0) return projected
@@ -1039,7 +1171,7 @@ function curveEnds(curve: IntersectableCurve): Array<{ at: [number, number]; ver
  * 最近傍点をそのまま返す。
  */
 export function snapToSketchEntity(
-  entity: { kind: string; params: Record<string, number> },
+  entity: { kind: string; params: EntityParams },
   point: string | null,
   u: number,
   v: number,
@@ -1080,7 +1212,7 @@ export function snapSketchPoint(
     | { entityId: string; point: string | null; snapAt?: readonly [number, number] }
     | { snapAt: readonly [number, number] }
     | null,
-  entityOf: (entityId: string) => { kind: string; params: Record<string, number> } | undefined,
+  entityOf: (entityId: string) => { kind: string; params: EntityParams } | undefined,
   resolution: ViewResolution | undefined,
   roundGrid: boolean,
 ): [number, number] {
@@ -1121,7 +1253,7 @@ export function snapToDatumAxis(
 export function ghostEntity(
   verb: string,
   args: Record<string, unknown>,
-): { kind: EntityKind; params: Record<string, number> } | null {
+): { kind: EntityKind; params: EntityParams } | null {
   const kind = VERB_TO_KIND[verb]
   if (!kind) return null
   const spec = entityKindSpec(kind)
@@ -1157,6 +1289,11 @@ function circularStep(count: number, totalAngle: number): number {
   return totalAngle === 360 ? 360 / count : totalAngle / (count - 1)
 }
 
+/** 幽霊の上限に数える本数。閉曲線は区間の数で数える(コアの `pattern._check_copy_count` と同じ)。 */
+function segmentCount(sources: readonly GhostSource[]): number {
+  return sources.reduce((sum, { params }) => sum + (isPathParams(params) ? params.segments.length : 1), 0)
+}
+
 function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
@@ -1168,10 +1305,10 @@ function finiteNumber(value: unknown): number | null {
  */
 function translated(
   kind: string,
-  params: Record<string, number>,
+  params: EntityParams,
   dx: number,
   dy: number,
-): Record<string, number> {
+): EntityParams {
   return { ...params, ...entityKindSpec(kind).translate(params, dx, dy) }
 }
 
@@ -1185,7 +1322,11 @@ function entityPointPair(kind: string, point: string): readonly [string, string]
 }
 
 /** 2つの `params` が**完全に同じ**か(コアの `values == current` と同じ厳密比較)。 */
-function sameParams(left: Record<string, number>, right: Record<string, number>): boolean {
+function sameParams(left: EntityParams, right: EntityParams): boolean {
+  if (isPathParams(left) || isPathParams(right)) {
+    if (!isPathParams(left) || !isPathParams(right) || left.segments.length !== right.segments.length) return false
+    return left.segments.every((segment, index) => sameParams(segment.params, right.segments[index].params))
+  }
   const keys = Object.keys(left)
   if (keys.length !== Object.keys(right).length) return false
   return keys.every((key) => Object.is(left[key], right[key]))
@@ -1204,7 +1345,7 @@ function rotatedTargets(
   args: Record<string, unknown>,
   sources: GhostSource[],
   wholeEntity: boolean,
-): Array<{ kind: EntityKind; params: Record<string, number> }> {
+): Array<{ kind: EntityKind; params: EntityParams }> {
   const center = args.center as unknown
   if (!Array.isArray(center) || center.length !== 2) return []
   const cx = finiteNumber(center[0])
@@ -1213,7 +1354,7 @@ function rotatedTargets(
   if (cx === null || cy === null || angleDeg === null) return []
   // **360の倍数はコアが ValueError にする**(0度と同じで、複製なら元と重なる)。
   if (angleDeg % 360 === 0) return []
-  const out: Array<{ kind: EntityKind; params: Record<string, number> }> = []
+  const out: Array<{ kind: EntityKind; params: EntityParams }> = []
   for (const source of sources) {
     const points = source.points ?? [null]
     // **複製は常に図形まるごと**。動かす側も、図形全体(`null`)が選ばれていれば
@@ -1228,9 +1369,10 @@ function rotatedTargets(
       out.push({ kind: source.kind as EntityKind, params })
       continue
     }
+    if (!entityHasMovablePoints(source.kind)) continue
     // 選ばれた点だけを回す(種別は変わらない)。同じ図形の複数の点は**積み上げる**
     // (コアの `_apply` と同じ。平行移動側と同じ理由)。
-    let params = { ...source.params }
+    let params = { ...(source.params as NumericParams) }
     for (const point of points) {
       const pair = entityPointPair(source.kind, point as string)
       if (pair === null) continue
@@ -1251,7 +1393,7 @@ function rotatedTargets(
  */
 export interface GhostSource {
   kind: string
-  params: Record<string, number>
+  params: EntityParams
   /** 選ばれている点のxキー。`null` は図形1つ全体。省略は「全体」1つと同じ。 */
   points?: Array<string | null>
 }
@@ -1277,7 +1419,7 @@ export function ghostCopies(
   verb: string,
   args: Record<string, unknown>,
   sources: GhostSource[],
-): Array<{ kind: EntityKind; params: Record<string, number> }> {
+): Array<{ kind: EntityKind; params: EntityParams }> {
   if (sources.length === 0) return []
   if (verb === 'move_sketch_entities') {
     // **複製は図形まるごと**である(点だけの複製はできない。コアの `_copy`)。
@@ -1286,25 +1428,23 @@ export function ghostCopies(
     const dx = finiteNumber(args.dx)
     const dy = finiteNumber(args.dy)
     if (dx === null || dy === null) return []
-    return sources.map((source) => {
+    return sources.flatMap((source) => {
       const points = source.points ?? [null]
       // **同じ図形に「辺」と「点」が同時に選ばれていたら辺(全体)が勝つ**
       // (コアの `_normalize_targets`。両方を素直に当てるとその点だけ2回動く)。
       if (wholeEntity || points.includes(null)) {
-        return {
-          kind: source.kind as EntityKind,
-          params: translated(source.kind, source.params, dx, dy),
-        }
+        return [{ kind: source.kind as EntityKind, params: translated(source.kind, source.params, dx, dy) }]
       }
+      if (!entityHasMovablePoints(source.kind)) return [] // コアも断る(閉曲線は1点だけ動かすと開く)
       // 点だけを動かす —— **形が変わる**(線分が伸びる)ので、図形ごと平行移動しては
       // ならない。同じ図形の複数の点は**積み上げてから**1つの姿にする(コアの `_apply`)。
-      let params = { ...source.params }
+      let params = { ...(source.params as NumericParams) }
       for (const point of points) {
         const pair = entityPointPair(source.kind, point as string)
         if (pair === null) continue
         params = { ...params, [pair[0]]: params[pair[0]] + dx, [pair[1]]: params[pair[1]] + dy }
       }
-      return { kind: source.kind as EntityKind, params }
+      return [{ kind: source.kind as EntityKind, params }]
     })
   }
   if (verb === 'pattern_rectangular') {
@@ -1314,8 +1454,8 @@ export function ghostCopies(
     const ny = finiteNumber(args.ny)
     if (dx === null || dy === null || nx === null || ny === null) return []
     if (nx < 1 || ny < 1 || !Number.isInteger(nx) || !Number.isInteger(ny)) return []
-    if (sources.length * (nx * ny - 1) > GHOST_COPY_LIMIT) return []
-    const out: Array<{ kind: EntityKind; params: Record<string, number> }> = []
+    if (segmentCount(sources) * (nx * ny - 1) > GHOST_COPY_LIMIT) return []
+    const out: Array<{ kind: EntityKind; params: EntityParams }> = []
     for (const source of sources) {
       for (let j = 0; j < ny; j += 1) {
         for (let i = 0; i < nx; i += 1) {
@@ -1338,11 +1478,11 @@ export function ghostCopies(
     const totalAngle = finiteNumber(args.total_angle)
     if (cx === null || cy === null || count === null || totalAngle === null) return []
     if (count < 1 || !Number.isInteger(count)) return []
-    if (sources.length * (count - 1) > GHOST_COPY_LIMIT) return []
+    if (segmentCount(sources) * (count - 1) > GHOST_COPY_LIMIT) return []
     // **`rotate_copies` は引数に無い** —— UIは送らず、コアの既定(`True`)が効く
     // (`duocad/verbs/pattern.py` の `pattern_circular`)。ここも同じ既定を使う。
     const step = circularStep(count, totalAngle)
-    const out: Array<{ kind: EntityKind; params: Record<string, number> }> = []
+    const out: Array<{ kind: EntityKind; params: EntityParams }> = []
     for (const source of sources) {
       const spec = entityKindSpec(source.kind)
       for (let i = 1; i < count; i += 1) {

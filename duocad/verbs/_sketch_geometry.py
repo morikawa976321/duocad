@@ -46,6 +46,9 @@ def geometry_signature(kind: str, params: Dict[str, float], *, round_digits: Opt
 
 
 def geometries_overlap(kind: str, left: dict, right: dict, *, tolerance: float) -> bool:
+    """2つの図形が同じ場所に重なるか。閉曲線(`path`)は署名を持たず、線どうしの距離で比べる(`tolerance` は使わない)。"""
+    if kind == "path":
+        return kernel_sketch.same_curve(left["segments"], right["segments"])
     a = geometry_signature(kind, left, round_digits=None)
     b = geometry_signature(kind, right, round_digits=None)
     if a[0] != b[0]:

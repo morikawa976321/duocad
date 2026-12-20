@@ -11,7 +11,7 @@
  * `preview`(投機的実行)は状態を配信しないので、応答は `onState` ではなく `onPreview` へ来る。
  */
 /** 図形の種別。唯一の正は `entityKinds.ts` の表。 */
-import type { EntityKind } from './entityKinds'
+import type { EntityKind, EntityParams } from './entityKinds'
 import type { Applied, ClientMessage, CommandCall, SendCommand, ServerStateKey } from './generated/protocol'
 import type { InterferencePayload } from './interferenceTypes'
 import type { GeometryPayload } from './viewport'
@@ -143,7 +143,7 @@ export interface SketchFrame {
 export interface SketchEntity {
   entity_id: string
   kind: EntityKind
-  params: Record<string, number>
+  params: EntityParams
 }
 
 /** 計算された閉領域。`positions`/`indices` は画面へ描くための三角形(コアが測る)。 */
@@ -165,7 +165,7 @@ export interface SketchState {
   /** 平面が壊れている(貼った面が消えた等)ときだけ null。 */
   frame: SketchFrame | null
   /** 反復を展開した実際に見えるもの。描画は必ずこちらを使う。 */
-  drawn: Array<{ kind: EntityKind; params: Record<string, number> }>
+  drawn: Array<{ kind: EntityKind; params: EntityParams }>
   /** 人が値を打ち直す対象(反復は展開しない)。 */
   entities: SketchEntity[]
   regions: SketchRegion[]
@@ -355,7 +355,7 @@ export interface PreviewPayload {
   sketch_ghost: {
     sketch_id: string
     /** `sketch_id` を持つ図形はそのスケッチの平面に描く(無ければ外側の `sketch_id`)。 */
-    entities: Array<{ kind: string; params: Record<string, number>; sketch_id?: string }>
+    entities: Array<{ kind: string; params: EntityParams; sketch_id?: string }>
     pieces: number
   } | null
   /**
@@ -498,7 +498,7 @@ export type MeasureItem =
       /** 点を指したときだけ(`position` の世界座標)。 */
       world?: number[]
       /** 図形全体を指したときだけ(解決済みの素の数値)。 */
-      params?: Record<string, number>
+      params?: EntityParams
       /** 線分・楕円の図形全体を指したときだけ。 */
       length?: number
       /** 線分の図形全体を指したときだけ(端点の世界座標)。 */
@@ -530,7 +530,7 @@ export interface SelectionInfoPayload {
 export interface SketchGuidesPayload {
   request_id: number | null
   sketch_id: string
-  entities: Array<{ kind: string; params: Record<string, number> }>
+  entities: Array<{ kind: string; params: EntityParams }>
   points: Array<[number, number]>
   errors: string[]
   error: string | null

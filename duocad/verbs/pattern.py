@@ -15,8 +15,8 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, List, Sequence
 
-from ._common import editable_sketch
-from ._sketch_geometry import geometry_signature as _geometry_signature
+from ._common import OVERLAP_TOLERANCE, editable_sketch
+from ._sketch_geometry import geometries_overlap, geometry_signature
 from ..document import Document, unknown_id_message
 from ..oplog import Operation, register_verb
 from ..entry import entry
@@ -26,6 +26,7 @@ from ..sketch import (
     add_entities,
     circular_pattern_step,
     entity_kind_ops,
+    entity_segment_count,
     get_sketch,
     new_entity_id,
     point_2d,
@@ -58,11 +59,22 @@ Placement = Callable[[str, Dict[str, float]], List[Dict[str, float]]]
 MAX_PATTERN_COPIES = 2500
 
 
-def _check_copy_count(sources: int, copies_per_source: int) -> None:
+def _coincides(kind: str, copy: Dict[str, Any], original: Dict[str, Any]) -> bool:
+    if kind == "path":
+        return geometries_overlap(kind, copy, original, tolerance=OVERLAP_TOLERANCE)
+    return geometry_signature(kind, copy) == geometry_signature(kind, original)
+
+
+def _check_copy_count(doc: Document, sketch_id: str, entity_ids: Sequence[str], copies_per_source: int) -> None:
+    """閉曲線(`path`)は区間の数で数える(重さは辺の数で決まる)。"""
+    sources = sum(
+        entity_segment_count(entity.kind, entity.params)
+        for entity in _source_entities(get_sketch(doc, sketch_id), sketch_id, entity_ids)
+    )
     total = sources * copies_per_source
     if total > MAX_PATTERN_COPIES:
         raise ValueError(
-            f"反復で増える図形が多すぎる({sources}個 × {copies_per_source}複製 = {total} > {MAX_PATTERN_COPIES})。"
+            f"反復で増える図形が多すぎる({sources}個 × {copies_per_source}複製 = {total} > {MAX_PATTERN_COPIES}。閉曲線は区間の数で数える)。"
             "個数か反復する図形を減らす"
         )
 
@@ -172,7 +184,7 @@ def pattern_rectangular(
     if not math.isfinite(delta_x) or not math.isfinite(delta_y):
         raise ValueError(f"dx/dy must be finite numbers, got dx={dx!r}, dy={dy!r}")
     entity_ids = _require_entities(entities, VERB_PATTERN_RECTANGULAR)
-    _check_copy_count(len(entity_ids), nx_i * ny_i - 1)
+    _check_copy_count(doc, sketch_id, entity_ids, nx_i * ny_i - 1)
     return _bake(
         doc,
         VERB_PATTERN_RECTANGULAR,
@@ -229,7 +241,7 @@ def pattern_circular(
         raise ValueError(f"total_angle must satisfy 0 < angle <= 360, got {total_angle!r}")
     cx, cy = point_2d(center, "center")
     entity_ids = _require_entities(entities, VERB_PATTERN_CIRCULAR)
-    _check_copy_count(len(entity_ids), count_i - 1)
+    _check_copy_count(doc, sketch_id, entity_ids, count_i - 1)
 
     sketch = get_sketch(doc, sketch_id)
     step = circular_pattern_step(count_i, angle)
@@ -237,14 +249,14 @@ def pattern_circular(
         resolved = dict(entity.params)
         ops = entity_kind_ops(entity.kind)
         ecx, ecy = ops.center_2d(resolved)
-        if abs(ecx - cx) > 1e-9 or abs(ecy - cy) > 1e-9:
+        # 閉曲線の中心は範囲の中央で、3回対称の輪などでは対称の中心とずれるので、ここでは外さない
+        if entity.kind != "path" and (abs(ecx - cx) > 1e-9 or abs(ecy - cy) > 1e-9):
             continue  # 中心が回転中心から離れていれば、複製は元と別の場所に出る
         # 中心が回転中心と一致する図形は、複製が元と**幾何として**重なることがある(円は常に、円弧・線分・長方形・楕円は
         # 対称な角度で。rotate_copies=False は全種別で位置が動かない)。重なる複製が1つでもあれば断る。
-        original = _geometry_signature(entity.kind, resolved)
         for index in range(1, count_i):
             copy = ops.rotate(resolved, cx, cy, index * step, bool(rotate_copies))
-            if _geometry_signature(entity.kind, copy) == original:
+            if _coincides(entity.kind, copy, resolved):
                 raise ValueError(
                     f"entity {entity.id!r} is centred on the pattern pivot ({cx}, {cy}); "
                     f"copy {index} (rotated {index * step:g} deg) would coincide with the original "

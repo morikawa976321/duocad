@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import './ts_resolve_hook.mjs'
 
-const { selectionInfoRows } = await import('../web/src/selectionInfoText.ts')
+const { selectionInfoRows, selectionInfoTitle } = await import('../web/src/selectionInfoText.ts')
 
 const face = (surface_kind, extra = {}) => ({
   kind: 'face',
@@ -45,4 +45,17 @@ assert.equal(
   '0 でも載っていれば出す(「無い」と取り違えない)',
 )
 
-console.log('OK: selectionInfoRows(face)')
+// 閉曲線: 見出しに区間の数、行に種別ごとの本数。区間の値は並べない
+const names = { body: () => '', sketch: () => 'スケッチ1', entity: () => '#4' }
+const segment = (kind) => ({ kind, params: {} })
+const loop = {
+  kind: 'sketch_entity', sketch: 's', entity: 'e', entity_kind: 'path', point: null,
+  params: { segments: [segment('line'), segment('arc'), segment('line')] },
+}
+assert.equal(selectionInfoTitle(loop, names), '閉曲線(3本) #4 · スケッチ1')
+assert.deepEqual(selectionInfoRows(loop), [{ label: '区間', value: '線分 2本・円弧 1本' }])
+// コアは点の項目に `params` を載せない(`measure.py`)
+const { params: _, ...loopPoint } = { ...loop, point: '2.x1' }
+assert.equal(selectionInfoTitle(loopPoint, names), '点 · スケッチ1 / 閉曲線 #4の区間 2 の終点')
+
+console.log('OK: selectionInfoText')

@@ -37,14 +37,16 @@
 }
 
 :root {
+  /* ブラウザが描く部分(スクロールバー・未チェックのチェックボックス・`select` の開いた一覧)を暗くする。無いと白で描かれる。 */
+  color-scheme: dark;
   --bg: oklch(17% 0.006 250);
   --panel: oklch(20.5% 0.006 250);
-  /* 区画境界(header/.toolbar/.sidebarのborder)と、input/button/.tagの枠を兼ねる。
-     枠が一緒に強くなるのは意図どおり(枠だけ弱くしたい理由が無い限りトークンを分けない)。 */
+  /* 区画境界(header/.toolbar/.sidebarのborder)。 */
   --line: oklch(40% 0.008 250);
   --line-soft: oklch(26% 0.007 250);
   --text: oklch(89% 0.008 95);
-  --dim: oklch(62% 0.012 95);
+  /* `--control-bg-hover` の上の小さい文字でも 4.5:1 を満たす明度(実測: 71% で 4.61、70% は 4.41)。 */
+  --dim: oklch(71% 0.012 95);
   --dim-2: oklch(57% 0.01 95);
   /* 通らない理由・失敗(入力欄の赤・結果が信用できない通知・AI のエラー行)。琥珀(--accent)は
      「人の手が要る」であって失敗ではないので、別の色を1つだけ持つ。 */
@@ -53,6 +55,8 @@
   --accent-soft: oklch(76% 0.15 68 / 0.16);
   --accent-line: oklch(76% 0.15 68 / 0.4);
   --input-bg: oklch(14% 0.006 250);
+  /* 打ち込む欄の枠。凹みの面はパネルとの比が 1.11:1 しかないので、枠で 3:1(実測 3.01)を持たせる。 */
+  --input-line: oklch(50% 0.007 250);
   /* 左右サイドバーの幅 `--data-panel-w` / `--sidebar-w` はここに置かない: 正は panelWidths.ts で、
      App.svelte が `.main` の style に書く(トーストも `--sidebar-w` を読んで右上へ寄る)。 */
   /* ビューポート左上に浮くブラウザ(`BrowserPanel.svelte`)の幅。**設定ダイアログが
@@ -70,10 +74,12 @@
   --fs: 13px;
   --fs-meta: 11px;
 
+  /* アイコンだけのボタン(`IconButton.svelte`)の一辺。ブラウザの行の高さと、見出し・通知の札の余白もこれで決まる。 */
+  --icon-button: 28px;
+
   /* ---- 操作子の面 ----
      **ボタンは線ではなく面で見せる。** 打ち込む欄は凹み(--input-bg、地より暗い)・
-     押すものは出っぱり(--control-bg、地より明るい)で見分け、線は区画に譲る
-     (上の --line のコメントが言う「枠だけ弱くしたい理由」がこれである)。 */
+     押すものは出っぱり(--control-bg、地より明るい)で見分け、ボタンに線は持たせない。 */
   --control-bg: oklch(28.5% 0.007 250);
   --control-bg-hover: oklch(34% 0.009 250);
 }
@@ -165,6 +171,11 @@ header {
   flex: 0 0 auto;
 }
 
+/* ボタンが2段になっても、見出しを1段目の文字の高さに保つ。 */
+.toolbar .command-row:has(> .command-body) {
+  align-items: baseline;
+}
+
 /* verb ボタン列。`.mode-row` と同型 —— ボタンとプロンプトを直接並べる。 */
 .toolbar .command-body {
   display: flex;
@@ -172,7 +183,8 @@ header {
   align-items: center;
   gap: 8px;
   row-gap: 6px;
-  flex: 1 1 auto;
+  /* 基準の幅は 0。`auto` だと、ボタンが1行に収まらない窓で列ごと見出しの下へ落ちる。 */
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -235,13 +247,18 @@ header {
 
 /* 読み札(`<span class="tag">`)と押せる札(`<button class="tag">`)を同じ見た目にしない ——
    **形が同じである以上「押せるかどうか」は押してみるまで分からない**。
-   分ける手段は面(下の button のルール)であって枠ではない —— 枠は1pxぶん確保したまま
+   分ける手段は面(下の button のルール)と文字色であって枠ではない —— 枠は1pxぶん確保したまま
    色だけ変える。太らせたり消したりすると高さが動き、ヘッダとツールバーの行高、
    ひいてはビューポートの実寸(冒頭の不変条件)に響く。 */
 .tag {
   padding: 0 6px;
   border: 1px solid transparent;
   color: var(--dim);
+}
+
+/* 押せる札が `--dim` のままだと無効ボタンと見分けにくい。`.tag.on` の琥珀は詳細度で勝つ。 */
+button.tag {
+  color: var(--text);
 }
 
 /* 人の手が要る状態(未保存・編集中・貼る先待ち)。**読み札は琥珀の文字だけで言う** ——
@@ -360,15 +377,6 @@ p.hint {
 
 /* パネルが書き写していた共有の部品(AiPanel / BrowserPanel / FilesPanel / OptimizePanel / SettingsDialog)。
    位置・幅・z-index は各パネルの ID の規則が持ち、ここは見た目だけ。 */
-/* 畳むボタン。面を持たず、hover で琥珀になる(hover の規則は下、`button:not(:disabled):hover` の後ろ)。 */
-.caret {
-  padding: 0 4px;
-  border: none;
-  background: none;
-  color: var(--dim);
-  line-height: 1;
-}
-
 /* ヘッダーの残り幅を埋めて、後ろのものを右端へ押し出す。 */
 .spacer {
   flex: 1 1 auto;
@@ -422,12 +430,17 @@ button {
   border: 1px solid transparent;
 }
 
-/* 打ち込む欄は**凹ませる**(地より暗い面＋淡い枠)。 */
+/* 打ち込む欄は**凹ませる**(地より暗い面＋枠)。 */
 input {
   width: 7em;
   text-align: right;
   background: var(--input-bg);
-  border-color: var(--line-soft);
+  border-color: var(--input-line);
+}
+
+/* ブラウザ既定の薄字(#757575)は `--input-bg` の上で 4.5:1 に届かない(実測 4.33)。 */
+::placeholder {
+  color: var(--dim);
 }
 
 /* 押すものは**出っぱらせる**(地より明るい面。枠は持たない)。 */
@@ -464,13 +477,7 @@ button:not(:disabled):hover {
   border-color: var(--accent);
 }
 
-/* 上の hover と同じ詳細度 (0,2,1) なので**後ろに置くことで勝つ**(前へ動かすと面と琥珀の枠が付く)。
-   `.caret` は背景を上書きしない(畳むボタンの hover は色と枠だけ変える。背景は上の規則のまま)。 */
-button.caret:not(:disabled):hover {
-  color: var(--accent);
-  border: none;
-}
-
+/* 上の hover と同じ詳細度 (0,2,1) なので**後ろに置くことで勝つ**(前へ動かすと面と琥珀の枠が付く)。 */
 button.row-button:not(:disabled):hover {
   background: var(--control-bg);
   border-color: transparent;
@@ -478,8 +485,7 @@ button.row-button:not(:disabled):hover {
 
 /* 選ぶ欄は押して開くものなので `button` と同じ出っぱりにし、右端に下向きの山を描く。
    `appearance: none` で素の白い箱を消す。山は SVG の data URI だと CSS 変数が効かないのでグラデーション2枚で描く
-   (`background` の一括指定で上書きすると山が消えるので、hover・disabled は `background-color` だけ変える)。
-   `color-scheme: dark` は開いた一覧(OS が描く部分)を暗くするため。 */
+   (`background` の一括指定で上書きすると山が消えるので、hover・disabled は `background-color` だけ変える)。 */
 select {
   font: inherit;
   color: var(--text);
@@ -487,7 +493,6 @@ select {
   border: 1px solid transparent;
   border-radius: 0;
   appearance: none;
-  color-scheme: dark;
   background-color: var(--control-bg);
   background-image:
     linear-gradient(45deg, transparent 50%, var(--dim) 50%),
@@ -517,6 +522,11 @@ input:focus,
 button:focus,
 select:focus {
   outline: 1px solid var(--accent);
+}
+
+/* 欄の枠を残すと、すぐ外の outline と二重線になる。 */
+input:focus {
+  border-color: transparent;
 }
 
 /* 押せないものは**面を薄める**。消し切らないのは、そこに操作があること自体は

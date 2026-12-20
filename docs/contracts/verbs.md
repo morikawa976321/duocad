@@ -64,7 +64,7 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
 
 ### 既知の穴(判断)
 
-`move_body` の `copy=True` で、対象がその軸まわりの回転対称を持つ角度(立方体を自分の中心軸で90度など)を指すと元と完全に重なる複製ができる。スケッチ側は図形の幾何を座標の許容差(1e-9mm)で比較して弾く(`_common.overlaps_original` と `_sketch_geometry`。線分の端点の入れ替え・長方形の角と向き・楕円の軸・円弧の角度の巻きも吸収する。新しく作る複製だけで、redo / 再生は従来の `params` の厳密一致のみ)が、ソリッドに安くて健全な判定が無い(境界箱の一致は L 字180度回転の正当な場合を誤って断り、最小距離 `BRepExtrema_DistShapeShape` は角を共有する正当な複製を誤って断り、ブーリアン共通部分は重い)。**不健全な判定を入れるより通す**を選んだ(注意書きは `duocad/verbs/move_body.py`)。
+`move_body` の `copy=True` で、対象がその軸まわりの回転対称を持つ角度(立方体を自分の中心軸で90度など)を指すと元と完全に重なる複製ができる。スケッチ側は図形の幾何を座標の許容差(1e-9mm)で比較して弾く(`_common.overlaps_original` と `_sketch_geometry`。線分の端点の入れ替え・長方形の角と向き・楕円の軸・円弧の角度の巻きも吸収する。新しく作る複製だけで、redo / 再生は従来の `params` の厳密一致のみ)が、ソリッドに安くて健全な判定が無い(境界箱の一致は L 字180度回転の正当な場合を誤って断り、最小距離 `BRepExtrema_DistShapeShape` は角を共有する正当な複製を誤って断り、ブーリアン共通部分は重い)。**不健全な判定を入れるより通す**を選んだ(注意書きは `duocad/verbs/move_body.py`)。 閉曲線(`path`)だけは区間の数値を比べず、線どうしの距離(0.002 mm)で比べる(`kernel_sketch.same_curve`)。0.002 mm 以内に並ぶだけの複製も断る(通すと、線の間の幅 1e-3 mm の帯が領域になる)。対称な輪を対称の中心で回しても、円弧の端の角度は 3.6e-5 度ずれ、継ぎ目の極小の線分で区間の数も変わる。円形反復も、閉曲線では中心の一致を前提にせずに比べる(範囲の中央は、3回対称の輪などで対称の中心とずれる)。
 
 ## 数値引数の既定値(`NumberArgSpec.default`)と空欄軸
 
@@ -85,7 +85,7 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
 - **軸(`mirror_sketch_entities`)・回転中心(`move_sketch_entities` の `center_entity`)に別のスケッチの図形を指すときは、対象と (u, v) が同じ平面上の同じ点を指すこと**(`_common.require_same_uv_plane`)。数値の (u, v) を対象の座標へそのまま当てるので、平面が違うと黙って別の場所に映る・回る。向きが同じで原点が法線方向にずれただけのオフセットしたスケッチは通す。
 - **長方形は軸が斜めでも長方形のまま鏡映される**(`sketch._mirror_rectangle` が向きを `2φ - angle`、基準の角を元の「height 側の隣の角」の鏡像にして1つの長方形を返す)。
 - **円弧の鏡映は始点・終点を入れ替えてから角度を映す**(`new_start = 2*axis_angle - end`、`new_end = 2*axis_angle - start`)。鏡映は向きを反転するので別々に映すと掃引方向が壊れる。掃引量(`end-start`)は保たれる。
-- `EntityKindOps.mirror`(7種別とも実装。`mirror(params, ax, ay, ux, uy) -> Dict[str, float]`、rotate と同じく**同じ種別の `params` を1つ返す**)、`kernel.mirror_shape(shape, point, normal)`(`gp_Trsf.SetMirror`。常に独立した複製を返す)。
+- `EntityKindOps.mirror`(全種別が実装。`mirror(params, ax, ay, ux, uy) -> Dict[str, float]`、rotate と同じく**同じ種別の `params` を1つ返す**)、`kernel.mirror_shape(shape, point, normal)`(`gp_Trsf.SetMirror`。常に独立した複製を返す)。
 - **鏡映基準の指し方は既存の `PickArgSpec`(対象とは別チャンネルで図形を1つ直接ピック)に種別を足して実現。** `PickTarget = 'edge'|'vertex'|'face'|'body'|'sketchPoint'|'sketchEntity'`。`face` は `PickEvent.hit`、`sketchEntity` は `PickEvent.sketchEntity`(点は落とす)から拾う。種別は `PickEvent` が既に持つものから選ぶ(新しい当たり判定を作らない)。
 - **`MIRROR_SKETCH_ENTITIES`**(`commands/sketch.ts`): 対象は選択、`axis` は `sketchEntity` ピック(必須・自動で構える)。`build` は `{axis}` だけを送り、`runsWithoutSketchId` は true。`catalog.py` は `ws="table"`(必須の引数1つなので表の規約に合う。`special` は `_dispatch` に手書き分岐を増やす)。
 - **`MIRROR_BODY`**(`commands/features.ts`): `base_plane` の choice は XY/XZ/YZ + 4つめ `'face'`(「面を選ぶ」)。`'face'` はサーバへ行かず、`build` が `plane_face` へ読み替える印(コアの `base_plane` は XY/XZ/YZ のみ)。面ピックは `when: base_plane==='face'` で開く(外すと起動した瞬間に面ピックが開いて対象を選び直せない)。`mirror_body` は `ws="special"` で `plane_face` も WS に開いている(`_dispatch` が `plane_face=message.get("plane_face")` を渡す)。
@@ -205,10 +205,14 @@ pattern/move/mirror/boolean/envelope/extrude/revolve 系の verb と、そのプ
 
 ## envelope_regions(スケッチの包絡)
 
-- 呼ぶ面は MCP/セッション `envelope_regions(radius=0, offset=0)`(対象は確定選択の領域。WS は radius・offset 必須)。verb は `duocad/verbs/envelope_regions.py`、幾何は `kernel_sketch.envelope_faces`/`face_boundary_entities`。プレビューは投機実行でなく `preview_envelope_regions`(分裂しても失敗にせず全部の線と個数を返す)。
-- **結果は線分・円弧・円・閉じた楕円・3次ベジエ。正確な図形に直せない辺(楕円のずらし曲線・楕円弧・有理 B-スプライン)は誤差 0.001 mm 以下の3次ベジエの列で近似する(`kernel_sketch.edge_entities`。応答の `approximated` が数)。面がちょうど 1 枚でなければ ValueError で何も変えない。** redo/replay はログの図形数値を使う。
+- 呼ぶ面は MCP/セッション `envelope_regions(radius=0, offset=0)`(対象は確定選択の領域。WS は radius・offset 必須)。verb は `duocad/verbs/envelope_regions.py`、幾何は `kernel_envelope.envelope_faces`、境界の図形は `kernel_sketch.face_boundary_loops`。プレビューは投機実行でなく `preview_envelope_regions`(分裂しても失敗にせず全部の線と個数を返す)。
+- **結果は線分・円弧・円。楕円・ベジエの辺は、包む前に誤差 0.0005 mm 以下の円弧の列に直す(`kernel_arc_fit`。応答の `approximated` がその区間の数)。形の変わらなかった楕円は元の楕円、R = d = 0 と「埋まる所が無く d = 0」は元の辺のまま返す。面がちょうど 1 枚でなければ ValueError で何も変えない。** redo/replay はログの図形数値を使う。
+- **閉曲線1本(外周・穴)につき図形1つ。** 2辺以上の1周は `path`、円と元の楕円はその図形のまま。`created` はその図形の ID、`approximated` は近似した**区間**の数。`kernel_sketch.face_boundary_loops` が端のつながりを確かめられなかった1周は、`path` にせず1本ずつの図形で返す。
+- **`path` の `segments` は書き換えない。** `dict(entity.params)` の写しどうしが同じ列を共有するので、変えるときは新しい列を作る(`sketch._each_segment`)。区間の始点・終点の向きは1周をたどる向きとそろっていない(円弧は常に反時計回り)。
+- **`path` の点は「指せる」だけで「動かせない」。** 動かせる点は `sketch.entity_point_keys`(`path` は空)、指せる点の座標は `sketch.entity_point_position`(`"3.x0"` の形。名前は `PATH_SEGMENT_POINTS`)。画面の `entityHandles` と同じ名前にする(`tests/test_entity_kind_tables.py`)。
+- **数で重さを見積もる所は区間の数で数える**(`sketch.entity_segment_count`。反復の上限 `MAX_PATTERN_COPIES` と幽霊の上限 `GHOST_COPY_LIMIT`)。
 - **依存禁止**: 領域の添字(後の編集で指す先が変わる)。負のオフセットを OCCT へ直接頼むこと。
-- **罠**: 同心円の面の内向きオフセットは失敗する(箱 − 補集合の拡大で代替)。詳細は docs/CAD_LIBRARY_PITFALLS.md。
+- **罠**: OCCT のオフセットは、同心円の面を内へずらすと失敗し、ほかの面でも例外を出さずに違う形を返すことがある。段ごとに `kernel_envelope._offset_error` で検算し、縮める段と検算に通らない拡大は辺ごとの帯で組み(`_offset_by_bands`)、それでも通らなければ ValueError。詳細は docs/CAD_LIBRARY_PITFALLS.md。
 
 ## project_to_sketch / project_outline(スケッチの投影)
 
