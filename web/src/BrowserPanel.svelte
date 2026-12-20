@@ -22,6 +22,7 @@
    */
   import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
+  import NumberField from './NumberField.svelte'
   import { renameTarget } from './renameDraft'
   import type { BasePlaneName, BodyMeta } from './session'
   import type { SectionState } from './viewport'
@@ -98,10 +99,6 @@
     // 欄を状態に戻す。同じ値に評価される式(`10/2` → 5 のまま)では Svelte が欄を書き直さないのでここで戻す。
     // 読めない式(`abc`・`1/0`)は位置が変わらない(理由はトーストが言う)ので、不正な文字を欄に残さず直前の位置に戻す。
     input.value = formatPosition(section.position)
-  }
-
-  function blurOnEnter(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !isImeKey(event)) (event.target as HTMLInputElement).blur()
   }
 
   let open = $state(true)
@@ -344,15 +341,14 @@
             </div>
             <label class="section-row">
               <span class="dim">{sectionAxis(section.plane)}</span>
-              <input
+              <NumberField
                 id="section-position"
-                type="text"
+                unit="mm"
                 value={formatPosition(section.position)}
                 onchange={commitPosition}
-                onkeydown={blurOnEnter}
+                onenter={(event) => event.currentTarget.blur()}
                 title="平面の位置(単位は mm)。数式も打てる"
               />
-              <span class="dim">mm</span>
             </label>
             <label class="section-row section-invert">
               <input
@@ -659,7 +655,7 @@
     cursor: pointer;
   }
 
-  .section-row input[type='text'] {
+  .section-row :global(.number-field) {
     flex: 1 1 auto;
     min-width: 0;
   }
