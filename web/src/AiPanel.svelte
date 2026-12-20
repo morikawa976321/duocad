@@ -16,8 +16,8 @@
   import { inputBlockedReason, resultDetail, resultLine, toolFailureReason, usageLine } from './aiResult'
   import { toolLine, toolRawLine } from './aiToolLine'
   import type { CommandDef } from './commands/command'
+  import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
-  import PanelHeader from './PanelHeader.svelte'
   import type { AiProviderKind, AiStatus, AiThinking, AiTranscriptEntry, ConnectionStatus } from './session'
 
   let {
@@ -142,7 +142,15 @@
 </script>
 
 <section class="ai-panel" class:collapsed={!open}>
-  <PanelHeader title="AI" toggleId="ai-collapse" {open} ontoggle={() => (open = !open)}>
+  <div class="ai-head">
+    <IconButton
+      id="ai-collapse"
+      icon={open ? 'down' : 'right'}
+      label={open ? 'AI を畳む' : 'AI を開く'}
+      onclick={() => (open = !open)}
+      aria-expanded={open}
+    />
+    <strong>AI</strong>
     {#if status}
       <span class="value">
         {PROVIDER_LABEL[status.provider] ?? status.provider}
@@ -187,7 +195,7 @@
         接続先
       </button>
     {/if}
-  </PanelHeader>
+  </div>
 
   {#if open}
     {#if settingsOpen && hasSettings}
@@ -300,6 +308,20 @@
 
   .ai-panel.collapsed {
     flex: 0 0 auto;
+  }
+
+  .ai-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    flex: 0 0 auto;
+  }
+
+  /* アイコンの周りの空きを外へ逃がし、三角をパネルの余白の線に寄せる。 */
+  .ai-head > :global(#ai-collapse) {
+    margin: 0 -4px 0 -8px;
   }
 
   .badge.running {

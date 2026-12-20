@@ -70,7 +70,7 @@
   --fs: 13px;
   --fs-meta: 11px;
 
-  /* アイコンだけのボタン(`IconButton.svelte`)の一辺。ブラウザの行の高さと通知の札の余白もこれで決まる。 */
+  /* アイコンだけのボタン(`IconButton.svelte`)の一辺。ブラウザの行の高さと、見出し・通知の札の余白もこれで決まる。 */
   --icon-button: 28px;
 
   /* ---- 操作子の面 ----
@@ -123,13 +123,20 @@ header {
   background: var(--panel);
   padding: 8px 16px;
   flex: 0 0 auto;
+}
+
+/* モードの札と操作。常に1行(in-flow) —— 入退室で行内容は変わるが行数は増えない。 */
+.toolbar .mode-row {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  margin-bottom: 6px;
 }
 
 /* ツールバー行の見出し列。**header 横並びの `.label`(5.5em)と同じ** ——
-   全部の行(`ToolbarRow.svelte`)で縦に揃える。 */
+   モード行・コマンド行・overlay 行で縦に揃える。 */
 .toolbar .label {
   width: auto;
   min-width: 5.5em;
@@ -137,45 +144,43 @@ header {
   color: var(--dim);
 }
 
-/* ツールバーの行(`ToolbarRow.svelte`)。 */
-.toolbar-row,
-.toolbar-row-body {
+/* CommandHost / overlay 行。`.mode-row` と同じ gap。 */
+.toolbar .command-row {
   display: flex;
   align-items: center;
+  min-height: 26px;
+  gap: 8px;
   flex-wrap: wrap;
-  gap: 6px 8px;
-}
-
-.toolbar-row {
+  row-gap: 6px;
   position: relative;
-}
-
-/* 見出しは折り返さず、中身だけがその右で折り返す。見出しは中身の1行目に揃える。 */
-.toolbar-row.labelled {
-  flex-wrap: nowrap;
-  align-items: baseline;
-}
-
-.toolbar-row-body {
-  flex: 1 1 0;
-  min-width: 0;
 }
 
 /* パネル内の `.value { flex: 1 1 auto }` はツールバー行では効かせない ——
    プロンプトやピック結果が行の折り返しを壊し、右端の gap が消えて見える。 */
-.toolbar-row .value {
+.toolbar .command-row .value {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 16em;
 }
 
-.toolbar-row > button,
-.toolbar-row-body > button {
+.toolbar .command-row > button,
+.toolbar .command-body > button {
   flex: 0 0 auto;
 }
 
-.toolbar-row-body > #command-prompt,
-.toolbar-row-body > .prompt-space {
+/* verb ボタン列。`.mode-row` と同型 —— ボタンとプロンプトを直接並べる。 */
+.toolbar .command-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  row-gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.toolbar .command-body > #command-prompt,
+.toolbar .command-body > .prompt-space {
   flex: 0 0 auto;
   margin-left: auto;
   min-width: 0;
@@ -185,7 +190,7 @@ header {
   white-space: nowrap;
 }
 
-.toolbar-row-body > .prompt-space {
+.toolbar .command-body > .prompt-space {
   visibility: hidden;
 }
 
@@ -196,7 +201,7 @@ header {
   overflow-wrap: anywhere;
 }
 
-.toolbar-overlay .toolbar-row:not(:first-child)::before {
+.toolbar-overlay .command-row:not(:first-child)::before {
   content: '';
   position: absolute;
   left: 0;
@@ -246,6 +251,11 @@ header {
    箱で言うと、画面でいちばん目立つのが「押せないもの」になる。 */
 .tag.on {
   color: var(--accent);
+}
+
+button.tag.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* ヘッダーの**右端**へ押し出す(右サイドバーの開閉ボタン)。
@@ -377,10 +387,6 @@ p.hint {
   border: 1px solid var(--line);
 }
 
-.floating-panel > .panel-header {
-  margin-bottom: 6px;
-}
-
 /* **行そのものを押すボタン**(ブラウザのスケッチ行・ファイル一覧の行)。押せるものは面で見せるのが
    既定(`button`)だが、それは「行の中に置かれた操作子」の話で、行が20並ぶと面が20枚並ぶ ——
    素のまま、hover でだけ光る(hover の規則は下)。 */
@@ -506,13 +512,6 @@ select:focus {
 button:disabled {
   color: var(--dim-2);
   background: color-mix(in oklab, var(--control-bg) 45%, transparent);
-}
-
-/* 押されているボタン。`button:disabled` より後ろに置く: 引数を集めている間の verb は無効だが、起動中の印は残す。 */
-button.on {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
 }
 
 select:disabled {

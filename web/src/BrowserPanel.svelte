@@ -22,11 +22,8 @@
    */
   import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
-  import NumberField from './NumberField.svelte'
-  import PanelHeader from './PanelHeader.svelte'
   import { renameTarget } from './renameDraft'
   import type { BasePlaneName, BodyMeta } from './session'
-  import SegmentedButtons from './SegmentedButtons.svelte'
   import type { SectionState } from './viewport'
 
   let {
@@ -101,6 +98,10 @@
     // 欄を状態に戻す。同じ値に評価される式(`10/2` → 5 のまま)では Svelte が欄を書き直さないのでここで戻す。
     // 読めない式(`abc`・`1/0`)は位置が変わらない(理由はトーストが言う)ので、不正な文字を欄に残さず直前の位置に戻す。
     input.value = formatPosition(section.position)
+  }
+
+  function blurOnEnter(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !isImeKey(event)) (event.target as HTMLInputElement).blur()
   }
 
   let open = $state(true)
@@ -285,7 +286,16 @@
 
 <!-- `browser-panel` のクラスは viewport.ts の `browserPanelRight` が探す(断面のハンドルをこの列の外へ出す)。 -->
 <aside class="browser-panel" class:collapsed={!open} bind:this={panelEl}>
-  <PanelHeader title="ブラウザ" toggleId="browser-collapse" {open} ontoggle={() => (open = !open)} />
+  <div class="browser-header">
+    <IconButton
+      id="browser-collapse"
+      icon={open ? 'down' : 'right'}
+      label={open ? 'ブラウザを畳む' : 'ブラウザを開く'}
+      onclick={() => (open = !open)}
+      aria-expanded={open}
+    />
+    <strong>ブラウザ</strong>
+  </div>
 
   {#if open}
     <div class="browser-body" onscroll={() => (menuId = null)}>
@@ -319,28 +329,30 @@
         </div>
         {#if section.on}
           <div class="section-controls">
-            <SegmentedButtons
-              small
-              label="断面の平面"
-              options={SECTION_PLANES.map((plane) => ({
-                value: plane,
-                label: plane,
-                id: `section-plane-${plane}`,
-                title: `${plane} 平面で切る`,
-              }))}
-              value={section.plane}
-              onselect={onSectionPlane}
-            />
+            <div class="section-planes">
+              {#each SECTION_PLANES as plane (plane)}
+                <button
+                  id={`section-plane-${plane}`}
+                  class="tag"
+                  class:on={section.plane === plane}
+                  onclick={() => onSectionPlane(plane)}
+                  title={`${plane} 平面で切る`}
+                >
+                  {plane}
+                </button>
+              {/each}
+            </div>
             <label class="section-row">
               <span class="dim">{sectionAxis(section.plane)}</span>
-              <NumberField
+              <input
                 id="section-position"
-                unit="mm"
+                type="text"
                 value={formatPosition(section.position)}
                 onchange={commitPosition}
-                onenter={(event) => event.currentTarget.blur()}
+                onkeydown={blurOnEnter}
                 title="平面の位置(単位は mm)。数式も打てる"
               />
+              <span class="dim">mm</span>
             </label>
             <label class="section-row section-invert">
               <input
@@ -549,8 +561,22 @@
     width: auto;
   }
 
-  .browser-panel > :global(.panel-header) {
-    padding: 0 8px;
+  .browser-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--line);
+    flex: 0 0 auto;
+  }
+
+  /* 見出しの高さを文字の1行ぶんのまま保ち、左はアイコンの周りの空きを外へ逃がす。 */
+  .browser-header > :global(#browser-collapse) {
+    margin: calc((1lh - var(--icon-button)) / 2) -2px calc((1lh - var(--icon-button)) / 2) -8px;
+  }
+
+  .browser-panel.collapsed .browser-header {
+    border-bottom: none;
   }
 
   .browser-body {
@@ -614,6 +640,15 @@
     padding: 4px 8px;
   }
 
+  .section-planes {
+    display: flex;
+    gap: 4px;
+  }
+
+  .section-planes button {
+    flex: 1 1 auto;
+  }
+
   .section-row {
     display: flex;
     align-items: center;
@@ -624,9 +659,8 @@
     cursor: pointer;
   }
 
-  .section-row :global(.number-field) {
+  .section-row input[type='text'] {
     flex: 1 1 auto;
-    width: auto;
     min-width: 0;
   }
 
