@@ -1,0 +1,24 @@
+{
+ "model": "kb02.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 190.0,
+ "solid_sf": 6.814379563422808,
+ "solid_mm3": 120865.97883341226,
+ "elements": 8576,
+ "family": "realb",
+ "spec": {
+  "fam": 3,
+  "screw": "M4",
+  "z1": -14.9,
+  "z2": -57.4,
+  "x": 44.5,
+  "y": 8.5,
+  "board": 19.0
+ },
+ "draw": 0,
+ "solid_sf15": 4.4067776884688765
+}

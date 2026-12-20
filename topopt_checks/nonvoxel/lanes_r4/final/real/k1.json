@@ -1,0 +1,14 @@
+{
+ "model": "k1.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 170.0,
+ "solid_sf": 6.5827306321959,
+ "solid_mm3": 239514.66858212795,
+ "elements": 16296,
+ "family": "real",
+ "title": "小さいハンガー"
+}
