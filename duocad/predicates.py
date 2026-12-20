@@ -55,11 +55,17 @@ PREDICATE_KEYS = ("kind", "body", "sketch", "where")
 #: 面の述語で使える `op`
 FACE_OPS = ("normal_dot_gt", "area_gt", "kind_is", "within")
 
-#: 辺の述語で使える `op`(`on_boundary_of_face` が**関係述語**)
+#: 面との関係で辺を選ぶ**関係述語** → その面の辺の添字を返す関数。
+_FACE_EDGES = {
+    "on_boundary_of_face": query.boundary_edges_of_face,
+    "on_outer_boundary_of_face": query.edges_of_face,
+}
+
+#: 辺の述語で使える `op`
 #:
-#: `on_boundary_of_face` の `face` は**Body局所の1始まり添字**。可視Bodyが複数あるときは
+#: 関係述語(`_FACE_EDGES`)の `face` は**Body局所の1始まり添字**。可視Bodyが複数あるときは
 #: `body` の指定が要る(無ければ ValueError)。ちょうど1つなら省略してよい。
-EDGE_OPS = ("parallel_to", "length_gt", "length_lt", "kind_is", "on_boundary_of_face", "within")
+EDGE_OPS = ("parallel_to", "length_gt", "length_lt", "kind_is", *_FACE_EDGES, "within")
 
 #: スケッチの図形の述語で使える `op`
 ENTITY_OPS = ("kind_is", "param_eq", "within")
@@ -212,7 +218,12 @@ def describe_ops() -> dict:
             {
                 "op": "on_boundary_of_face",
                 "args": {"face": "int (Body局所・1始まり)"},
-                "doc": "指定面の外周(outer wire)を成す辺。穴の縁は含まない",
+                "doc": "指定面の縁の辺すべて。面に空いた穴の縁も含む",
+            },
+            {
+                "op": "on_outer_boundary_of_face",
+                "args": {"face": "int (Body局所・1始まり)"},
+                "doc": "指定面の外周(outer wire)の辺だけ。穴の縁は含まない",
             },
             _WITHIN_DOC,
         ],
@@ -293,9 +304,9 @@ def _normalize_condition(kind: str, condition: dict) -> dict:
         if name not in known:
             raise ValueError(f"unknown param name: {name!r} (one of {known})")
         return {"op": op, "name": name, "value": _require_number(condition, "value")}
-    if op == "on_boundary_of_face":
+    if op in _FACE_EDGES:
         if "face" not in condition:
-            raise ValueError("on_boundary_of_face is missing 'face'")
+            raise ValueError(f"{op} is missing 'face'")
         face = condition["face"]
         if isinstance(face, bool) or not isinstance(face, int):
             raise ValueError(f"'face' must be an int, got {type(face).__name__}")
@@ -391,21 +402,18 @@ def _target_bodies(doc: Document, body_id, where: Sequence[dict]) -> list:
     visible_ids = [
         candidate for candidate in selectable_bodies(doc) if candidate not in mesh_ids
     ]
-    if _needs_single_body(where) and len(visible_ids) != 1:
+    relation = next((condition["op"] for condition in where if condition["op"] in _FACE_EDGES), None)
+    if relation is not None and len(visible_ids) != 1:
         # 0件と複数件で言うことを変える(0件は `body` を明示しても解決しない)。
         raise ValueError(
-            "on_boundary_of_face needs a visible body to count faces on, "
+            f"{relation} needs a visible body to count faces on, "
             "but no body is visible (set_visible で表示してから選ぶこと)"
             if not visible_ids
-            else "on_boundary_of_face needs an explicit 'body' when multiple bodies are "
+            else f"{relation} needs an explicit 'body' when multiple bodies are "
             f"visible (visible: {visible_ids})"
         )
     id_set = set(visible_ids)
     return [body for body in doc.bodies if body.id in id_set]
-
-
-def _needs_single_body(where: Sequence[dict]) -> bool:
-    return any(condition["op"] == "on_boundary_of_face" for condition in where)
 
 
 def _within(low: float, high: float, condition: dict) -> bool:
@@ -466,18 +474,19 @@ def _match_edges(body, where: Sequence[dict]) -> List[dict]:
 
 
 def _boundary_sets(body, where: Sequence[dict]) -> dict:
-    """関係述語の面添字 → 外周辺の集合。評価前に全件を解決して範囲外を落とす。"""
+    """関係述語の (op, 面添字) → 辺の集合。評価前に全件を解決して範囲外を落とす。"""
     resolved = {}
     for condition in where:
-        if condition["op"] != "on_boundary_of_face":
+        op = condition["op"]
+        if op not in _FACE_EDGES:
             continue
         face_index = condition["face"]
         try:
-            resolved[face_index] = set(query.edges_of_face(body.shape, face_index))
+            resolved[op, face_index] = set(_FACE_EDGES[op](body.shape, face_index))
         except ValueError as error:
             # 有効な範囲まで言う(`selection._select_shape` と揃える)。
             raise ValueError(
-                f"on_boundary_of_face face out of range: {face_index} "
+                f"{op} face out of range: {face_index} "
                 f"(1..{_brep_topology.face_count(body.shape)} on body {body.id!r})"
             ) from error
     return resolved
@@ -511,8 +520,8 @@ def _edge_matches(edge: dict, condition: dict, boundary_sets: dict) -> bool:
         return edge["length"] < condition["value"] - BOUNDARY_TOLERANCE
     if op == "kind_is":
         return edge["kind"] == condition["value"]
-    if op == "on_boundary_of_face":
-        return edge["index"] in boundary_sets[condition["face"]]
+    if op in _FACE_EDGES:
+        return edge["index"] in boundary_sets[op, condition["face"]]
     if op == "within":
         return _shape_within(edge, condition)
     raise ValueError(f"unhandled edge op: {op!r}")

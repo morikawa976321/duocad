@@ -1144,7 +1144,7 @@
   data-command={command?.id}
   data-phase={command === null ? 'idle' : ready ? 'ready' : 'collecting'}
 >
-  <div class="row">
+  <div class="command-row">
     <span class="label">コマンド</span>
     <div class="command-body">
       {#each commands.filter((c) => !c.hidden) as candidate (candidate.id)}
@@ -1175,7 +1175,7 @@
   <div class="toolbar-overlay" bind:this={overlayEl}>
   {#if command?.variants}
     {@const variants = command.variants}
-    <div class="row">
+    <div class="command-row">
       <span class="label">{variants.label}</span>
       {#each variants.options as option (option.id)}
         <button
@@ -1194,7 +1194,7 @@
     </div>
   {/if}
   {#if choiceArgs.length}
-    <div class="row">
+    <div class="command-row">
       {#each choiceArgs as spec (spec.name)}
         <span class="label">{spec.label}</span>
         {#each spec.options as option (option.value)}
@@ -1220,7 +1220,7 @@
 
   {#if pickArgs.length}
     <!-- 直接ピック(共有選択集合を経由しない別チャンネル)。必須のぶんは収集の順番で構えるので、このボタンは「指し直す」と「省略できるほうを指す」ための1手。 -->
-    <div class="row">
+    <div class="command-row">
       {#each pickArgs as spec (spec.name)}
         <span class="label">{spec.label}{spec.optional === true ? '(任意)' : ''}</span>
         <button
@@ -1245,7 +1245,7 @@
   {/if}
 
   {#if textArgs.length}
-    <div class="row">
+    <div class="command-row">
       {#each textArgs as spec (spec.name)}
         <label class="label" for={spec.inputId}>{spec.label}</label>
         <input
@@ -1269,7 +1269,7 @@
 
   {#if commandActive}
     <!-- 無起動・スケッチの「選ぶ」では出さない。`#command-abort` はDOMに無いことが完了条件なので、`{#if}` でDOMから外す。 -->
-    <div class="row">
+    <div class="command-row">
       {#each numberArgs as spec (spec.name)}
         <label class="label" for={spec.inputId} title={spec.hint}>{spec.label} {spec.unit}</label>
         <input

@@ -32,6 +32,7 @@
   import { tick, untrack } from 'svelte'
   import { pathLike, unquotePath } from './commands/command'
   import { formatStamp } from './formatStamp'
+  import Icon from './Icon.svelte'
   import { isImeKey } from './keys'
   import type { DocumentInfo } from './session'
   import SuffixField, { withSuffix, withoutSuffix } from './SuffixField.svelte'
@@ -333,7 +334,7 @@
       </button>
     </div>
     {#if draftName !== '' && draftProblem !== null}
-      <span class="hint">{draftProblem}</span>
+      <span class="hint bad">{draftProblem}</span>
     {/if}
   {/if}
 
@@ -361,15 +362,7 @@
             {#if url !== null}
               <img src={url} alt="" draggable="false" />
             {:else}
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.2"
-                  stroke-linejoin="round"
-                />
-              </svg>
+              <Icon name="cube" size="24px" />
             {/if}
           </span>
           <span class="files-text">
@@ -385,10 +378,7 @@
             title="別名で複製"
             aria-label="{file.name} を別名で複製"
           >
-            <svg class="row-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="5" y="5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.5" />
-              <path d="M3 11V3h8" fill="none" stroke="currentColor" stroke-width="1.5" />
-            </svg>
+            <Icon name="copy" size="16px" />
           </button>
           <button
             class="row-action"
@@ -396,15 +386,7 @@
             title="ゴミ箱へ移す"
             aria-label="{file.name} をゴミ箱へ移す"
           >
-            <svg class="row-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-            </svg>
+            <Icon name="trash" size="16px" />
           </button>
         </span>
       </div>
@@ -448,7 +430,7 @@
           <button class="files-row-cancel" onclick={cancelRowActions}>やめる</button>
         </div>
         {#if copyName !== '' && copyProblem !== null}
-          <span class="hint">{copyProblem}</span>
+          <span class="hint bad">{copyProblem}</span>
         {/if}
       {/if}
     {/each}
@@ -474,7 +456,7 @@
         </button>
       </div>
       {#if (exportStepPath !== '' || exportStepAsked) && exportStepProblem !== null}
-        <span class="hint">{exportStepProblem}</span>
+        <span class="hint bad">{exportStepProblem}</span>
       {/if}
 
       <div class="new-row">
@@ -495,7 +477,7 @@
         </button>
       </div>
       {#if (exportStlPath !== '' || exportStlAsked) && exportStlProblem !== null}
-        <span class="hint">{exportStlProblem}</span>
+        <span class="hint bad">{exportStlProblem}</span>
       {/if}
     </div>
   {/if}
@@ -543,10 +525,6 @@
     flex: 1 1 100%;
   }
 
-  .hint {
-    color: var(--accent);
-  }
-
   .list {
     flex: 1 1 auto;
     min-height: 0;
@@ -592,6 +570,7 @@
     place-items: center;
     background: var(--bg);
     border: 1px solid var(--line-soft);
+    color: var(--dim-2);
   }
 
   .files-thumb img {
@@ -599,12 +578,6 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
-  }
-
-  .files-thumb svg {
-    width: 24px;
-    height: 24px;
-    color: var(--dim-2);
   }
 
   .files-text {
@@ -660,13 +633,6 @@
     width: 30px;
     height: 30px;
     padding: 0;
-  }
-
-  .row-icon {
-    display: block;
-    width: 16px;
-    height: 16px;
-    pointer-events: none;
   }
 
   .files-delete-confirm {

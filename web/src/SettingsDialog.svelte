@@ -245,10 +245,6 @@
     margin: 0;
   }
 
-  .hint {
-    margin: 6px 0 0;
-  }
-
   .key-row,
   .gpu-row {
     margin-top: 12px;

@@ -6,6 +6,7 @@
    */
   import { tick } from 'svelte'
   import { formatStamp } from './formatStamp'
+  import Icon from './Icon.svelte'
   import type { DocumentInfo } from './session'
 
   let {
@@ -68,15 +69,7 @@
                 {#if url !== null}
                   <img src={url} alt="" draggable="false" />
                 {:else}
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.2"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
+                  <Icon name="cube" size="40%" />
                 {/if}
               </span>
               <span class="start-name">{file.name}</span>
@@ -146,11 +139,6 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
-  }
-
-  .start-thumb svg {
-    width: 40%;
-    height: 40%;
   }
 
   .start-name {
