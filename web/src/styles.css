@@ -70,6 +70,9 @@
   --fs: 13px;
   --fs-meta: 11px;
 
+  /* アイコンだけのボタン(`IconButton.svelte`)の一辺。ブラウザの行の高さと、見出し・通知の札の余白もこれで決まる。 */
+  --icon-button: 28px;
+
   /* ---- 操作子の面 ----
      **ボタンは線ではなく面で見せる。** 打ち込む欄は凹み(--input-bg、地より暗い)・
      押すものは出っぱり(--control-bg、地より明るい)で見分け、線は区画に譲る
@@ -360,15 +363,6 @@ p.hint {
 
 /* パネルが書き写していた共有の部品(AiPanel / BrowserPanel / FilesPanel / OptimizePanel / SettingsDialog)。
    位置・幅・z-index は各パネルの ID の規則が持ち、ここは見た目だけ。 */
-/* 畳むボタン。面を持たず、hover で琥珀になる(hover の規則は下、`button:not(:disabled):hover` の後ろ)。 */
-.caret {
-  padding: 0 4px;
-  border: none;
-  background: none;
-  color: var(--dim);
-  line-height: 1;
-}
-
 /* ヘッダーの残り幅を埋めて、後ろのものを右端へ押し出す。 */
 .spacer {
   flex: 1 1 auto;
@@ -464,13 +458,7 @@ button:not(:disabled):hover {
   border-color: var(--accent);
 }
 
-/* 上の hover と同じ詳細度 (0,2,1) なので**後ろに置くことで勝つ**(前へ動かすと面と琥珀の枠が付く)。
-   `.caret` は背景を上書きしない(畳むボタンの hover は色と枠だけ変える。背景は上の規則のまま)。 */
-button.caret:not(:disabled):hover {
-  color: var(--accent);
-  border: none;
-}
-
+/* 上の hover と同じ詳細度 (0,2,1) なので**後ろに置くことで勝つ**(前へ動かすと面と琥珀の枠が付く)。 */
 button.row-button:not(:disabled):hover {
   background: var(--control-bg);
   border-color: transparent;

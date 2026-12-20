@@ -33,6 +33,7 @@
   import { pathLike, unquotePath } from './commands/command'
   import { formatStamp } from './formatStamp'
   import Icon from './Icon.svelte'
+  import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
   import type { DocumentInfo } from './session'
   import SuffixField, { withSuffix, withoutSuffix } from './SuffixField.svelte'
@@ -372,22 +373,8 @@
           </span>
         </button>
         <span class="files-actions">
-          <button
-            class="row-action"
-            onclick={() => startCopy(file.name)}
-            title="別名で複製"
-            aria-label="{file.name} を別名で複製"
-          >
-            <Icon name="copy" size="16px" />
-          </button>
-          <button
-            class="row-action"
-            onclick={() => startDelete(file.name)}
-            title="ゴミ箱へ移す"
-            aria-label="{file.name} をゴミ箱へ移す"
-          >
-            <Icon name="trash" size="16px" />
-          </button>
+          <IconButton icon="copy" label={`${file.name} を別名で複製`} onclick={() => startCopy(file.name)} />
+          <IconButton icon="trash" label={`${file.name} をゴミ箱へ移す`} onclick={() => startDelete(file.name)} />
         </span>
       </div>
       {#if deletingName === file.name}
@@ -609,7 +596,6 @@
     gap: 4px;
   }
 
-  .row-action,
   .files-row-cancel,
   .files-delete-confirm {
     flex: 0 0 auto;
@@ -620,19 +606,8 @@
     border: 1px solid transparent;
   }
 
-  .row-action:hover,
   .files-row-cancel:hover {
     color: var(--text);
-  }
-
-  /* 押せる範囲を通常のボタン(`新規` など)の高さに揃えた正方形にする。hover の面と枠もこの大きさで出る。 */
-  .row-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
   }
 
   .files-delete-confirm {

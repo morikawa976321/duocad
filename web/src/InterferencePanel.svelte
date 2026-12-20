@@ -4,6 +4,7 @@
    * 接触だけ畳む)。行を選ぶとビューポートがその組を強調し、その行に「寄せる」「選ぶ」が出る(`interference.svelte.ts`)。
    * 持つのは開閉と畳みの見た目だけ。畳んでも結果は残る(下の面を指すために退かす手。✕ は結果も捨てる)。
    */
+  import IconButton from './IconButton.svelte'
   import type { Interference } from './interference.svelte'
   import { MARK_HINTS } from './interferenceGroups'
   import { isImeKey } from './keys'
@@ -23,21 +24,24 @@
 
 {#if interference.open}
   <aside id="interference-panel" class="floating-panel" class:folded>
-    <header>
-      <button
-        type="button"
+    <!-- `<header>` にしない: styles.css の `header` はアプリ上端の帯の規則で、余白と下線が付く。 -->
+    <div class="head">
+      <IconButton
         id="interference-fold"
-        class="caret"
-        title={folded ? '開く' : '畳む'}
+        icon={folded ? 'right' : 'down'}
+        label={folded ? '干渉チェックを開く' : '干渉チェックを畳む'}
         aria-expanded={!folded}
         onclick={() => (folded = !folded)}
-      >
-        {folded ? '▸' : '▾'}
-      </button>
-      <span class="title">干渉チェック</span>
+      />
+      <strong>干渉チェック</strong>
       {#if folded && interference.running}<span class="dim">検査中…</span>{/if}
-      <button type="button" id="interference-close" class="close" title="閉じる(結果も消える)" onclick={() => interference.close()}>×</button>
-    </header>
+      <IconButton
+        id="interference-close"
+        icon="close"
+        label="干渉チェックを閉じる(結果も消える)"
+        onclick={() => interference.close()}
+      />
+    </div>
     {#if !folded}
       <div class="clearance">
         <label for="interference-clearance">隙間</label>
@@ -110,45 +114,32 @@
     width: auto;
   }
 
-  header {
+  .head {
     display: flex;
     align-items: center;
     gap: 6px;
     margin-bottom: 6px;
   }
 
-  .folded header {
+  .folded .head {
     margin-bottom: 0;
-  }
-
-  .title {
-    color: var(--accent);
   }
 
   .dim {
     color: var(--dim);
   }
 
-  .caret {
-    padding: 0 4px;
+  /* 見出しの高さを文字の1行ぶんのまま保ち、左右はアイコンの周りの空きを外へ逃がす。 */
+  .head > :global(.icon-button) {
+    margin-block: calc((1lh - var(--icon-button)) / 2);
   }
 
-  .close {
-    margin-left: auto;
-    padding: 0 6px;
+  .head > :global(#interference-fold) {
+    margin-inline: -8px -2px;
   }
 
-  /* 見た目の寸法は変えず、押せる範囲だけを上下左右に広げる。 */
-  .caret,
-  .close {
-    position: relative;
-  }
-
-  .caret::after,
-  .close::after {
-    content: '';
-    position: absolute;
-    inset: -5px -4px;
+  .head > :global(#interference-close) {
+    margin-inline: auto -8px;
   }
 
   .row-actions {

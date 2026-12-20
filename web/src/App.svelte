@@ -3009,7 +3009,6 @@
                両方が同時にDOMへ出ることはない(この行は通常モードだけ、コマンドボタンは貼る先待ちのときだけ)。 -->
           <button
             id="sketch-create"
-            class="tag"
             onclick={startSketchMode}
             title="スケッチモードに入る(このあと貼る先の基準平面か面をクリックする)"
           >
@@ -3019,7 +3018,6 @@
           {#if shapeOptimizationAvailable === true}
             <button
               id="optimize-enter"
-              class="tag"
               onclick={enterOptimizeMode}
               title="形状最適化モードに入る(保持/除外ソリッド・拘束面・荷重面を決める)"
             >

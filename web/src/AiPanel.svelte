@@ -16,6 +16,7 @@
   import { inputBlockedReason, resultDetail, resultLine, toolFailureReason, usageLine } from './aiResult'
   import { toolLine, toolRawLine } from './aiToolLine'
   import type { CommandDef } from './commands/command'
+  import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
   import type { AiProviderKind, AiStatus, AiThinking, AiTranscriptEntry, ConnectionStatus } from './session'
 
@@ -142,15 +143,13 @@
 
 <section class="ai-panel" class:collapsed={!open}>
   <div class="ai-head">
-    <button
+    <IconButton
       id="ai-collapse"
-      class="caret"
+      icon={open ? 'down' : 'right'}
+      label={open ? 'AI を畳む' : 'AI を開く'}
       onclick={() => (open = !open)}
-      title={open ? '畳む' : '開く'}
       aria-expanded={open}
-    >
-      {open ? '▾' : '▸'}
-    </button>
+    />
     <strong>AI</strong>
     {#if status}
       <span class="value">
@@ -318,6 +317,11 @@
     flex-wrap: wrap;
     row-gap: 4px;
     flex: 0 0 auto;
+  }
+
+  /* アイコンの周りの空きを外へ逃がし、三角をパネルの余白の線に寄せる。 */
+  .ai-head > :global(#ai-collapse) {
+    margin: 0 -4px 0 -8px;
   }
 
   .badge.running {

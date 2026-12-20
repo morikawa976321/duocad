@@ -20,6 +20,7 @@
    * `position: absolute` で `.stage` の上に浮くので、開閉してもカメラのアスペクトは変わらない
    * (`Toast.svelte` と同じ。`styles.css` の「ビューポートのサイズを変えるのは .viewport だけ」)。
    */
+  import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
   import { renameTarget } from './renameDraft'
   import type { BasePlaneName, BodyMeta } from './session'
@@ -272,32 +273,27 @@
 </script>
 
 {#snippet menuToggle(id: string)}
-  <button
+  <IconButton
     class="row-menu-toggle"
-    class:open={menuId === id}
+    icon="menu"
+    label="名前を変える・削除"
+    active={menuId === id}
     onclick={() => toggleMenu(id)}
     aria-haspopup="menu"
     aria-expanded={menuId === id}
-    title="名前を変える・削除"
-  >
-    <svg width="4" height="14" viewBox="0 0 4 14" fill="currentColor" aria-hidden="true">
-      <circle cx="2" cy="2" r="1.5" /><circle cx="2" cy="7" r="1.5" /><circle cx="2" cy="12" r="1.5" />
-    </svg>
-  </button>
+  />
 {/snippet}
 
 <!-- `browser-panel` のクラスは viewport.ts の `browserPanelRight` が探す(断面のハンドルをこの列の外へ出す)。 -->
 <aside class="browser-panel" class:collapsed={!open} bind:this={panelEl}>
   <div class="browser-header">
-    <button
+    <IconButton
       id="browser-collapse"
-      class="caret"
+      icon={open ? 'down' : 'right'}
+      label={open ? 'ブラウザを畳む' : 'ブラウザを開く'}
       onclick={() => (open = !open)}
-      title={open ? '畳む' : '開く'}
       aria-expanded={open}
-    >
-      {open ? '▾' : '▸'}
-    </button>
+    />
     <strong>ブラウザ</strong>
   </div>
 
@@ -574,15 +570,9 @@
     flex: 0 0 auto;
   }
 
-  /* 畳むボタンの押せる範囲を見出し行の高さいっぱいまで広げる(見た目の寸法は変えない)。 */
-  #browser-collapse {
-    position: relative;
-  }
-
-  #browser-collapse::after {
-    content: '';
-    position: absolute;
-    inset: -5px -4px -5px -8px;
+  /* 見出しの高さを文字の1行ぶんのまま保ち、左はアイコンの周りの空きを外へ逃がす。 */
+  .browser-header > :global(#browser-collapse) {
+    margin: calc((1lh - var(--icon-button)) / 2) -2px calc((1lh - var(--icon-button)) / 2) -8px;
   }
 
   .browser-panel.collapsed .browser-header {
@@ -686,7 +676,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
+    /* ⋮ と名前の入力欄のどちらが出ても高さを変えない。右は ⋮ の周りの空きが余白になる。 */
+    min-height: var(--icon-button);
+    padding-left: 8px;
   }
 
   .parts-row.hidden-row,
@@ -706,34 +698,17 @@
     white-space: nowrap;
   }
 
-  /* 行ごとに並ぶので面を持たない(`.caret` と同じ扱い)。 */
-  .row-menu-toggle {
-    flex: 0 0 auto;
-    padding: 0 6px;
-    background: none;
-    color: var(--dim);
+  .parts-list :global(.row-menu-toggle),
+  .sketch-list :global(.row-menu-toggle) {
     visibility: hidden;
   }
 
-  .row-menu-toggle svg {
-    vertical-align: middle;
-  }
-
-  .parts-row:hover .row-menu-toggle,
-  .sketch-row:hover .row-menu-toggle,
-  .row-menu-toggle:focus-visible,
-  .row-menu-toggle.open {
+  .parts-row:hover :global(.row-menu-toggle),
+  .sketch-row:hover :global(.row-menu-toggle),
+  .parts-list :global(.row-menu-toggle:focus-visible),
+  .sketch-list :global(.row-menu-toggle:focus-visible),
+  .menu-target :global(.row-menu-toggle) {
     visibility: visible;
-  }
-
-  .row-menu-toggle:not(:disabled):hover {
-    color: var(--accent);
-    border-color: transparent;
-  }
-
-  .row-menu-toggle.open {
-    color: var(--accent);
-    background: var(--accent-soft);
   }
 
   .menu-target {
@@ -800,6 +775,9 @@
   .rename-input {
     flex: 1 1 auto;
     min-width: 0;
+    margin-right: 8px;
+    /* 素の入力欄(29.5px)のままだと、名前を変える間だけ行が高くなる。 */
+    padding-block: 3px;
   }
 
   .empty {
