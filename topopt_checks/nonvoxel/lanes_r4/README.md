@@ -19,6 +19,8 @@
 
 - 固定した後の試作: `final/shaveF.py`＋`fincache2.py`（第15版。大きい題材の時間を減らす）、`final/sdf_v13.py`（`corec11`。設計空間の縁で材料が消える欠陥の直し）、`ls/peels_v12.py`（`pL-hull`。働きの低い部材をまるごと外す）、`ls/peels_v11.py`（`pK-hull`）と `ls/run2m.py`（`lsc11`。どちらも、ぼかしで設計空間の外を数えない）。採否は LOG.md。
 
+- 完成形を測る道具: `final/len_stat.py`（部材の長さと太さ）、`final/skel_rule.py`（骨組みの段階で方式を1つに絞る規則の検証。不採用）、`final/drill_room.py`（太い部材に穴を開ける余地の見積もり。不採用）。`final/shaveE1.py` は第14版を `corec11` に使うための読み込み役。
+
 ## そのほか
 
 | ファイル | 中身 |
