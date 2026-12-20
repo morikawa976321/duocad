@@ -54,6 +54,8 @@ const loop = {
 }
 assert.equal(selectionInfoTitle(loop, names), '閉曲線(3本) #4 · スケッチ1')
 assert.deepEqual(selectionInfoRows(loop), [{ label: '区間', value: '線分 2本・円弧 1本' }])
-assert.equal(selectionInfoTitle({ ...loop, point: '2.x1' }, names), '点 · スケッチ1 / 閉曲線(3本) #4の区間 2 の終点')
+// コアは点の項目に `params` を載せない(`measure.py`)
+const { params: _, ...loopPoint } = { ...loop, point: '2.x1' }
+assert.equal(selectionInfoTitle(loopPoint, names), '点 · スケッチ1 / 閉曲線 #4の区間 2 の終点')
 
 console.log('OK: selectionInfoText')

@@ -10,10 +10,11 @@ import pytest
 from duocad import brep_topology, kernel, kernel_sketch, predicates, selection, sketch
 from duocad.document import Document
 from duocad.mcp_server import DocumentTools
-from duocad.oplog import OpLog
+from duocad.oplog import OpLog, verb_handler
 from duocad.region import expanded_entities, region_ref, regions
 from duocad.server import Session
 from duocad.verbs import (
+    envelope_regions,
     extrude,
     loft,
     mirror_sketch_entities,
@@ -188,7 +189,7 @@ def test_every_edit_keeps_the_curve_closed_and_survives_undo_and_replay(session:
     doc = session.document
     sketch_id = session.sketch_create("XY")["sketch_id"]
     sk = sketch.get_sketch(doc, sketch_id)
-    # 題材はログに載らないので、再生する文書にも同じものを置く(`replay` の `into`)
+
     def seed(target):
         target.entities[:0] = [
             sketch.Entity(id="e0", kind="path", params=copy.deepcopy(_path()["params"])),
@@ -206,6 +207,15 @@ def test_every_edit_keeps_the_curve_closed_and_survives_undo_and_replay(session:
     assert _entities(doc, sketch_id) == before
     session.redo()
     assert _entities(doc, sketch_id) == after
+
+    # 題材はログに載らないので、スケッチを作る操作だけ再生してから置く
+    restored = Document()
+    create, *edits = OpLog.from_json(doc.log.to_json()).entries
+    verb_handler(create.verb).do(restored, create)
+    seed(sketch.get_sketch(restored, sketch_id))
+    for operation in edits:
+        verb_handler(operation.verb).do(restored, operation)
+    assert len(edits) == 1 and _entities(restored, sketch_id) == after
 
 
 def test_the_edits_of_an_envelope_survive_replay_and_reopening(session: Session) -> None:
@@ -243,13 +253,51 @@ def test_the_copy_limit_counts_segments() -> None:
         pattern_rectangular(doc, sketch_id, ["e0"], 30.0, 30.0, 20, 20)
 
 
-def test_a_copy_onto_the_same_curve_is_refused() -> None:
-    """落ちたら、対称な閉曲線を自分の上へ重ねて複製でき、同じ線が2本重なる。"""
-    ring = [_line(0.0, 0.0, 10.0, 0.0), _line(10.0, 0.0, 10.0, 10.0), _line(10.0, 10.0, 0.0, 10.0), _line(0.0, 10.0, 0.0, 0.0)]
-    doc, sketch_id = _document(_path(ring))
+#: 対称の中心。格子に乗らない値にする(座標の誤差が出る)。
+PIVOT = (13.7, -4.21)
+
+
+def _symmetric_ring(count: int, kind: str) -> tuple:
+    """`PIVOT` のまわりに並べた `count` 個の図形を包んだ、`count` 回対称の閉曲線だけのスケッチ(1個は +Y の側)。"""
+    ring = 20.0 if kind == "circle" else 8.0 + count
+    sources = []
+    for index in range(count):
+        angle = 90.0 + 360.0 * index / count
+        u, v = PIVOT[0] + ring * math.cos(math.radians(angle)), PIVOT[1] + ring * math.sin(math.radians(angle))
+        if kind == "circle":
+            sources.append({"kind": "circle", "params": {"cx": u, "cy": v, "diameter": 10.0}})
+        else:
+            sources.append({"kind": "ellipse", "params": {"cx": u, "cy": v, "width": 14.0, "height": 8.0, "angle": angle + 90.0}})
+    doc, sketch_id = _document(*[{"kind": s["kind"], "params": s["params"]} for s in sources])
+    entities = sketch.get_sketch(doc, sketch_id).entities
+    for index, entity in enumerate(entities):
+        entity.id = f"source{index}"
+    envelope_regions(doc, [region_ref(sketch_id, index + 1) for index in range(count)], radius=40.0, offset=2.0)
+    entities[:] = entities[count:]
+    (made,) = entities
+    assert made.kind == "path"
+    return doc, sketch_id, made.id
+
+
+@pytest.mark.parametrize("count, kind", [(3, "circle"), (4, "circle"), (5, "circle"), (6, "circle"), (4, "ellipse"), (6, "ellipse")])
+def test_a_copy_onto_the_same_curve_is_refused(count: int, kind: str) -> None:
+    """落ちたら、対称な閉曲線を自分の上へ重ねて複製でき、同じ線が黙って何本も重なる。"""
+    doc, sketch_id, ring = _symmetric_ring(count, kind)
+    target = [{"sketch": sketch_id, "entity": ring}]
+    step = 360.0 / count
+    with pytest.raises(ValueError, match="coincide"):
+        pattern_circular(doc, sketch_id, [ring], PIVOT, count)
+    with pytest.raises(ValueError, match="重なる"):
+        move_sketch_entities(doc, target, mode="rotate", angle=step, center=list(PIVOT), copy=True)
+    sketch.get_sketch(doc, sketch_id).entities.append(
+        sketch.Entity(id="axis", kind="line", params={"x0": PIVOT[0], "y0": PIVOT[1], "x1": PIVOT[0], "y1": PIVOT[1] + 50.0})
+    )
     with pytest.raises(ValueError):
-        move_sketch_entities(doc, [{"sketch": sketch_id, "entity": "e0"}], mode="rotate", angle=90.0, center=[5.0, 5.0], copy=True)
-    assert len(sketch.get_sketch(doc, sketch_id).entities) == 1
+        mirror_sketch_entities(doc, target, {"sketch": sketch_id, "entity": "axis"})
+    assert len(sketch.get_sketch(doc, sketch_id).entities) == 2
+    # 対称の角度からずれた複製は、重なりではない
+    move_sketch_entities(doc, target, mode="rotate", angle=step + 1.0, center=list(PIVOT), copy=True)
+    assert len(sketch.get_sketch(doc, sketch_id).entities) == 3
 
 
 # --------------------------------------------------------------------------- 点
@@ -271,7 +319,7 @@ def test_a_point_of_a_path_can_be_measured_but_not_moved(session: Session) -> No
     assert _entities(session.document, sketch_id) == before
 
 
-@pytest.mark.parametrize("point", ["x0", "0", "7.x0", "-1.x0", "0.y0", "0.cx", "2.radius", "3.cx1", "0.0.x0", "².x0", ""])
+@pytest.mark.parametrize("point", ["x0", "0", "7.x0", "-1.x0", "0.y0", "0.cx", "2.radius", "3.cx1", "0.0.x0", "00.x0", "².x0", ""])
 def test_a_point_name_that_is_not_on_the_path_is_refused(point: str) -> None:
     """落ちたら、無い区間・寸法・ベジエの制御点を点として受け、別の場所を測る。"""
     doc, sketch_id = _document(_path())

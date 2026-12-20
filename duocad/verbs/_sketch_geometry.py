@@ -42,29 +42,17 @@ def geometry_signature(kind: str, params: Dict[str, float], *, round_digits: Opt
     if kind == "bezier":
         points = [(r(params[kx]), r(params[ky])) for kx, ky in kernel_sketch.BEZIER_POINT_KEYS]
         return ("bezier", *min(points, points[::-1]))  # 始点と終点を入れ替えても同じ曲線
-    if kind == "path":  # どの区間から数え始めても、どちら回りでも同じ1周
-        return ("path", *sorted(geometry_signature(seg["kind"], seg["params"], round_digits=round_digits) for seg in params["segments"]))
     raise ValueError(f"unknown sketch entity kind: {kind!r}")
 
 
 def geometries_overlap(kind: str, left: dict, right: dict, *, tolerance: float) -> bool:
-    return _signatures_close(
-        geometry_signature(kind, left, round_digits=None), geometry_signature(kind, right, round_digits=None), tolerance
-    )
-
-
-def _signatures_close(a: tuple, b: tuple, tolerance: float) -> bool:
+    """2つの図形が同じ場所に重なるか。閉曲線(`path`)は署名を持たず、線どうしの距離で比べる(`tolerance` は使わない)。"""
+    if kind == "path":
+        return kernel_sketch.same_curve(left["segments"], right["segments"])
+    a = geometry_signature(kind, left, round_digits=None)
+    b = geometry_signature(kind, right, round_digits=None)
     if a[0] != b[0]:
         return False
-    if a[0] == "path":
-        # 丸めない署名の並びは座標の誤差で入れ替わるので、順番でなく近さで1対1に組む
-        rest = list(b[1:])
-        for segment in a[1:]:
-            match = next((index for index, other in enumerate(rest) if _signatures_close(segment, other, tolerance)), None)
-            if match is None:
-                return False
-            rest.pop(match)
-        return not rest
 
     def close(x, y):
         return math.isclose(x, y, rel_tol=1e-12, abs_tol=tolerance)

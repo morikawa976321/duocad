@@ -572,7 +572,8 @@ def entity_point_position(kind: str, params: Dict[str, Any], point: str) -> Tupl
     if kind == "path":
         index, dot, name = point.partition(".")
         segments = params["segments"]
-        if not (dot and index.isascii() and index.isdigit() and int(index) < len(segments)):
+        # 番号の書き方は1通りにする("00.x0" を通すと、同じ点が別の参照として2つ選べる)
+        if not (dot and index in map(str, range(len(segments)))):
             raise ValueError(
                 f'path has no point {point!r} (write "<segment index>.<point>" like "0.x0"; '
                 f"segment index is 0 to {len(segments) - 1})"

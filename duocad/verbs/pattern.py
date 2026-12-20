@@ -15,8 +15,8 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, List, Sequence
 
-from ._common import editable_sketch
-from ._sketch_geometry import geometry_signature as _geometry_signature
+from ._common import OVERLAP_TOLERANCE, editable_sketch
+from ._sketch_geometry import geometries_overlap, geometry_signature
 from ..document import Document, unknown_id_message
 from ..oplog import Operation, register_verb
 from ..entry import entry
@@ -57,6 +57,12 @@ Placement = Callable[[str, Dict[str, float]], List[Dict[str, float]]]
 #: 桁の取り違えがイベントループを数十秒〜事実上無限に止める。50×50 の穴の格子(2499 複製)は通す。
 #: 保存済みの文書の再生(`_do_pattern`)にはこの上限を掛けない。
 MAX_PATTERN_COPIES = 2500
+
+
+def _coincides(kind: str, copy: Dict[str, Any], original: Dict[str, Any]) -> bool:
+    if kind == "path":
+        return geometries_overlap(kind, copy, original, tolerance=OVERLAP_TOLERANCE)
+    return geometry_signature(kind, copy) == geometry_signature(kind, original)
 
 
 def _check_copy_count(doc: Document, sketch_id: str, entity_ids: Sequence[str], copies_per_source: int) -> None:
@@ -243,14 +249,14 @@ def pattern_circular(
         resolved = dict(entity.params)
         ops = entity_kind_ops(entity.kind)
         ecx, ecy = ops.center_2d(resolved)
-        if abs(ecx - cx) > 1e-9 or abs(ecy - cy) > 1e-9:
+        # 閉曲線の中心は範囲の中央で、3回対称の輪などでは対称の中心とずれるので、ここでは外さない
+        if entity.kind != "path" and (abs(ecx - cx) > 1e-9 or abs(ecy - cy) > 1e-9):
             continue  # 中心が回転中心から離れていれば、複製は元と別の場所に出る
         # 中心が回転中心と一致する図形は、複製が元と**幾何として**重なることがある(円は常に、円弧・線分・長方形・楕円は
         # 対称な角度で。rotate_copies=False は全種別で位置が動かない)。重なる複製が1つでもあれば断る。
-        original = _geometry_signature(entity.kind, resolved)
         for index in range(1, count_i):
             copy = ops.rotate(resolved, cx, cy, index * step, bool(rotate_copies))
-            if _geometry_signature(entity.kind, copy) == original:
+            if _coincides(entity.kind, copy, resolved):
                 raise ValueError(
                     f"entity {entity.id!r} is centred on the pattern pivot ({cx}, {cy}); "
                     f"copy {index} (rotated {index * step:g} deg) would coincide with the original "

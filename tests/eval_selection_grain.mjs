@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 
 import './ts_resolve_hook.mjs'
 
-const { boxTakes, foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN } = await import('../web/src/commands/grain.ts')
+const { boxTakes, foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN, pointPickTakes } = await import('../web/src/commands/grain.ts')
 const { pickedLabel, pickedRefOf } = await import('../web/src/commands/command.ts')
 const features = await import('../web/src/commands/features.ts')
 const sketch = await import('../web/src/commands/sketch.ts')
@@ -90,6 +90,13 @@ assert.deepEqual(hoverGrainOf(BODY, 'edge'), BODY, '回転軸の辺を待つ間�
 assert.deepEqual(hoverGrainOf(NO_GRAIN, 'body'), BODY, 'ボディのピックはボディ全体')
 assert.deepEqual(hoverGrainOf(ENTITY, 'sketchPoint'), MEASURING, '回転中心の点を待つ間は、閉曲線の点も点')
 assert.deepEqual(hoverGrainOf(NO_GRAIN, 'sketchEntity'), ENTITY, '軸・平面に線を待つ間は線まるごと')
+
+// ============================================================== 回転の中心に点を待つ
+const loopOrLine = (_, entity) => (entity === 'loop' ? 'path' : 'line')
+const pressed = (entity, point) => ({ sketch: 's', entity, point })
+assert.equal(pointPickTakes(pressed('loop', null), loopOrLine), false, '閉曲線の線の途中は、確定してからコアに断られる')
+assert.equal(pointPickTakes(pressed('loop', '0.x0'), loopOrLine), true, '閉曲線の区間の点は受け取る')
+assert.equal(pointPickTakes(pressed('line', null), loopOrLine), true, '線分は線の途中でも、コアが最初の点を使う')
 
 // ============================================================== ボディを直接ピックする
 assert.deepEqual(pickedRefOf(bodyA), bodyA, 'ボディの参照はピックの値になる')

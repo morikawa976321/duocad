@@ -2725,6 +2725,8 @@ export function createViewport(container: HTMLElement): Viewport {
       sketchCursorWanted = wanted
       sketchCursor.setActive(wanted)
       if (!wanted) sketchCursor.update(null, 'free', null)
+      applySketchHoverMaterials() // 閉曲線の点は、点を待っている間だけ点のまま光る
+      invalidate()
       pickChanged() // ボディ由来の吸着先は点を待っている間だけ当たる
     },
     setSketchGuides(guides: SketchGuides | null) {

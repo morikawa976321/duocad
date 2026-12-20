@@ -36,7 +36,7 @@
     type SelectableKind,
   } from './commands/command'
   import { categoryOf } from './commands/category'
-  import { boxTakes, foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN, type SelectionGrain } from './commands/grain'
+  import { boxTakes, foldRef, foldRefs, grainOf, hoverGrainOf, NO_GRAIN, pointPickTakes, type SelectionGrain } from './commands/grain'
   import {
     MOVE_BODY,
     SKETCH_FEATURE_COMMANDS,
@@ -2482,8 +2482,13 @@
     if (event.sketchEntity && host !== null && event.mode === 'replace') {
       const hit = event.sketchEntity
       const wants = host.wantsPick()
-      if (wants === 'sketchPoint' && host.setPick(sketchEntityRef(hit.sketchId, hit.entityId, hit.point))) {
-        return
+      if (wants === 'sketchPoint') {
+        const ref = sketchEntityRef(hit.sketchId, hit.entityId, hit.point)
+        if (!pointPickTakes(ref, entityKindOf)) {
+          inform('閉曲線の線の途中は点として使えない。線分・曲線の端か、円弧の中心を押す')
+          return
+        }
+        if (host.setPick(ref)) return
       }
       // 軸に要るのは線分そのものなので、端点の近くを押しても点を落として図形へ畳む(`point` を残すとコアの `mirror_sketch_entities` が軸として読めない)。
       if (wants === 'sketchEntity' && host.setPick(sketchEntityRef(hit.sketchId, hit.entityId, null))) {

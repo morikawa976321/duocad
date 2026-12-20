@@ -98,6 +98,17 @@ def test_u_shape_is_filled_only_at_the_inner_corners(session: Session) -> None:
     assert math.isclose(area - u_area, 2 * (10.0**2 - math.pi * 10.0**2 / 4), rel_tol=1e-6), "内側の2隅にR=10のすみ肉が付くだけ"
 
 
+def test_a_vanishing_joint_arc_does_not_become_a_whole_circle(session: Session) -> None:
+    """落ちたら、丸めた継ぎ目の 1e-8 mm の円弧が丸ごとの円になり、包んだ線に余計な円が混ざって領域が割れる。"""
+    sketch_id = session.sketch_create("XY")["sketch_id"]
+    for index in range(4):
+        angle = 90.0 + 90.0 * index
+        centre = [13.7 + 12.0 * math.cos(math.radians(angle)), -4.21 + 12.0 * math.sin(math.radians(angle))]
+        session.add_ellipse(sketch_id, centre, 14.0, 8.0, angle + 90.0)
+    applied = _envelope(session, sketch_id, 40.0, 2.0, regions=[1, 2, 3, 4])
+    assert [entity["kind"] for entity in _created_entities(session, sketch_id, applied["created"])] == ["path"]
+
+
 def test_output_edges_are_lines_and_arcs_only(session: Session) -> None:
     """出力の図形は線分・円弧・円だけ。落ちたら近似曲線(BSpline・ポリライン)が出ている。"""
     sketch_id = _sketch_with_rects(session, [(0, 0, 10, 10), (12, 3, 10, 10)])

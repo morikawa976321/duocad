@@ -74,6 +74,14 @@ export function boxTakes(ref: SketchEntityRef, grain: SelectionGrain, kindOf: En
   return ref.point === null || kindOf(ref.sketch, ref.entity) !== 'path' || !(grain.path || grain.entity)
 }
 
+/**
+ * 点を直接待つ引数(回転の中心)が、押した図形を受け取れるか。ほかの図形は、線の途中を押すとコアが最初の点を使うが、
+ * 閉曲線には最初の点が無く、点の無い参照を渡すとコアが断る。
+ */
+export function pointPickTakes(ref: SketchEntityRef, kindOf: EntityKindOf): boolean {
+  return ref.point !== null || kindOf(ref.sketch, ref.entity) !== 'path'
+}
+
 /** 並びを畳み、同じ持ち主を1つにする(最初に現れた順。コアの `require_bodies` と同じ)。 */
 export function foldRefs(
   refs: readonly SelectionRef[],

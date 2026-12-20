@@ -21,10 +21,12 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_Copy,
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_MakeWire,
 )
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.Bnd import Bnd_Box
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
 from OCP.BRepTools import BRepTools_WireExplorer
@@ -32,7 +34,7 @@ from OCP.Geom import Geom_BezierCurve, Geom_TrimmedCurve
 from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_CurveType, GeomAbs_Shape, GeomAbs_SurfaceType
 from OCP.GeomConvert import GeomConvert_ApproxCurve, GeomConvert_BSplineCurveToBezierCurve
 from OCP.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum, TopAbs_State
-from OCP.TopoDS import TopoDS, TopoDS_Iterator, TopoDS_Shape  # noqa: F401  TopoDS_Shape は型注釈だけ
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Iterator, TopoDS_Shape  # noqa: F401  TopoDS_Shape は型注釈だけ
 from OCP.TopTools import TopTools_ListOfShape
 from OCP.TColgp import TColgp_Array1OfPnt
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Elips, gp_Pln, gp_Pnt, gp_Vec
@@ -456,6 +458,12 @@ def _faces_from_wires(ax3: "gp_Ax3", wires: Sequence[Any]) -> List[Any]:
 #: (3D プリントの精度より2桁小さい。区間の数は誤差がおよそ区間長の4乗に比例するので、大きさの 1/4 乗でしか増えない)。
 APPROXIMATION_TOLERANCE = 1.0e-3
 
+#: 2本の閉曲線が同じ場所にあるとみなす線どうしの距離[mm]。どちらも `APPROXIMATION_TOLERANCE` までずれた近似でありうる。
+SAME_CURVE_TOLERANCE = 2.0 * APPROXIMATION_TOLERANCE
+
+#: `same_curve` が1区間で距離を測る点の数(両端を含む)。
+_SAME_CURVE_SAMPLES = 5
+
 #: 近似の1辺あたりの区間の上限。これを超えるのは曲線が尖っている・微分が壊れているときで、黙って細切れの線を出さずに断る。
 _MAX_APPROXIMATION_SEGMENTS = 512
 
@@ -757,7 +765,7 @@ def edge_entities(ax3: "gp_Ax3", edge: Any) -> List[dict]:
         circle = curve.Circle()
         centre = circle.Location()
         cx, cy = _brep_planar._to_uv(ax3, centre.X(), centre.Y(), centre.Z())
-        return [_circular_entity(uv, first, last, cx, cy, circle.Radius())]
+        return _circular_entities(uv, first, last, cx, cy, circle.Radius())
     if kind == GeomAbs_CurveType.GeomAbs_Ellipse and _closed_edge(uv, first, last):
         return [{"kind": "ellipse", "params": _ellipse_params(ax3, curve.Ellipse())}]
     if kind == GeomAbs_CurveType.GeomAbs_OffsetCurve:
@@ -911,13 +919,15 @@ def _arc_error(
     return worst
 
 
-def _circular_entity(
+def _circular_entities(
     uv: Callable[[float], Tuple[float, float]], first: float, last: float, cx: float, cy: float, radius: float
-) -> dict:
-    """中心と半径の円の、辺 `[first, last]` にあたる円弧(閉じた辺は円)のスケッチ図形。"""
+) -> List[dict]:
+    """中心と半径の円の、辺 `[first, last]` にあたる円弧(閉じた辺は円、点に縮んだ辺は空)のスケッチ図形。"""
+    if _closed_edge(uv, first, last):
+        return [{"kind": "circle", "params": {"cx": cx, "cy": cy, "diameter": 2.0 * radius}}]
     (sx, sy), (ex, ey) = uv(first), uv(last)
     if math.hypot(ex - sx, ey - sy) <= _brep_planar._ENVELOPE_TOLERANCE:
-        return {"kind": "circle", "params": {"cx": cx, "cy": cy, "diameter": 2.0 * radius}}
+        return []
     mx, my = uv((first + last) / 2.0)
     start = math.degrees(math.atan2(sy - cy, sx - cx))
     end = math.degrees(math.atan2(ey - cy, ex - cx))
@@ -925,10 +935,7 @@ def _circular_entity(
     # 辺の向きと円の軸の向きは独立なので、始点→中点→終点の回り方から反時計回りの端点を決める。
     if (middle - start) % 360.0 > (end - start) % 360.0:
         start, end = end, start
-    return {
-        "kind": "arc",
-        "params": {"cx": cx, "cy": cy, "radius": radius, "start_deg": start, "end_deg": end},
-    }
+    return [{"kind": "arc", "params": {"cx": cx, "cy": cy, "radius": radius, "start_deg": start, "end_deg": end}}]
 
 
 #: オフセット曲線の辺を線分・円に直すとき、標本点が直線・円に乗っているとみなす距離[mm]。
@@ -963,7 +970,7 @@ def _entities_of_offset_curve(uv: Callable[[float], Tuple[float, float]], first:
     if fitted is not None:
         cx, cy, radius = fitted
         if all(abs(math.hypot(p[0] - cx, p[1] - cy) - radius) <= _OFFSET_FIT_TOLERANCE for p in points):
-            return [_circular_entity(uv, first, last, cx, cy, radius)]
+            return _circular_entities(uv, first, last, cx, cy, radius)
     return None
 
 
@@ -1049,8 +1056,11 @@ def _edges_circle(ax3: "gp_Ax3", params: dict) -> List[Any]:
 
 
 def _closed_edge(uv: Callable[[float], Tuple[float, float]], first: float, last: float) -> bool:
-    (sx, sy), (ex, ey) = uv(first), uv(last)
-    return math.hypot(ex - sx, ey - sy) <= _brep_planar._ENVELOPE_TOLERANCE
+    """円・楕円の辺が全周か。端どうしの近さだけでは決めない: `BRepOffsetAPI_MakeOffset` は滑らかな継ぎ目に、長さ 3e-8 mm の
+    円弧を挟むことがある(実測)。"""
+    start = uv(first)
+    tolerance = _brep_planar._ENVELOPE_TOLERANCE
+    return math.dist(start, uv(last)) <= tolerance < math.dist(start, uv((first + last) / 2.0))
 
 
 def _ellipse_params(ax3: "gp_Ax3", ellipse: "gp_Elips") -> dict:
@@ -1367,6 +1377,38 @@ def entities_extent_2d(entities: list) -> Tuple[float, float, float, float]:
     return _union_bbox_2d(
         entities, lambda kind: _EXTENT_OVERRIDES.get(kind) or _kernel_entity_kind_ops(kind).bbox
     )
+
+
+def same_curve(left: Sequence[dict], right: Sequence[dict]) -> bool:
+    """合同な2つの閉曲線(区間の並び)が、同じ場所に重なっているか。区間の切れ目・並び・向きの違いは見ない。
+
+    区間の数値どうしでは比べられない: 対称な輪を対称の中心で回しても、円弧の端の角度は 3.6e-5 度ずれ、継ぎ目を
+    つなぐ 1e-12 mm の線分の場所も変わる(実測)。
+    """
+    if any(abs(a - b) > SAME_CURVE_TOLERANCE for a, b in zip(entities_extent_2d(left), entities_extent_2d(right))):
+        return False
+    ax3 = gp_Ax3()
+    target = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(target)
+    for edge in _drawn_edges(ax3, right):
+        builder.Add(target, edge)
+    for edge in _drawn_edges(ax3, left):
+        curve = BRepAdaptor_Curve(edge)
+        first, last = curve.FirstParameter(), curve.LastParameter()
+        for index in range(_SAME_CURVE_SAMPLES):
+            point = curve.Value(first + (last - first) * index / (_SAME_CURVE_SAMPLES - 1))
+            distance = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(point).Vertex(), target)
+            if not distance.IsDone() or distance.Value() > SAME_CURVE_TOLERANCE:
+                return False
+    return True
+
+
+def _drawn_edges(ax3: "gp_Ax3", entities: Sequence[dict]) -> Iterator[Any]:
+    """極小の図形を除いた辺(1e-12 mm の線分の辺は曲線を持たず、`BRepAdaptor_Curve` が例外を出す)。"""
+    for entity in entities:
+        if _entity_length(entity) >= APPROXIMATION_TOLERANCE:
+            yield from _entity_edges(ax3, entity)
 
 
 def _union_bbox_2d(
