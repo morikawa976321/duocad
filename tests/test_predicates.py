@@ -168,7 +168,7 @@ def test_results_group_by_body_in_document_order():
 
 
 def test_edges_on_the_boundary_of_a_face_can_be_selected(doc: Document):
-    """**関係述語**「ある面の外周の辺」。"""
+    """**関係述語**「ある面の縁の辺」(穴の無い面では外周と同じ)。"""
     shape = doc.bodies[0].shape
     top = _top_face_index(shape)
     matched = predicates.evaluate(
@@ -185,8 +185,8 @@ def test_edges_on_the_boundary_of_a_face_can_be_selected(doc: Document):
         assert abs(edge["end"][2] - BOX_Z) < 1e-6
 
 
-def test_the_boundary_excludes_the_rim_of_a_hole():
-    """**穴の縁は外周に含めない**(この述語の契約の本体)。"""
+def test_the_boundary_includes_the_rim_of_a_hole_and_the_outer_boundary_does_not():
+    """落ちたら、面の縁を選んだとき穴の縁が黙って漏れるか、外周だけを丸めるつもりの選択に穴の縁が混ざる。"""
     document = Document()
     size, hole_radius = 20.0, 4.0
     sketch_id = sketch_create(document, base_plane("XY"))
@@ -207,14 +207,19 @@ def test_the_boundary_excludes_the_rim_of_a_hole():
     circular = [index for index, edge in edges.items() if edge["kind"] == "circle"]
     assert circular, "検査の前提: 穴の縁(円い辺)が実在すること"
 
-    matched = predicates.evaluate(
-        document, {"kind": "edge", "where": [{"op": "on_boundary_of_face", "face": top[0]}]}
-    )
-    indexes = {item["index"] for item in matched}
-    assert len(indexes) == 4, "外周は4本(穴の縁を足して5本になっていない)"
-    assert indexes.isdisjoint(circular), "穴の縁が外周に混ざっている"
-    for index in indexes:
+    def on_top(op):
+        matched = predicates.evaluate(document, {"kind": "edge", "where": [{"op": op, "face": top[0]}]})
+        return {item["index"] for item in matched}
+
+    outer = on_top("on_outer_boundary_of_face")
+    assert len(outer) == 4, "外周は4本(穴の縁を足して5本になっていない)"
+    assert outer.isdisjoint(circular), "穴の縁が外周に混ざっている"
+    for index in outer:
         assert abs(edges[index]["length"] - size) < 1e-6
+
+    top_rim = {index for index in circular if abs(edges[index]["start"][2] - size) < 1e-6}
+    assert len(top_rim) == 1, "検査の前提: 穴は上下に縁を持ち、上面に乗るのは1本"
+    assert on_top("on_boundary_of_face") == outer | top_rim, "上面の縁は外周と上側の穴の縁だけ(下側の縁は入らない)"
 
 
 def test_relation_predicate_rejects_a_face_index_out_of_range(doc: Document):

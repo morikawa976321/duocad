@@ -375,7 +375,9 @@ PREDICATE_HELP = (
     '{"op": "kind_is", "value": "plane"|"cylinder_full"|"cylinder_partial"|"torus"|"cone"|"bspline"|"other"}。'
     '辺の条件: {"op": "parallel_to", "axis": 軸}(直線の辺だけ。円弧などは選ばない) / {"op": "length_gt", "value": 数} / '
     '{"op": "length_lt", "value": 数} / {"op": "kind_is", "value": "line"|"circle"|"other"} / '
-    '{"op": "on_boundary_of_face", "face": 面の番号}(その面の外周の辺。body が要る)。'
+    '{"op": "on_boundary_of_face", "face": 面の番号}(その面1枚の縁の辺すべて。穴の縁も含む) / '
+    '{"op": "on_outer_boundary_of_face", "face": 面の番号}(その面の外周の辺だけ。穴の縁は含まない。どちらも body が要る)。'
+    "同じ平面に面が何枚もあることがあるので、平面に乗る辺を漏れなく選ぶときは within を使う。"
     '図形の条件: {"op": "kind_is", "value": "point"|"line"|"circle"|"ellipse"|"rectangle"|"arc"|"bezier"} / '
     '{"op": "param_eq", "name": "diameter" や "cx" など表の列名, "value": 数}(差が 1e-6 以下なら等しい。長方形の位置は中心 cx,cy)。'
     "refs とは同時に渡せない"
@@ -664,7 +666,7 @@ COMMANDS: tuple[Command, ...] = (
         mcp=False,
         note=(
             "選択の面を外し、その外周の辺(穴の縁は入れない)を連なりまで広げて足す。画面が、面を選んだまま"
-            "フィレット・面取りを起動したときに送る。AI は述語 `on_boundary_of_face` で同じ辺を選べる"
+            "フィレット・面取りを起動したときに送る。AI は述語 `on_outer_boundary_of_face` で同じ辺を選べる"
         ),
     ),
     Command(

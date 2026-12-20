@@ -24,7 +24,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.gp import gp_Pnt, gp_Vec
 
 from . import meshbody
-from .brep_topology import edge_of, face_of, is_null
+from .brep_topology import edge_of, face_of, is_null, subshapes
 
 Vec = Tuple[float, float, float]
 
@@ -446,6 +446,11 @@ def outer_wire_edge_shapes(face: Any) -> list:
         edges.append(TopoDS.Edge_s(explorer.Current()))
         explorer.Next()
     return edges
+
+
+def face_edge_shapes(face: Any) -> list:
+    """面のすべてのワイヤ(外周と穴の縁)を成す辺。"""
+    return [TopoDS.Edge_s(edge) for edge in subshapes(face, TopAbs_ShapeEnum.TopAbs_EDGE)]
 
 
 def _face_props(face: Any) -> tuple:

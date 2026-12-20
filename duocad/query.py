@@ -196,6 +196,13 @@ def edges_of_face(shape: Any, face_index: int) -> list:
     return sorted(indexes)
 
 
+def boundary_edges_of_face(shape: Any, face_index: int) -> list:
+    """その面の縁を成す辺の添字を昇順で返す。外周も、面に空いた穴の縁も含む(外周だけは `edges_of_face`)。"""
+    raw = _unwrap(shape)
+    face = _brep_topology.face_of(raw, face_index)
+    return sorted({kernel.edge_index_of(raw, edge) for edge in _brep_geometry.face_edge_shapes(face)})
+
+
 def _unwrap(shape: Any):
     if shape is None:
         raise ValueError("shape is None (nothing to measure)")
