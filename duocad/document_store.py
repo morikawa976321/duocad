@@ -31,6 +31,10 @@ TRASH_DIR = ".trash"
 #: 受け取るPNGの上限[バイト]。画面が撮るのは128px四方で、RGBAを圧縮せず持っても64KiB。
 THUMBNAIL_MAX_BYTES = 256 * 1024
 _PNG_SIGNATURE = bytes([0x89]) + b"PNG" + bytes([0x0D, 0x0A, 0x1A, 0x0A])
+#: 文書の差し替えが `PermissionError` のとき、次に試すまでの待ち[秒]。Windows では差し替え先を誰かが開いている間 `os.replace` が
+#: 落ち、`Path.resolve()` も内部で開く(`stat` / `exists` では落ちない)。書き手スレッドの保存中に、`resolve_document_name` は錠を
+#: 取らずに同じ文書を辿る。1回の `resolve` が開いている時間は中央値 0.07 ms・最長 10 ms(2026-12-21 実測)。
+_REPLACE_RETRY_WAITS = (0.001, 0.004, 0.016)
 
 
 def _mtime_or_none(path: Path) -> Optional[float]:
@@ -214,6 +218,7 @@ class DocumentStore:
     def write_document_file(self, target: Path, payload: Any) -> None:
         """一時ファイルへ書いてから差し替える(呼び手が書き込みの錠を持つ)。素の上書きは既存の中身を先に切り詰めるので、
         途中で落ちると唯一の永続形式である前回の保存が半端なJSONで潰れる。`os.replace` は同じディレクトリ内なら不可分。
+        差し替え先が一瞬開かれているだけなら待って試し直し、開かれたままなら `PermissionError` を上げる。
         `payload` は文字列か、`OpLog.to_file_chunks` の断片の並び(同じ中身。文字列の改行は書き込みで `os.linesep` になる)。
         """
         staging = target.with_name(target.name + ".writing")
@@ -222,7 +227,14 @@ class DocumentStore:
                 stream.writelines(payload)
         else:
             staging.write_text(payload, encoding="utf-8")
-        os.replace(staging, target)
+        for wait in _REPLACE_RETRY_WAITS:
+            try:
+                os.replace(staging, target)
+                break
+            except PermissionError:
+                time.sleep(wait)
+        else:
+            os.replace(staging, target)
         # 同じ更新日時(Windows の更新日時は粗い)・同じバイト数のまま中身が替わっても、一覧と鍵の覚えを使い回さない
         self._listed.pop(target.name, None)
         self._known.pop(target.name, None)
