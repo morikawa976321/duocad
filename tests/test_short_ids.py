@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 
 from duocad.document import Document, new_body_id, note_ids_in_use
+from duocad.optimization import OptimizationRun
 from duocad.server import Session
+from duocad.verbs import add_mesh_body
 from session_support import pad, select
 
 
@@ -88,3 +90,17 @@ def test_a_name_shaped_like_a_huge_id_does_not_stop_the_document_opening() -> No
     note_ids_in_use(doc)
 
     assert new_body_id(doc) == "b1"
+
+
+def test_a_result_moved_from_the_working_copy_keeps_its_id_to_itself() -> None:
+    """形状最適化の作業コピーが振った ID を、結果を移した先の文書がもう一度振る(次に作るボディが重複で断られる)。"""
+    doc = Document()
+    triangle = ([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])
+    add_mesh_body(doc, *triangle, name="part")
+    run = OptimizationRun(doc, None, None)
+    add_mesh_body(run.work, *triangle, name="result")
+
+    run.adopt_results()
+    add_mesh_body(doc, *triangle, name="next")
+
+    assert [body.id for body in doc.bodies] == ["b1", "b2", "b3"]
