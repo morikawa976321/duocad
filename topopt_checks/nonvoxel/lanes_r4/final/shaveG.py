@@ -2,8 +2,10 @@
 (2) 場の格子が BIG_CELLS を超える題材では、作り直しが違う形で REDO_N 回続けて失敗したら、以後は REDO_EVERY 回に 1 回だけ試す。(3) 同じく、形が STILL_N 回続けて動かなければ、その周を終える。
 (2)(3) を小さい題材にも掛けると、k3 のレベルセットで、7 回失敗した後の 8 回目に通る作り直しを逃し、1.8% 重くなった。
 (4) BUDGET 秒を超えたら削るのをやめて確かめへ進む(外の時間切れだと形が残らない)。
+(11) 補強の輪で、強度は足りて壁厚法だけで落ちた形は、押し出した形から 1 回だけ続け、なお落ちれば補強をやめる(補強は強度しか動かさないので、同じ形を傾きを下げながら確かめ直していた)。
+     周ごとの歩数を extra.laps に、(9)(10) の押し出しの回数を extra.push に残す。
 (10) (9) で押し出した形が製品の幅で落ちたら、その違反の組も同じように押し出す(押し出しは合わせて 3 回まで)。仕上げきれないときは、製品の幅と強度が通った形のうち壁厚法の細い面積が一番小さいものを返す。
-(9) (8) で壁厚法だけに落ちた候補(製品の幅と強度は通る)は、薄い壁の両面を「足りない分の半分 + 0.05 mm」ずつ押し出して確かめ直す(2 回まで)。
+(9) (8) で壁厚法だけに落ちた候補(製品の幅と強度は通る)は、薄い壁の両面を「足りない分の半分 + 0.05 mm」ずつ押し出して確かめ直す。
 (8) 合格の候補は、製品の幅の判定に加えて壁厚法 P1 でも薄い壁が無いこと。削りを止める太さも「要求 − 要素/4 + 0.1 mm」より下げない(FIN_WALL=0 で両方外す)。
 (7) 格子に結びつく mm の長さ(押し出し・戻しの半径、動かす帯、応力を拾う範囲、1 歩の削り、保持の近く、削りの体積の上限)を SH 倍にする。小さい題材は変わらない。
 (6) 削りで幅を守る範囲(接触点から格子点まで)を、1.5 mm と 0.9×格子の大きい方にする。小さい題材(格子 1.2 mm 前後)は変わらない。
@@ -427,7 +429,7 @@ def run_sdf_remodel(prob, *, case_name, src):
     vs, fs_ = ev.judge.finalized(case_name, sv, sf_); tri = vs[fs_]; v_src = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6.0)
     if not raw: phi, one = tidy(field_of(vs, fs_, ctx), ctx)
     LOG("  元", round(v_src), "場の格子", round(ctx.h, 3), ctx.grid.shape, "つながる", one)
-    ev.h0 = h0; rho = [0.95]; AL[0] = 15; best = None; tried = []; good = []; near = []; allh = []; aim = 1.0; r = {"vol": v_src}; last = phi
+    ev.h0 = h0; rho = [0.95]; AL[0] = 15; best = None; tried = []; good = []; near = []; allh = []; laps = []; npush = [0, 0]; aim = 1.0; r = {"vol": v_src}; last = phi
     phi, nt = repair(ev, phi, ctx, req)
 
     def check(ph, tag, depth=0):
@@ -438,15 +440,15 @@ def run_sdf_remodel(prob, *, case_name, src):
         L, wid = r.get("guess", lack(r)), wide_ok(r, ev, ph, ctx, req); last = ph; tried.append((L, ph)); wid and good.append((L, ph)); LOG("  " + tag, dict(al=AL[0], vol=round(r["vol"]), lack=round(L, 3), width=wid, sf={k: {a: round(q, 2) for a, q in x.items()} for k, x in r["sf"].items()}, rho=round(rho[0], 3), s=round(time.perf_counter() - t0)))
         if both and L >= 1.0 and wid and (best is None or r["vol"] < best[0]): best = (r["vol"], ph, r)
         if WALL and both and L >= 1.0 and not wid and WS[0] is not None: near.append((WA[0], r["vol"], ph))
-        if WALL and both and L >= 1.0 and not wid and WS[0] is not None and len(WS[0].p) and depth < 2:      # (9) 製品の幅と強度は通り、壁厚法だけで落ちた: 薄い壁の両面を押し出して確かめ直す
-            ph2 = push(ph, ctx, req, WS[0], 0.05); LOG("  薄い壁を押し出す", len(WS[0].p), "点"); return check(ph2, tag + "・壁", depth + 1)
+        if WALL and both and L >= 1.0 and not wid and WS[0] is not None and len(WS[0].p) and depth < 3:      # (9) 製品の幅と強度は通り、壁厚法だけで落ちた: 薄い壁の両面を押し出して確かめ直す
+            npush[0] += 1; ph2 = push(ph, ctx, req, WS[0], 0.05); LOG("  薄い壁を押し出す", len(WS[0].p), "点"); return check(ph2, tag + "・壁", depth + 1)
         if WALL and both and L >= 1.0 and not wid and WS[0] is None and 1 <= depth < 3:      # (10) 押し出した形が製品の幅で落ちた(壁の形が変わって中軸の点が出た): その組も押し出す
             c = contacts(ev, ph, ctx, req)
-            if c.bad.any(): ph2 = push(ph, ctx, req, c, 0.05); LOG("  製品の幅の違反を押し出す", int(c.bad.sum()), "点"); return check(ph2, tag + "・幅", depth + 1)
+            if c.bad.any(): npush[1] += 1; ph2 = push(ph, ctx, req, c, 0.05); LOG("  製品の幅の違反を押し出す", int(c.bad.sum()), "点"); return check(ph2, tag + "・幅", depth + 1)
         return r, L, wid
 
     for lap in range(LAPS):
-        cf = (ev.coarse,) if lap == 0 else (ev.fine[0],); hist, aim = search(ev, phi, nt, ctx, req, cf, aim, LAP_STEPS[lap], t0, f"周{lap}", first=lap == 0, cal=lap == 0); allh += hist; b = pick(hist, lap > 0)
+        cf = (ev.coarse,) if lap == 0 else (ev.fine[0],); hist, aim = search(ev, phi, nt, ctx, req, cf, aim, LAP_STEPS[lap], t0, f"周{lap}", first=lap == 0, cal=lap == 0); allh += hist; laps.append(len(hist)); b = pick(hist, lap > 0)
         if b is None: break
         vol, L0, phi, nt = b
         if lap == 0:      # 次の周から採点の格子で見る。2 格子の比はここで測る
@@ -466,15 +468,19 @@ def run_sdf_remodel(prob, *, case_name, src):
     cand = min(((x, p) for x, p in tried if x >= 0.9), key=lambda q: -q[0], default=None)
     if best is None:      # 補強だけで合わせる
         ph = phi if cand is None else cand[1]
+        stall = stop = False
         for al in (a for a in (15, 10, 5, 0) if a <= AL[0]):
             AL[0] = al; Ls = []
             for rnd in range(8 if al == 15 else 4):
                 r, L, wid = check(ph, "補強")
                 if r is None or best: break
+                if WALL and L >= 1.0 and not wid and WS[0] is not None:      # (11)
+                    if stall or last is ph: stop = True; break
+                    stall = True; ph = last; continue
                 Ls.append(L)
                 if (not rough and r["vol"] >= 0.995 * v_src) or (len(Ls) > 2 and L < 0.97 and L - Ls[-3] < 0.03): break
                 ph = boost(ev, ph, r, L, 1.0 if len(Ls) > 1 and L - Ls[-2] < 0.004 else float(np.clip((1.0 - L) / 0.03, 0.4, 1.0)), wid, ctx, req)
-            if best or r is None: break
+            if best or r is None or stop: break
             ph = max(tried, key=lambda x: x[0])[1]
     if best is None and good and EVEN_ROUNDS:      # (5) 一様に太らせる。曲げの部材は安全率が太さのおよそ 3 乗で効くとみて、足りない分から厚みを決め、EVEN_GAIN 倍だけ多めに盛る
         AL[0] = 0; rho[0] = 1.0; ph = max(good, key=lambda x: x[0])[1]; r, L, wid = check(ph, "一様の前")      # 幅で落ちていない形から始める(比は傾きの違う確かめが混ざるので、0° で測り直す)
@@ -491,4 +497,4 @@ def run_sdf_remodel(prob, *, case_name, src):
     elif rough and tried: v, f = ev.mesh(last); vol, mode = (r or {}).get("vol", v_src), "unfinished"      # 確かめを通らなかった。不合格のまま採点へ出す
     else: v, f, vol, mode = sv, sf_, v_src, "source"
     LOG("  仕上げ", mode, round(v_src), "→", round(vol), f"{time.perf_counter() - t0:.0f}s")
-    ch = NS(step=len(allh), est_nominal_sf=None, est_robust_sf=None, fem_volume_mm3=vol); return dict(verts_world=v, faces=f, fem_solves=ev.n_eval, selection_mode=mode, chosen=ch, extra=dict(src=str(src), src_vol=v_src, vol=vol, hist=[(round(a), round(b, 3)) for a, b, *_ in allh], al=AL[0], aim=round(aim, 3), seconds=round(time.perf_counter() - t0, 1)), trajectory_summary=[])
+    ch = NS(step=len(allh), est_nominal_sf=None, est_robust_sf=None, fem_volume_mm3=vol); return dict(verts_world=v, faces=f, fem_solves=ev.n_eval, selection_mode=mode, chosen=ch, extra=dict(src=str(src), src_vol=v_src, vol=vol, hist=[(round(a), round(b, 3)) for a, b, *_ in allh], laps=laps, push=npush, al=AL[0], aim=round(aim, 3), seconds=round(time.perf_counter() - t0, 1)), trajectory_summary=[])
