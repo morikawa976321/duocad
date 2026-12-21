@@ -2,6 +2,9 @@
 (2) 場の格子が BIG_CELLS を超える題材では、作り直しが違う形で REDO_N 回続けて失敗したら、以後は REDO_EVERY 回に 1 回だけ試す。(3) 同じく、形が STILL_N 回続けて動かなければ、その周を終える。
 (2)(3) を小さい題材にも掛けると、k3 のレベルセットで、7 回失敗した後の 8 回目に通る作り直しを逃し、1.8% 重くなった。
 (4) BUDGET 秒を超えたら削るのをやめて確かめへ進む(外の時間切れだと形が残らない)。
+(10) (9) で押し出した形が製品の幅で落ちたら、その違反の組も同じように押し出す(押し出しは合わせて 3 回まで)。仕上げきれないときは、製品の幅と強度が通った形のうち壁厚法の細い面積が一番小さいものを返す。
+(9) (8) で壁厚法だけに落ちた候補(製品の幅と強度は通る)は、薄い壁の両面を「足りない分の半分 + 0.05 mm」ずつ押し出して確かめ直す(2 回まで)。
+(8) 合格の候補は、製品の幅の判定に加えて壁厚法 P1 でも薄い壁が無いこと。削りを止める太さも「要求 − 要素/4 + 0.1 mm」より下げない(FIN_WALL=0 で両方外す)。
 (7) 格子に結びつく mm の長さ(押し出し・戻しの半径、動かす帯、応力を拾う範囲、1 歩の削り、保持の近く、削りの体積の上限)を SH 倍にする。小さい題材は変わらない。
 (6) 削りで幅を守る範囲(接触点から格子点まで)を、1.5 mm と 0.9×格子の大きい方にする。小さい題材(格子 1.2 mm 前後)は変わらない。
 (5) 高応力の所だけの補強で 0° の目標に届かなかったら、最後に形全体を一様に太らせる(太らせても細い所はできない)。kb11 の剥がしは 0° 1.997、レベルセットは 1.797 で、補強の伸びが鈍って止まり、不合格の形を出していた。
@@ -65,6 +68,8 @@ from scipy.spatial import cKDTree
 import sdf_v11 as S
 from duocad.topopt import acceptance, anchor, fem, final_check, final_width, stress, voxelize
 import tiltlib
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "widthshift", "r3")); import widthlib as WL  # noqa: E402
+import cases4  # noqa: E402
 import slab_t, fincache2 as fincache
 fincache.install()
 import fixmem
@@ -191,6 +196,7 @@ def contacts_(ev, phi, ctx, req):
     if len(m):      # 向かい合う向きが近所(2.5 mm)でそろっていれば板、ばらけていれば棒とみなし、板と棒の値の間を取る
         n = q2 - p2; n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); k = (req - hs) / hs; d, j = cKDTree(m).query(m, k=min(24, len(m)), distance_upper_bound=2.5 * SH(ctx)); j = j.reshape(len(m), -1); ok = j < len(m); c2 = np.where(ok, np.einsum("ij,ikj->ik", n, n[np.minimum(j, len(m) - 1)]) ** 2, 0.0).sum(1) / np.maximum(ok.sum(1), 1)
         s = slab_t.look(n, k); t = hs * (s + np.maximum(k + ROD - s, 0.0) * np.clip((0.97 - c2) / 0.27, 0.0, 1.0)) + SPARE
+        if WALL: t = np.maximum(t, req - cases4.NEW.get(ev.name, {}).get("kw", {}).get("element_size_mm", float(ev.h0)) / 4 + WALL_PAD)      # (8) 採点の数え方では板を 4.34 mm まで削れるが、壁厚法では 4.375 mm 未満が細い
     else: t = w
     return NS(p=p2, q=q2, w=w, ws=ws, t=t, bad=ws < req - hs, m=m)
 
@@ -290,10 +296,28 @@ def fixable(q, ctx):
     i = np.clip(np.floor((q - np.asarray(ctx.grid.origin)) / ctx.h).astype(int), 0, np.array(ctx.grid.shape) - 1); return ~ctx.keep_mask[tuple(i.T)]
 
 
+WS = [None]; WA = [0.0]      # 直前の wall_thin が見つけた薄い壁(製品の幅は通ったとき)と、その面積。(9) の押し出しと、仕上げきれないときの形の選びに使う
+WALL = os.environ.get("FIN_WALL", "1") == "1"; WALL_PAD = 0.1      # 壁厚法の射線の測りの粗さ分(自分で置いた値)
+
+
+def wall_thin(ev, phi, ctx, req):
+    """(8) 壁厚法 P1(lanes/final/wall4.py と同じ規則)で、保持の外に「要求 − 要素/4」より薄い壁が 4 mm² 以上あるか。
+    製品の幅の判定は、中軸の点が出ない所の壁を測らない。第14版の芯骨格は、そこを削り込んでいた(kb04 で 38.6 mm²、壁 3.3〜4.4 mm)。"""
+    v, f = ev.mesh(phi); v, f = ev.judge.finalized(ev.name, v, f); lo, hi = v.min(0) - 1, v.max(0) + 1; sp = max(req / 20, (float(np.prod(hi - lo)) / 40e6) ** (1 / 3))
+    w = WL.wall_thickness(WL.Window(v, f, lo, hi, sp, need_D=False), v, f, 1.6 * req); kw = cases4.NEW.get(ev.name, {}).get("kw", {}); tol = kw.get("element_size_mm", float(ev.h0)) / 4
+    thin = (w["L"] < req - tol) & w["aligned"]
+    if getattr(ctx, "keep_free", False): thin &= fixable(w["point"], ctx)
+    T = v[f[w["tri"][thin]]]; n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12); P = w["point"][thin]; L = w["L"][thin]      # 射線は -法線(widthlib.wall_thickness)
+    WS[0] = NS(p=P, q=P - n * L[:, None], w=L, t=np.full(len(L), req - tol + WALL_PAD), bad=np.ones(len(L), bool)); WA[0] = float(w["area"][thin].sum())
+    return WA[0] >= 4.0
+
+
 def wide_ok(r, ev, phi, ctx, req):
-    """幅の合否。保持セルを外す題材では、保持の外に細い点が残っていないかで見る。"""
-    if r["width"]["status"] == "pass" or not getattr(ctx, "keep_free", False): return r["width"]["status"] == "pass"
-    v, f = ev.mesh(phi); v, f = ev.judge.finalized(ev.name, v, f); q, bad, *_ = S.product_thin(v, f, float(ev.h0), req); return not (np.asarray(bad, bool) & fixable(q, ctx)).any()
+    """幅の合否。保持セルを外す題材では、保持の外に細い点が残っていないかで見る。WALL のときは壁厚法でも見る。"""
+    if r["width"]["status"] == "pass" or not getattr(ctx, "keep_free", False): ok = r["width"]["status"] == "pass"
+    else: v, f = ev.mesh(phi); v, f = ev.judge.finalized(ev.name, v, f); q, bad, *_ = S.product_thin(v, f, float(ev.h0), req); ok = not (np.asarray(bad, bool) & fixable(q, ctx)).any()
+    WS[0] = None
+    return ok and not (WALL and wall_thin(ev, phi, ctx, req))
 
 
 def confirm(ev, phi, rho):
@@ -403,16 +427,22 @@ def run_sdf_remodel(prob, *, case_name, src):
     vs, fs_ = ev.judge.finalized(case_name, sv, sf_); tri = vs[fs_]; v_src = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6.0)
     if not raw: phi, one = tidy(field_of(vs, fs_, ctx), ctx)
     LOG("  元", round(v_src), "場の格子", round(ctx.h, 3), ctx.grid.shape, "つながる", one)
-    ev.h0 = h0; rho = [0.95]; AL[0] = 15; best = None; tried = []; good = []; allh = []; aim = 1.0; r = {"vol": v_src}; last = phi
+    ev.h0 = h0; rho = [0.95]; AL[0] = 15; best = None; tried = []; good = []; near = []; allh = []; aim = 1.0; r = {"vol": v_src}; last = phi
     phi, nt = repair(ev, phi, ctx, req)
 
-    def check(ph, tag):
+    def check(ph, tag, depth=0):
         """採点の 2 格子で確かめ、通れば best に入れる。戻り (結果, 比, 幅の合否)。"""
         nonlocal best, last
         r, both = confirm(ev, ph, rho)
         if not r["ok"]: LOG("  ", tag, r["reason"]); return None, 0.0, False
         L, wid = r.get("guess", lack(r)), wide_ok(r, ev, ph, ctx, req); last = ph; tried.append((L, ph)); wid and good.append((L, ph)); LOG("  " + tag, dict(al=AL[0], vol=round(r["vol"]), lack=round(L, 3), width=wid, sf={k: {a: round(q, 2) for a, q in x.items()} for k, x in r["sf"].items()}, rho=round(rho[0], 3), s=round(time.perf_counter() - t0)))
         if both and L >= 1.0 and wid and (best is None or r["vol"] < best[0]): best = (r["vol"], ph, r)
+        if WALL and both and L >= 1.0 and not wid and WS[0] is not None: near.append((WA[0], r["vol"], ph))
+        if WALL and both and L >= 1.0 and not wid and WS[0] is not None and len(WS[0].p) and depth < 2:      # (9) 製品の幅と強度は通り、壁厚法だけで落ちた: 薄い壁の両面を押し出して確かめ直す
+            ph2 = push(ph, ctx, req, WS[0], 0.05); LOG("  薄い壁を押し出す", len(WS[0].p), "点"); return check(ph2, tag + "・壁", depth + 1)
+        if WALL and both and L >= 1.0 and not wid and WS[0] is None and 1 <= depth < 3:      # (10) 押し出した形が製品の幅で落ちた(壁の形が変わって中軸の点が出た): その組も押し出す
+            c = contacts(ev, ph, ctx, req)
+            if c.bad.any(): ph2 = push(ph, ctx, req, c, 0.05); LOG("  製品の幅の違反を押し出す", int(c.bad.sum()), "点"); return check(ph2, tag + "・幅", depth + 1)
         return r, L, wid
 
     for lap in range(LAPS):
@@ -457,6 +487,7 @@ def run_sdf_remodel(prob, *, case_name, src):
             r, L, wid = check(ph, "一様")
     if best and not rough and best[0] >= 0.995 * v_src: best = None
     if best: v, f = ev.mesh(best[1]); vol, mode = best[0], "shaved"
+    elif rough and near: _, vol, ph = min(near, key=lambda x: (x[0], x[1])); v, f = ev.mesh(ph); mode = "unfinished"      # (10) 製品の幅と強度は通り、壁厚法の細い面積が一番小さい形
     elif rough and tried: v, f = ev.mesh(last); vol, mode = (r or {}).get("vol", v_src), "unfinished"      # 確かめを通らなかった。不合格のまま採点へ出す
     else: v, f, vol, mode = sv, sf_, v_src, "source"
     LOG("  仕上げ", mode, round(v_src), "→", round(vol), f"{time.perf_counter() - t0:.0f}s")
