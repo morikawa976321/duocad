@@ -9,14 +9,14 @@ if kind == "core":
     g = {"__name__": "run_sdf_wrapped", "__file__": str(p / "run_sdf.py")}; exec(compile(src, str(p / "run_sdf.py"), "exec"), g)
     for k, v in cases4.NEW.items(): g["CASES"][k] = (v["model"], v["kw"])
     sys.argv = ["run_sdf.py", case, "--out", npz, "--module", "sdf_v2", *(["--shift", last] if float(last) else [])]; g["main"]()
-elif kind in ("corec", "corec2", "corec3", "corec4", "corec5", "corec6", "corec7", "corec8", "corec9", "corec10", "corec11"):  # 芯骨格の改良版(傾き込み・採点と同じ細かさで確認・やり直し)。corec2 = 細格子の頭打ちと大きい題材の組み立てない解法(sdf_v4)
+elif kind in ("corec", "corec2", "corec3", "corec4", "corec5", "corec6", "corec7", "corec8", "corec9", "corec10", "corec11", "corec13"):  # 芯骨格の改良版(傾き込み・採点と同じ細かさで確認・やり直し)。corec2 = 細格子の頭打ちと大きい題材の組み立てない解法(sdf_v4)
     p = LAB / "lanes/coresdf/r3"; sys.path.insert(0, str(p)); src = (p / "run_sdf.py").read_text(encoding="utf-8"); import core, geo, judge, fastfem, widthloc, sdf_v2
     keep = list(sys.path); sys.path.insert(0, str(LAB / "lanes/tilt/r3")); import tiltlib; sys.path[:] = keep; fixmem.install()
     for k, v in cases4.NEW.items(): core.CASES[k] = (v["model"], v["kw"])
     g = {"__name__": "run_sdf_wrapped", "__file__": str(p / "run_sdf.py")}; exec(compile(src, str(p / "run_sdf.py"), "exec"), g)
     for k, v in cases4.NEW.items(): g["CASES"][k] = (v["model"], v["kw"])
-    sys.argv = ["run_sdf.py", case, "--out", npz, "--module", {"corec2": "sdf_v4", "corec3": "sdf_v5", "corec4": "sdf_v6", "corec5": "sdf_v7", "corec6": "sdf_v8", "corec7": "sdf_v9", "corec8": "sdf_v10", "corec9": "sdf_v11", "corec10": "sdf_v12", "corec11": "sdf_v13"}.get(kind, "sdf_v3")]; g["main"]()
-elif kind in ("shave", "shave2", "shave3", "shave4", "shave5", "shave6", "shave7", "shave8", "shave9", "shaveA", "shaveB", "shaveC", "shaveD", "shaveE", "shaveE1", "shaveF", "shaveG", "prune"):   # 共通の仕上げ shave.py と、部材の間引き prune.py。last = 元の形の npz
+    sys.argv = ["run_sdf.py", case, "--out", npz, "--module", {"corec2": "sdf_v4", "corec3": "sdf_v5", "corec4": "sdf_v6", "corec5": "sdf_v7", "corec6": "sdf_v8", "corec7": "sdf_v9", "corec8": "sdf_v10", "corec9": "sdf_v11", "corec10": "sdf_v12", "corec11": "sdf_v13", "corec13": "sdf_v13"}.get(kind, "sdf_v3"), *(["--opt", "backbone_on=false"] if kind == "corec13" else [])]; g["main"]()      # corec13 = corec11 で、先に主な通り道を引かない
+elif kind in ("shave", "shave2", "shave3", "shave4", "shave5", "shave6", "shave7", "shave8", "shave9", "shaveA", "shaveB", "shaveC", "shaveD", "shaveE", "shaveE1", "shaveF", "shaveG", "shaveH", "prune"):   # 共通の仕上げ shave.py と、部材の間引き prune.py。last = 元の形の npz
     p = LAB / "lanes/coresdf/r3"; sys.path.insert(0, str(p)); src = (p / "run_sdf.py").read_text(encoding="utf-8"); import core, geo, judge, fastfem, widthloc, sdf_v2
     keep = list(sys.path); sys.path.insert(0, str(LAB / "lanes/tilt/r3")); import tiltlib; sys.path[:] = keep; fixmem.install()
     for k, v in cases4.NEW.items(): core.CASES[k] = (v["model"], v["kw"])

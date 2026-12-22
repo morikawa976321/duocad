@@ -1,0 +1,24 @@
+{
+ "model": "kb52.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 75.0,
+ "solid_sf": 6.695811060298065,
+ "solid_mm3": 152311.90233161455,
+ "elements": 10112,
+ "family": "realb",
+ "spec": {
+  "fam": 5,
+  "screw": "M5",
+  "my": 10.0,
+  "fy": 25.0,
+  "z": 38.0,
+  "x": 25.0,
+  "rm": 22.6
+ },
+ "draw": 0,
+ "solid_sf15": 4.66295968449537
+}

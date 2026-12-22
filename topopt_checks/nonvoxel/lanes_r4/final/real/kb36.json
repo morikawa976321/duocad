@@ -1,0 +1,26 @@
+{
+ "model": "kb36.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 150.0,
+ "solid_sf": 6.665434589154629,
+ "solid_mm3": 231707.63324924486,
+ "elements": 16298,
+ "family": "realb",
+ "spec": {
+  "fam": 1,
+  "screw": "M4",
+  "sx": 16.0,
+  "sz": 30.0,
+  "x": 50.0,
+  "z": 3.5,
+  "r": 8.5,
+  "ro": 14.5,
+  "hw": 10.0
+ },
+ "draw": 3,
+ "solid_sf15": 6.631833512565128
+}
