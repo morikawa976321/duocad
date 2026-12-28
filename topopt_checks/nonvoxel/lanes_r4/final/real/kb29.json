@@ -1,0 +1,24 @@
+{
+ "model": "kb29.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 130.0,
+ "solid_sf": 6.625835732138981,
+ "solid_mm3": 158716.79169186146,
+ "elements": 10811,
+ "family": "realb",
+ "spec": {
+  "fam": 6,
+  "screw": "M4",
+  "r": 11.0,
+  "sz": 20.9,
+  "x": 66.5,
+  "y": -11.0,
+  "z": -2.5
+ },
+ "draw": 0,
+ "solid_sf15": 4.716144594770248
+}

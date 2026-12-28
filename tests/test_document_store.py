@@ -74,6 +74,23 @@ def test_a_failed_replace_preserves_the_previous_document(store, monkeypatch, ch
     assert store.list_documents()["files"][0]["created"] == 1.0
 
 
+def test_a_target_opened_for_a_moment_does_not_fail_the_write(store, monkeypatch):
+    """落ちたら、保存中の文書を別のスレッドが `resolve` しただけで自動保存が失敗し、最後の変更が未保存のまま残る。"""
+    target = store.resolve_writable_name("a.json")
+    store.write_document_file(target, OpLog().to_json(created=1.0))
+    real = os.replace
+    busy = [PermissionError("一瞬だけ開かれている")] * 2
+
+    def replace(source, destination):
+        if busy:
+            raise busy.pop()
+        real(source, destination)
+
+    monkeypatch.setattr(os, "replace", replace)
+    store.write_document_file(target, OpLog().to_json(created=2.0))
+    assert not busy and store.read_document_file(target)["created"] == 2.0
+
+
 def test_a_failure_while_writing_chunks_preserves_the_previous_document(store):
     target = store.resolve_writable_name("a.json")
     store.write_document_file(target, OpLog().to_json())

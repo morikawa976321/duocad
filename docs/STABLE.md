@@ -15,6 +15,15 @@
 
 使う側の見え方(起動・画面・札・アドレス)は [MANUAL.md](MANUAL.md) の表。
 
+**容量**(実測 2026-12-23、main `e6afd51e`): `du` やエクスプローラは約 2.3GB と出すが、`.venv`(1.9GB)はほぼ全部が
+uv のキャッシュ(`%LOCALAPPDATA%\uv\cache`)へのハードリンクで、開発版や duocad-lab の venv と実体を共有している。
+この clone だけが持つのは約 350MB: `web/node_modules` 122MB、`.git` 116MB、`docs` 33MB(うち `topopt-report.html` 30MB)、
+`data` 25MB、`web/dist` 10MB、`.venv` の固有分 20MB。フロントのソース(`web/src`)は 2MB。`node_modules` は更新のたびに
+この clone でビルドするのに要る。
+`.venv` のうち約 1.5GB は GPU の部品(CuPy と CUDA)で、形状最適化を出さない安定版では使わない。安定版の
+`duocad_settings.json` が `fem_device: gpu` のままで、`update.ps1` は CuPy が入っていれば入れ続ける。実体は uv のキャッシュと
+duocad-lab の venv も持つので、外しても空く容量はほぼ無い。
+
 **開発版が既定のポートを持ち、安定版がずれる**のは、開発側が既定のポートで立て・繋ぐ習慣を変えずに済ませるため。追跡している `.mcp.json`(8766)は両方のcloneに
 入るが、安定版のフォルダでは local スコープの登録(8776)が優先される(local > project > user)。
 **登録が消えると、安定版のフォルダのセッションは 8766 へ繋ぐ**(開発版が立っていればそれを操作してしまう)ので、

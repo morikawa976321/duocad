@@ -113,6 +113,10 @@ class OptimizationRun:
             verb_handler(operation.verb).do(self.document, moved)
             if self.record is not None:
                 self.record.remember_result(moved)
+        if added:
+            # verb の `do` は ID の番号を進めない(再生では保存した番号が正)。写さないと、次に作るボディへ結果と同じ ID を振る。
+            for kind, number in self.work.log.numbering().items():
+                self.document.log.note_number(kind, number)
 
 
 class Optimization:

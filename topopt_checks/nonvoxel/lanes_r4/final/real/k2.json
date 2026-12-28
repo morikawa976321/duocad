@@ -1,0 +1,14 @@
+{
+ "model": "k2.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 210.0,
+ "solid_sf": 6.6591402649711835,
+ "solid_mm3": 119261.3981104636,
+ "elements": 8489,
+ "family": "real",
+ "title": "壁掛けフック"
+}

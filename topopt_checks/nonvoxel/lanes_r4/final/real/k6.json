@@ -1,0 +1,14 @@
+{
+ "model": "k6.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 230.0,
+ "solid_sf": 6.679073548789936,
+ "solid_mm3": 161228.17281175914,
+ "elements": 10785,
+ "family": "real",
+ "title": "パイプに付ける台"
+}

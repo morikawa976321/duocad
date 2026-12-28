@@ -1,0 +1,24 @@
+{
+ "model": "kb47.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 180.0,
+ "solid_sf": 6.653570204160877,
+ "solid_mm3": 112643.77689279596,
+ "elements": 7423,
+ "family": "realb",
+ "spec": {
+  "fam": 6,
+  "screw": "M5",
+  "r": 13.5,
+  "sz": 25.1,
+  "x": 44.0,
+  "y": -7.0,
+  "z": 10.0
+ },
+ "draw": 0,
+ "solid_sf15": 5.863254449567512
+}

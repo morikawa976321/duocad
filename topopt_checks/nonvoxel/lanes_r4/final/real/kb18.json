@@ -1,0 +1,26 @@
+{
+ "model": "kb18.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 370.0,
+ "solid_sf": 6.693630268730832,
+ "solid_mm3": 226197.91688059262,
+ "elements": 15243,
+ "family": "realb",
+ "spec": {
+  "fam": 1,
+  "screw": "M6",
+  "sx": 21.0,
+  "sz": 31.5,
+  "x": 47.5,
+  "z": -7.0,
+  "r": 5.0,
+  "ro": 11.0,
+  "hw": 10.0
+ },
+ "draw": 1,
+ "solid_sf15": 6.600742864791772
+}

@@ -1,0 +1,24 @@
+{
+ "model": "kb44.json",
+ "kw": {
+  "element_size_mm": 2.5,
+  "min_width_mm": 5.0,
+  "load_scale": 1.0
+ },
+ "load": 120.0,
+ "solid_sf": 6.626987640649386,
+ "solid_mm3": 193363.21222685179,
+ "elements": 13239,
+ "family": "realb",
+ "spec": {
+  "fam": 3,
+  "screw": "M6",
+  "z1": -14.0,
+  "z2": -42.0,
+  "x": 70.5,
+  "y": 0.5,
+  "board": 13.5
+ },
+ "draw": 0,
+ "solid_sf15": 5.490128921148729
+}
