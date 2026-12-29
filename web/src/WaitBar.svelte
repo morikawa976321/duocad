@@ -1,7 +1,6 @@
 <script lang="ts">
   /**
    * ビューポート上端の流れるバー(issue #112)。出すかどうかは `serverWait.svelte.ts` が決める。
-   * verb の引数行(`--toolbar-overlay-h`)がビューポートの上に重なるので、その下端に置く。
    */
   let { visible }: { visible: boolean } = $props()
 </script>
@@ -13,7 +12,7 @@
 <style>
   .wait-bar {
     position: absolute;
-    top: var(--toolbar-overlay-h, 0px);
+    top: 0;
     left: 0;
     right: 0;
     height: 3px;

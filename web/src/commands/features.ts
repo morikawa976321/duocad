@@ -73,7 +73,7 @@ function makeExtrude(kind: 'region' | 'face'): CommandDef {
       {
         kind: 'number',
         name: 'distance',
-        label: isFace ? '距離' : '距離(正=スケッチの表側)',
+        label: isFace ? '距離' : '距離(正=スケッチの表側)', short: '距離',
         unit: 'mm',
         inputId: 'distance',
         hint: isFace ? '面は正=外向き / 負=削る' : undefined,
@@ -154,7 +154,7 @@ export const REVOLVE: CommandDef<'revolve'> = {
     {
       kind: 'pick',
       name: 'axis_line',
-      label: '回転軸の線分',
+      label: '回転軸の線分', short: '線分',
       target: 'sketchEntity',
       datum: true,
       buttonId: 'revolve-axis-line-pick',
@@ -163,7 +163,7 @@ export const REVOLVE: CommandDef<'revolve'> = {
     {
       kind: 'number',
       name: 'angle',
-      label: '角度(負=逆向き)',
+      label: '角度(負=逆向き)', short: '角度',
       unit: '°',
       inputId: 'revolve-angle',
       default: 360,
@@ -248,12 +248,12 @@ export const LOFT: CommandDef<'loft'> = {
         { value: 'new', label: '新規ボディ', buttonId: 'loft-mode-new' },
       ],
     },
-    { kind: 'pick', name: 'start_point', label: '始端を収束させる点', target: 'sketchPoint', datum: true, buttonId: 'loft-start-point', optional: true },
-    { kind: 'pick', name: 'end_point', label: '終端を収束させる点', target: 'sketchPoint', datum: true, buttonId: 'loft-end-point', optional: true },
+    { kind: 'pick', name: 'start_point', label: '始端を収束させる点', short: '始端の点', target: 'sketchPoint', datum: true, buttonId: 'loft-start-point', optional: true },
+    { kind: 'pick', name: 'end_point', label: '終端を収束させる点', short: '終端の点', target: 'sketchPoint', datum: true, buttonId: 'loft-end-point', optional: true },
     {
       kind: 'text',
       name: 'shifts',
-      label: '始点のずらし(断面ごと)',
+      label: '始点のずらし(断面ごと)', short: 'ずらし',
       inputId: 'loft-shifts',
       placeholder: '0, 1, 0',
       optional: true,
@@ -390,7 +390,7 @@ export const OFFSET_FACES: CommandDef<'offset_faces'> = {
     {
       kind: 'number',
       name: 'distance',
-      label: '距離(正=肉が増える/穴は細くなる)',
+      label: '距離(正=肉が増える/穴は細くなる)', short: '距離',
       unit: 'mm',
       inputId: 'offset-faces-distance',
       hint: '端の壁の外面と内面を一緒に選ぶと、壁を厚くせず端ごと引き伸ばす(距離は外面が外へ出る量)',
@@ -442,8 +442,8 @@ export const THREAD: CommandDef<'thread'> = {
       name: 'profile',
       label: '山形',
       options: [
-        { value: 'trapezoid30', label: '30°台形(穴の推奨 0.18〜0.20 mm)', buttonId: 'thread-profile-trapezoid30' },
-        { value: 'trapezoid45', label: '45°台形(穴の推奨 0.11〜0.13 mm)', buttonId: 'thread-profile-trapezoid45' },
+        { value: 'trapezoid30', label: '30°台形(穴は0.18〜0.20mm)', title: '穴に使うときの推奨の隙間は 0.18〜0.20 mm', buttonId: 'thread-profile-trapezoid30' },
+        { value: 'trapezoid45', label: '45°台形(穴は0.11〜0.13mm)', title: '穴に使うときの推奨の隙間は 0.11〜0.13 mm', buttonId: 'thread-profile-trapezoid45' },
       ],
     },
     {
@@ -483,7 +483,7 @@ export const BOOLEAN_BODY: CommandDef<'boolean_body'> = {
     {
       kind: 'pick',
       name: 'target_ref',
-      label: 'ターゲットボディ',
+      label: 'ターゲットボディ', short: 'ターゲット',
       target: 'body',
       buttonId: 'boolean-body-target',
       excludesFrom: 'tools',
@@ -491,7 +491,7 @@ export const BOOLEAN_BODY: CommandDef<'boolean_body'> = {
     {
       kind: 'selection',
       name: 'tools',
-      label: 'ツールボディ',
+      label: 'ツールボディ', short: 'ツール',
       ...BODY_SELECTION,
       min: 1,
       max: null,
@@ -509,7 +509,7 @@ export const BOOLEAN_BODY: CommandDef<'boolean_body'> = {
     {
       kind: 'choice',
       name: 'keep_tool',
-      label: 'ツール',
+      label: 'ツール', short: '元のツール',
       options: [
         { value: 'remove', label: '削除', buttonId: 'boolean-body-tool-remove', sends: false },
         { value: 'keep', label: '残す', buttonId: 'boolean-body-tool-keep', sends: true },
@@ -683,7 +683,7 @@ export const MOVE_BODY: CommandDef<'move_body'> = {
     {
       kind: 'pick',
       name: 'axis_edge',
-      label: '回転軸にする辺か原点の軸',
+      label: '回転軸にする辺か原点の軸', short: '回転軸',
       target: 'edge',
       datum: true,
       buttonId: 'move-body-axis',
@@ -692,7 +692,7 @@ export const MOVE_BODY: CommandDef<'move_body'> = {
     {
       kind: 'pick',
       name: 'center_vertex',
-      label: '回転中心の頂点',
+      label: '回転中心の頂点', short: '回転中心',
       target: 'vertex',
       datum: true,
       buttonId: 'move-body-center',
@@ -747,17 +747,17 @@ export const MIRROR_BODY: CommandDef<'mirror_body'> = {
       name: 'base_plane',
       label: '鏡映面',
       options: [
-        { value: 'XY', label: 'XY平面', buttonId: 'mirror-body-xy' },
-        { value: 'XZ', label: 'XZ平面', buttonId: 'mirror-body-xz' },
-        { value: 'YZ', label: 'YZ平面', buttonId: 'mirror-body-yz' },
+        { value: 'XY', label: 'XY', buttonId: 'mirror-body-xy' },
+        { value: 'XZ', label: 'XZ', buttonId: 'mirror-body-xz' },
+        { value: 'YZ', label: 'YZ', buttonId: 'mirror-body-yz' },
         // この値はサーバへ行かない(`base_plane` は XY/XZ/YZ のみ)。`plane_face` を出す印で、`build` が読み替える。
-        { value: 'face', label: '面を選ぶ', buttonId: 'mirror-body-face', sends: null, impliedBy: 'plane_face' },
+        { value: 'face', label: '面', title: '平らな面を指す', buttonId: 'mirror-body-face', sends: null, impliedBy: 'plane_face' },
       ],
     },
     {
       kind: 'pick',
       name: 'plane_face',
-      label: '鏡映面にする面',
+      label: '鏡映面にする面', short: '指した面',
       target: 'face',
       datum: true,
       buttonId: 'mirror-body-plane-face',
@@ -804,18 +804,18 @@ export const SPLIT_BODY: CommandDef<'split_body'> = {
       name: 'base_plane',
       label: '切る平面',
       options: [
-        { value: 'XY', label: 'XY平面', buttonId: 'split-body-xy' },
-        { value: 'XZ', label: 'XZ平面', buttonId: 'split-body-xz' },
-        { value: 'YZ', label: 'YZ平面', buttonId: 'split-body-yz' },
+        { value: 'XY', label: 'XY', buttonId: 'split-body-xy' },
+        { value: 'XZ', label: 'XZ', buttonId: 'split-body-xz' },
+        { value: 'YZ', label: 'YZ', buttonId: 'split-body-yz' },
         // この2つはサーバへ行かない(`base_plane` は XY/XZ/YZ のみ)。`plane_face` / `sketch_id` を出す印で、`build` が読み替える。
-        { value: 'face', label: '面を選ぶ', buttonId: 'split-body-face', sends: null, impliedBy: 'plane_face' },
-        { value: 'sketch', label: 'スケッチを選ぶ', buttonId: 'split-body-sketch', sends: null, impliedBy: 'sketch_id' },
+        { value: 'face', label: '面', title: '平らな面を指す', buttonId: 'split-body-face', sends: null, impliedBy: 'plane_face' },
+        { value: 'sketch', label: 'スケッチ', title: 'スケッチの線を1本指す', buttonId: 'split-body-sketch', sends: null, impliedBy: 'sketch_id' },
       ],
     },
     {
       kind: 'pick',
       name: 'plane_face',
-      label: '切る平面にする面',
+      label: '切る平面にする面', short: '指した面',
       target: 'face',
       datum: true,
       buttonId: 'split-body-plane-face',
@@ -824,7 +824,7 @@ export const SPLIT_BODY: CommandDef<'split_body'> = {
     {
       kind: 'pick',
       name: 'sketch_id',
-      label: '切る平面のスケッチ(線を1本指す)',
+      label: '切る平面のスケッチ(線を1本指す)', short: 'スケッチ',
       target: 'sketchEntity',
       buttonId: 'split-body-sketch-pick',
       when: (values) => values.base_plane === 'sketch',

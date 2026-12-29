@@ -36,6 +36,16 @@ const KIND_COUNTERS: Record<SelectableKind, string> = {
   datum: '個',
 }
 
+const KIND_NAMES: Record<SelectableKind, string> = {
+  face: '面',
+  edge: '辺',
+  vertex: '頂点',
+  body: 'ボディ',
+  region: '領域',
+  sketch_entity: '図形',
+  datum: '原点',
+}
+
 /** 直接ピック(`PickArgSpec`)で人に出す「どこを触るか」の1行。 */
 const PICK_TARGET_HINTS: Record<PickTarget, string> = {
   edge: '3Dビューの辺',
@@ -179,6 +189,8 @@ export function refsOfKind(items: readonly SelectionRef[], kind: SelectableKind)
 interface ArgSpecCommon {
   name: string
   label: string
+  /** パネルの見出しの列(全角5文字ぶん)に出す短い名前。省略すると `headingOf` が決める。待ちの1行と断りの文は `label` を使う。 */
+  short?: string
   /**
    * その引数が、いま集まっている値の下で要るか(省略 = 常に要る)。`move_body` / `move_sketch_entities` の `mode` のように、
    * 選んだ値によって後続の引数が入れ替わるコマンド用。偽の引数は `argSatisfied` が揃っているとみなし、`CommandHost` は入力欄を出さない。
@@ -418,12 +430,12 @@ export interface PickArgSpec extends ArgSpecCommon {
   target: PickTarget
   /** 原点パーツも受ける(コアのその引数が `{"datum": ...}` を解く。立てない引数へ送るとコアが参照の形で断る)。 */
   datum?: true
-  /** 「指す」ボタンの `id`(実機検査がここを叩く)。指した中身は `<id>-value` に出る。 */
+  /** 「指す」ボタンの `id`(実機検査がここを叩く)。指した中身はボタンの文字に出る。 */
   buttonId: string
   /**
    * 省略してよい引数(既定はコア側にある)。`true` なら空のままでも引数は揃い、省略されたら引数ごと送らない(`build` がそう書くこと)。
    * 値を作らないのは、回転中心の既定(対象の重心 / 代表点の平均)がコアにしか無い規則で、画面側へ写すと幽霊と確定結果が別の場所に出うるため。
-   * 省略できる引数は `firstMissingArg` が指さないので、人が指したいときは `CommandHost` の「指す」ボタン(`armedPick`)を使う。
+   * 省略できる引数は `firstMissingArg` が指さないので、人が指したいときは `CommandHost` のボタン(空のうちは「＋名前」。`armedPick`)を使う。
    */
   optional?: boolean
   /**
@@ -514,7 +526,7 @@ interface CommandDefBase {
    */
   hidden?: boolean
   /**
-   * 1つのボタンを分け合う verb の切り替え(投影の「辺・面 / ボディ」)。起動中は引数の行に選択肢と同じ形のボタンで出し、押すと
+   * 1つのボタンを分け合う verb の切り替え(投影の「辺・面 / ボディ」)。起動中はパネルに選択肢と同じ形のボタンで出し、押すと
    * その verb を起動し直す。並びの先頭がツールバーのボタンを持ち、残りは `hidden`。どの verb にも同じ並びを持たせる。
    * 選択肢(`ChoiceArgSpec`)にしないのは、id と verb 名の一致(`CommandDef`)を崩さず、選択の種別と粒度(`grainOf`)を verb ごとに保つため。
    * 切り替えは別の verb への移り替わりなので選択は空になる(コアの `begin_command`)。
@@ -615,6 +627,18 @@ export function argKinds(spec: SelectionArgSpec): SelectableKind[] {
 /** 件数の数え方。複数の種別を食う引数は「つ」(面/辺/頂点が混ざる)。 */
 function counterFor(spec: SelectionArgSpec): string {
   return argKinds(spec).length > 1 ? 'つ' : KIND_COUNTERS[spec.shapeKind]
+}
+
+/** パネルの見出し。選択から取る引数は、何を選ぶかを待ちの1行が言うので「対象」で足りる。 */
+export function headingOf(spec: ArgSpec): string {
+  return spec.short ?? (spec.kind === 'selection' || spec.kind === 'entities' ? '対象' : spec.label)
+}
+
+/** 選択引数に入っているものを種別ごとに数えた1行(「辺 2本」「面 1面・頂点 1点」)。空なら空文字。 */
+export function selectedLabel(refs: readonly SelectionRef[]): string {
+  const counts = new Map<SelectableKind, number>()
+  for (const ref of refs) counts.set(refKind(ref), (counts.get(refKind(ref)) ?? 0) + 1)
+  return [...counts].map(([kind, n]) => `${KIND_NAMES[kind]} ${n}${KIND_COUNTERS[kind]}`).join('・')
 }
 
 /** 面の種類を引く(分からなければ null)。`SelectionArgSpec.surfaceKinds` の絞り込みに使う。 */

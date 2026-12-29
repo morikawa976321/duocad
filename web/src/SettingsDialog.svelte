@@ -227,7 +227,7 @@
   #settings-dialog {
     position: absolute;
     inset: auto;
-    top: calc(10px + var(--toolbar-overlay-h, 0px));
+    top: 10px;
     left: calc(10px + var(--browser-panel-w) + 10px);
     z-index: 10;
     width: 260px;

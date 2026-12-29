@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * 干渉チェックの結果のパネル(issue #186)。ビューポート右に浮かぶ。隙間の欄と再検査、組の一覧(見出しは干渉・隙間不足・未確定・接触の4つ。
+   * 干渉チェックの結果のパネル(issue #186)。ビューポート右の列に浮かぶ。隙間の欄と再検査、組の一覧(見出しは干渉・隙間不足・未確定・接触の4つ。
    * 接触だけ畳む)。行を選ぶとビューポートがその組を強調し、その行に「寄せる」「選ぶ」が出る(`interference.svelte.ts`)。
    * 持つのは開閉と畳みの見た目だけ。畳んでも結果は残る(下の面を指すために退かす手。✕ は結果も捨てる)。
    */
@@ -92,20 +92,19 @@
 {/if}
 
 <style>
-  /* `.stage` が位置の基準。ビューキューブの下に置く(右上)。ビューポートの寸法には触れない(styles.css の不変条件)。 */
+  /* 置き場は `App.svelte` の `.right-column`。起動中のコマンドのパネルの下に積み、高さが足りないときはこちらが先に縮む。 */
   #interference-panel {
-    position: absolute;
-    top: calc(190px + var(--toolbar-overlay-h, 0px));
-    right: 10px;
-    z-index: 5;
-    width: 300px;
-    max-height: calc(100% - 210px - var(--toolbar-overlay-h, 0px));
+    flex: 0 1000 auto;
+    width: 100%;
+    min-height: 44px;
     overflow: auto;
     font-variant-numeric: tabular-nums;
   }
 
   #interference-panel.folded {
+    flex-shrink: 0;
     width: auto;
+    min-height: 0;
   }
 
   .head {

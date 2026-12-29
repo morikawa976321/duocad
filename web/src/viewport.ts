@@ -206,10 +206,9 @@ export function createViewport(container: HTMLElement): Viewport {
   const originGizmo = createOriginGizmo()
   scene.add(originGizmo.object)
 
-  /** 矢印のハンドル(断面・押し出し・フィレット)を収める範囲。verb の引数行と、左上に浮くブラウザの列を除く。 */
+  /** 矢印のハンドル(断面・押し出し・フィレット)を収める範囲。左上に浮くブラウザの列と、右に浮くパネルの列を除く。 */
   function handleArea(): ScreenRect {
-    const { width, height } = size()
-    return { left: browserPanelRight(), top: toolbarOverlayOffsetPx(), right: width, bottom: height }
+    return { left: browserPanelRight(), top: 0, right: rightColumnLeft(), bottom: size().height }
   }
 
   // ------------------------------------------------------------------ 断面表示(issue #6)
@@ -270,7 +269,6 @@ export function createViewport(container: HTMLElement): Viewport {
     orthographic,
     controls,
     size,
-    overlayOffset: toolbarOverlayOffsetPx,
   })
 
   const sketchCursor = createSketchCursorOverlay(container)
@@ -457,15 +455,6 @@ export function createViewport(container: HTMLElement): Viewport {
     }
   }
 
-  /** `CommandHost` が `.app` へ書く `--toolbar-overlay-h` を読み直す(`ViewCubeDeps.overlayOffset`参照)。
-   *  `BrowserPanel`/`SettingsDialog` と同じCSS変数を、canvas側はJSで読むしかない。 */
-  function toolbarOverlayOffsetPx(): number {
-    const app = container.closest('.app')
-    if (!(app instanceof HTMLElement)) return 0
-    const px = parseFloat(getComputedStyle(app).getPropertyValue('--toolbar-overlay-h'))
-    return Number.isFinite(px) ? px : 0
-  }
-
   /** 左上に浮くブラウザ(`BrowserPanel.svelte` の `.browser-panel`)の右端(コンテナ内の画素)。出ていなければ 0。
    *  下に浮くパネルも同じ列に並ぶので、断面のハンドルはこの列を丸ごと避ける。 */
   function browserPanelRight(): number {
@@ -474,6 +463,13 @@ export function createViewport(container: HTMLElement): Viewport {
     const rect = panel.getBoundingClientRect()
     if (rect.width === 0) return 0
     return Math.max(0, rect.right - container.getBoundingClientRect().left)
+  }
+
+  /** 右の列(`App.svelte` の `.right-column`)に出ているパネルの左端(コンテナ内の画素)。何も出ていなければコンテナの幅。 */
+  function rightColumnLeft(): number {
+    const panels = [...(container.parentElement?.querySelector('.right-column')?.children ?? [])]
+    const origin = container.getBoundingClientRect().left
+    return Math.min(size().width, ...panels.map((panel) => panel.getBoundingClientRect().left - origin))
   }
 
   /** 画素比が変わっていたら描画バッファへ反映する(`applySize` と毎フレームの `tick` が呼ぶ)。変えたら true。 */
@@ -2503,12 +2499,6 @@ export function createViewport(container: HTMLElement): Viewport {
   // 描画バッファが失われた後(GPU のリセット・タブの復帰)は、何も変わっていなくても描き直す
   renderer.domElement.addEventListener('webglcontextrestored', invalidate)
   document.addEventListener('visibilitychange', invalidate)
-  // ビューキューブはツールバーの引数欄の高さ(`CommandHost` が `.app` の style へ書く `--toolbar-overlay-h`)だけ下がる。
-  // 公開口を通らずに変わるので、書き換えを見張って描き直す(描かないとキューブの絵と当たり判定がずれる)。
-  const overlayWatcher = new MutationObserver(invalidate)
-  const appElement = container.closest('.app')
-  if (appElement instanceof HTMLElement) overlayWatcher.observe(appElement, { attributes: true, attributeFilter: ['style'] })
-
   const observer = new ResizeObserver(() => {
     invalidate()
     applySize()
@@ -2849,7 +2839,6 @@ export function createViewport(container: HTMLElement): Viewport {
       renderer.domElement.removeEventListener('pointercancel', onPointerLeave)
       window.removeEventListener('keydown', onBandEscape, true)
       document.removeEventListener('visibilitychange', invalidate)
-      overlayWatcher.disconnect()
       cube.dispose()
       sketchCursor.dispose()
       ghostLayer.clearPreview()

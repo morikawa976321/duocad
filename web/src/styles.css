@@ -8,10 +8,7 @@
  * **ビューポートのサイズを変えるのは
  * .main > .stage の中の.viewportだけ**が不変条件 — 両サイドバーは内部で
  * スクロールし、各パネルは flex: 0 0 auto で自分の高さを固定する。ビューポートに
- * 浮かせるもの(ブラウザ・トースト・verbの引数行)は position:absolute でフローの外に出す。
- * verb起動中の引数行(`CommandHost.svelte` の `.toolbar-overlay`)も同型 ——
- * header/.toolbar と同じ全幅 `--panel` の延長で、左右サイドバーは `--toolbar-overlay-h`
- * だけ下げる。`.viewport` の寸法＝カメラのアスペクトは変えない。
+ * 浮かせるもの(ブラウザ・トースト・起動中のコマンドのパネル)は position:absolute でフローの外に出す。
  *
  * 設定ダイアログ(SettingsDialog.svelte)はこの不変条件の例外ではなく、
  * **そもそも大きさを持たない側**である — ブラウザ・トーストと同じく position:absolute で
@@ -63,8 +60,6 @@
      「ブラウザの右」に出る位置をここから計算する**ので、共有の変数にしてある ——
      片方だけ動かすと、重なるか妙な隙間が空くかのどちらかになる。 */
   --browser-panel-w: 232px;
-  /* verb の引数行 overlay の高さ(CommandHost が ResizeObserver で更新)。0 のときは無視される。 */
-  --toolbar-overlay-h: 0px;
   --font: "PlemolJP Console", "Consolas", "Cascadia Mono", "Meiryo", monospace;
 
   /* ---- 文字の大きさ。**2段しかない** ----
@@ -119,9 +114,6 @@ header {
 }
 
 .toolbar {
-  position: relative;
-  /* ビューポート(canvas)より上、BrowserPanel(5)より下 —— verbの引数行 overlay 用。 */
-  z-index: 4;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   padding: 8px 16px;
@@ -139,7 +131,7 @@ header {
 }
 
 /* ツールバー行の見出し列。**header 横並びの `.label`(5.5em)と同じ** ——
-   モード行・コマンド行・overlay 行で縦に揃える。 */
+   モード行・コマンド行で縦に揃える。 */
 .toolbar .label {
   width: auto;
   min-width: 5.5em;
@@ -147,7 +139,7 @@ header {
   color: var(--dim);
 }
 
-/* CommandHost / overlay 行。`.mode-row` と同じ gap。 */
+/* CommandHost の行。`.mode-row` と同じ gap。 */
 .toolbar .command-row {
   display: flex;
   align-items: center;
@@ -158,15 +150,6 @@ header {
   position: relative;
 }
 
-/* パネル内の `.value { flex: 1 1 auto }` はツールバー行では効かせない ——
-   プロンプトやピック結果が行の折り返しを壊し、右端の gap が消えて見える。 */
-.toolbar .command-row .value {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 16em;
-}
-
-.toolbar .command-row > button,
 .toolbar .command-body > button {
   flex: 0 0 auto;
 }
@@ -201,48 +184,6 @@ header {
 
 .toolbar .command-body > .prompt-space {
   visibility: hidden;
-}
-
-/* 起動中の待ちの1行。overlay の中なので折り返して伸びてもビューポートの実寸は動かない(`.toolbar-overlay`)。 */
-.toolbar-overlay #command-prompt {
-  flex: 1 1 16em;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.toolbar-overlay .command-row:not(:first-child)::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -2px;
-  height: 1px;
-  background: var(--line);
-}
-
-/* verb の引数行。`.toolbar` と同じ全幅・padding・背景 —— in-flow 高さは増やさない。
-   `--toolbar-overlay-h` は overlay が `.main`(ビューポート側)へ重なる分(`CommandHost.svelte` の `syncOverlayHeight`)。 */
-.toolbar-overlay {
-  position: absolute;
-  /* `.toolbar` の下端 padding(8px)の分だけ食い込ませる: 開閉で in-flow の高さを動かさず、下端の横線(border)は overlay の背景が隠す。 */
-  top: calc(100% - 8px);
-  left: 0;
-  right: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 16px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  box-sizing: border-box;
-}
-
-/* overlay 分だけ左右サイドバーを下げる。`.stage` / `.viewport` の寸法は触らない。 */
-.app.toolbar-overlay-open .data-panel,
-.app.toolbar-overlay-open .sidebar {
-  margin-top: var(--toolbar-overlay-h);
-  height: calc(100% - var(--toolbar-overlay-h));
-  align-self: flex-start;
 }
 
 /* 読み札(`<span class="tag">`)と押せる札(`<button class="tag">`)を同じ見た目にしない ——
@@ -310,6 +251,26 @@ header:has(#update-button) .tag.end {
   min-height: 0;
   display: flex;
   position: relative;
+}
+
+/* ビューポートの右に浮くパネルの列。`top` はビューキューブ(viewCubeOverlay.ts の余白 12px + 一辺 144px)の下に 10px 空けた位置。
+   列は押下を吸わず、中のパネルだけが吸う。 */
+.right-column {
+  position: absolute;
+  top: 166px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  width: 300px;
+  pointer-events: none;
+}
+
+.right-column > * {
+  pointer-events: auto;
 }
 
 .viewport {

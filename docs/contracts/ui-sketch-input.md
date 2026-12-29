@@ -7,10 +7,10 @@
 
 ## コマンド引数仕様(`web/src/commands/command.ts` / `CommandHost.svelte`)
 
-- **`ArgSpecCommon.when?: (values) => boolean`**(条件付き必須)と **`PickArgSpec`**(`kind:'pick'`, `target: PickTarget`(`'edge'|'vertex'|'face'|'body'|'sketchPoint'|'sketchEntity'`), `buttonId`, `optional?`)。値は `SelectionRef` 1つ(edge/vertex/face は `{body, kind, index}`、body は `{body, kind}`、sketchPoint は `{sketch, entity, point}`、sketchEntity は `{sketch, entity}`)。`argApplies` / `pickedRefOf` / `pickedLabel` は `command.ts` の1箇所。ボタン id は `buttonId`、指した中身は `<buttonId>-value`、外すボタンは `<buttonId>-clear`。
+- **`ArgSpecCommon.when?: (values) => boolean`**(条件付き必須)と **`PickArgSpec`**(`kind:'pick'`, `target: PickTarget`(`'edge'|'vertex'|'face'|'body'|'sketchPoint'|'sketchEntity'`), `buttonId`, `optional?`)。値は `SelectionRef` 1つ(edge/vertex/face は `{body, kind, index}`、body は `{body, kind}`、sketchPoint は `{sketch, entity, point}`、sketchEntity は `{sketch, entity}`)。`argApplies` / `pickedRefOf` / `pickedLabel` は `command.ts` の1箇所。ボタン id は `buttonId`(指した中身はこのボタンの文字に出る)、外すボタンは `<buttonId>-clear`。
   - **`when` は肯定形で書く**(`values.mode === 'rotate'`)。`values` は「いま集まっている値」で確定値ではなく、`!== 'translate'` と書くとモード選択前から回転側の引数を要求し始める。
   - **`ArgSpecCommon` に足した種別は必ず `argSatisfied` / `promptFor` / `liveArgs` の3箇所を通る**。呼び出し側で `spec.when?.(values)` を書き直さない(`argApplies` を使う)。
-  - 省略できるピックは `firstMissingArg` が指さない。人が「指す」ボタンで構える(`armedPick`)のが唯一の入口で、外すボタンが既定へ戻す手。
+  - 省略できるピックは `firstMissingArg` が指さない。人がボタン(空のうちは「＋名前」)で構える(`armedPick`)のが唯一の入口で、外すボタンが既定へ戻す手。
   - **`needsEnter` は `pick` を「即適用の側」に数える**(対象を1つだけ指すので終わりが機械に分かる)。ピックだけのコマンドは即適用になる。意図しないなら how(数値・選択肢)を足す。点の指し方を選ぶだけの選択肢は `beforePoints`(`default` を持つ)にすると how に数えず、即適用のまま。即適用になる顔ぶれは `tests/test_ui_command_wiring.py::test_which_commands_apply_without_enter` が固定。
   - `MOVE_BODY.args` の**並びが動線**(ピックを角度より前に置くのは「回転を選んだ瞬間に辺が指せる」ため。`firstMissingArg` の順序=何を先に問うか)。
 - `CommandHost` のチャンネル: `wantsPick(): PickTarget|null` / `setPick(ref): boolean` / prop `onWantsPick`、App 側 `wantedPick`(`__duocad.wantedPick` は検査用の穴)。`commands/moveMode.ts` の `MOVE_MODE_OPTIONS`/`isTranslateMode`/`isRotateMode`/`rejectAngle` は `features.ts` と `sketch.ts` の両方から使う(片方をもう片方から import しない)。`move_body`/`move_sketch_entities` は `catalog` の `ws="table"` で、回転の引数は `required=False` で表に開いている。

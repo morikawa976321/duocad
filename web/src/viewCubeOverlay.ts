@@ -67,9 +67,6 @@ export interface ViewCubeDeps {
   controls: OrbitControls<THREE.PerspectiveCamera | THREE.OrthographicCamera>
   /** コンテナのCSSピクセル寸法。 */
   size(): { width: number; height: number }
-  /** verb引数overlay(`CommandHost` の `.toolbar-overlay`)がいま覆っている高さ[px](閉じていれば0)。
-   *  `.viewport` 自体は縮まずoverlayがcanvasに重なるので、キューブの矩形をこの分だけ下げる(GitHub issue #2)。 */
-  overlayOffset(): number
 }
 
 export interface ViewCubeOverlay {
@@ -102,7 +99,7 @@ export interface ViewCubeOverlay {
 }
 
 export function createViewCubeOverlay(deps: ViewCubeDeps): ViewCubeOverlay {
-  const { renderer, controls, perspective, orthographic, size, overlayOffset } = deps
+  const { renderer, controls, perspective, orthographic, size } = deps
 
   const cubeScene = new THREE.Scene()
   const cubeOrthographic = new THREE.OrthographicCamera(
@@ -195,12 +192,12 @@ export function createViewCubeOverlay(deps: ViewCubeDeps): ViewCubeOverlay {
   }
 
   /** ビューポート右上のキューブの矩形(コンテナ内のCSSピクセル、左上原点。`offsetX`/`offsetY` と同じ)。
-   *  verb引数overlayが開いている間はその高さぶん下げる(`overlayOffset` 参照)。 */
+   *  すぐ下に `.right-column`(styles.css)が並ぶので、大きさか余白を変えたらその `top` も揃える。 */
   function viewCubeRect(): { x: number; y: number; w: number; h: number } {
     const { width } = size()
     return {
       x: width - CUBE_MARGIN_PX - CUBE_SIZE_PX,
-      y: CUBE_MARGIN_PX + overlayOffset(),
+      y: CUBE_MARGIN_PX,
       w: CUBE_SIZE_PX,
       h: CUBE_SIZE_PX,
     }

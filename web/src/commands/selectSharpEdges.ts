@@ -18,7 +18,7 @@ export const SELECT_SHARP_EDGES: CommandDef<'select_sharp_edges'> = {
     {
       kind: 'number',
       name: 'angle',
-      label: 'この角度より鋭い(空欄は180)',
+      label: 'この角度より鋭い(空欄は180)', short: '角度',
       unit: '°',
       inputId: 'select-sharp-edges-angle',
       default: 180,
