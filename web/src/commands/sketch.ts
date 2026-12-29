@@ -408,7 +408,7 @@ export const SKETCH_CREATE_OFFSET: CommandDef<'sketch_create_offset'> = {
     {
       kind: 'number',
       name: 'distance',
-      label: 'オフセット距離',
+      label: 'オフセット距離', short: '距離',
       unit: 'mm',
       inputId: 'sketch-create-offset-distance',
       reject: () => null,
@@ -462,7 +462,7 @@ export const MOVE_SKETCH_ENTITIES: CommandDef<'move_sketch_entities'> = {
     {
       kind: 'pick',
       name: 'center_entity',
-      label: '回転中心の点',
+      label: '回転中心の点', short: '回転中心',
       target: 'sketchPoint',
       datum: true,
       buttonId: 'sketch-move-center',
@@ -510,7 +510,7 @@ export const MIRROR_SKETCH_ENTITIES: CommandDef<'mirror_sketch_entities'> = {
     {
       kind: 'pick',
       name: 'axis',
-      label: '鏡映軸の線分',
+      label: '鏡映軸の線分', short: '鏡映軸',
       target: 'sketchEntity',
       datum: true,
       buttonId: 'sketch-mirror-axis',

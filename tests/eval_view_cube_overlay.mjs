@@ -66,7 +66,6 @@ function makeCube(env, cameraPosition = [0, -10, 0]) {
       rotateUp() {},
     },
     size: () => ({ width: 1000, height: 600 }),
-    overlayOffset: () => 0,
   })
   cube.render() // 当たりの判定は描いた第2パスの行列を使う
   cube.camera = perspective

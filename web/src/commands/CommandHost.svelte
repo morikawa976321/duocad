@@ -35,7 +35,7 @@
    * 引数が揃ったら `preview` を投げる(サーバがverbを試して形だけ返し、文書は元へ戻す)。押し出しは実測で数百ms〜1秒かかるので、打鍵ごとには投げず、打ち終わり(`previewController.ts`)を待って1回だけ投げる。
    * Enterはプレビューを待たない(プレビューは確認用で、確定の前提ではない)。
    */
-  import { onDestroy, onMount, untrack } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { previewInputKey, type PreviewController, type PreviewInput } from '../previewController'
   import { createSharedArgsController, publishedArgs } from '../sharedArgsController'
   import {
@@ -48,6 +48,7 @@
     findCommand,
     evictionsForClick,
     firstMissingArg,
+    headingOf,
     hostsCommand,
     itemsForArg,
     needsEnter,
@@ -56,6 +57,7 @@
     promptFor,
     refKey,
     refKind,
+    selectedLabel,
     type ArgSpec,
     type ArgValues,
     type ChoiceArgSpec,
@@ -78,6 +80,7 @@
   import type { CommandState, SelectionRef, SelectionState } from '../session'
   import type { PickShapes } from '../viewportTypes'
   import { COMMAND_CATEGORY } from '../generated/protocol'
+  import IconButton from '../IconButton.svelte'
   import NumberField from '../NumberField.svelte'
 
   let {
@@ -108,6 +111,7 @@
     onWantsHandle = () => {},
     onDeselect = () => {},
     faceKindOf = () => null,
+    panelSlot = null,
   }: {
     /** コアの選択集合(state.selection)。 */
     selection: SelectionState | null
@@ -172,6 +176,8 @@
     onDeselect?: (refs: SelectionRef[]) => void
     /** 面の種類を引く(`SelectionArgSpec.surfaceKinds`)。 */
     faceKindOf?: FaceKindOf
+    /** 起動中のコマンドのパネルを入れる列(`App.svelte` の `.right-column`)。ツールバーの中に置くと高さが動くので、ここへ移して出す。 */
+    panelSlot?: HTMLElement | null
   } = $props()
 
   /** Delete・Backspace が走らせる verb(`DELETE_SELECTION`)。 */
@@ -306,15 +312,6 @@
   const numberArgs = $derived(liveArgs.filter((spec) => spec.kind === 'number') as NumberArgSpec[])
   const choiceArgs = $derived(liveArgs.filter((spec) => spec.kind === 'choice') as ChoiceArgSpec[])
   const textArgs = $derived(liveArgs.filter((spec) => spec.kind === 'text') as TextArgSpec[])
-  const pickArgs = $derived(liveArgs.filter((spec) => spec.kind === 'pick') as PickArgSpec[])
-  /** 引数行を overlay へ出すか(in-flow の高さを変えない。`styles.css` の `.toolbar-overlay`)。 */
-  const overlayOpen = $derived(
-    choiceArgs.length > 0 ||
-      pickArgs.length > 0 ||
-      textArgs.length > 0 ||
-      commandActive,
-  )
-
   /** 打ってあるのに読めない式の理由(無ければ null)。読めない式は `values` に載らないので、生の文字列を見て打ち間違いと未入力を区別する。 */
   const expressionError = $derived(
     firstUnreadableExpression(numberArgs.map((spec) => ({ label: spec.label, raw: rawNumber(spec) }))),
@@ -330,7 +327,7 @@
       const raw = rawNumber(spec)
       if (raw === '' || isPlainNumber(raw)) continue
       const evaluated = evaluateExpression(raw)
-      if (evaluated.ok) shown.push(`${spec.label} = ${round4(evaluated.value)}${spec.unit}`)
+      if (evaluated.ok) shown.push(`${headingOf(spec)} = ${round4(evaluated.value)}${spec.unit}`)
     }
     return shown.join(' / ')
   })
@@ -591,7 +588,7 @@
     const typingOutside =
       active instanceof HTMLElement &&
       (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable) &&
-      !overlayEl?.contains(active)
+      !panelEl?.contains(active)
     if (input instanceof HTMLInputElement && !typingOutside) {
       input.focus()
       input.select()
@@ -647,6 +644,7 @@
     planes = {}
     picks = {}
     armedPick = null
+    openedTexts = []
     previewFailure = null
     committed = false
     stopWaitDisplay()
@@ -676,6 +674,7 @@
   function entered(verb: string): void {
     const commitNow = commitOnEntry !== null && commitOnEntry.verb === verb && commitOnEntry.selection === selectionKey()
     commitOnEntry = null
+    folded = false
     restart()
     onStart(verb)
     syncFromShared()
@@ -809,39 +808,51 @@
       active instanceof HTMLElement ? active.id : null)
   }
 
-  /** verb 引数 overlay の実高さ。`.app` の `--toolbar-overlay-h` とサイドバー位置に渡す。 */
-  let overlayEl = $state<HTMLDivElement | null>(null)
-  let overlayObserver: ResizeObserver | undefined
+  let panelEl = $state<HTMLElement | null>(null)
+  /** 引数の欄を畳んでいるか(モデルに寄っていて下が見えないときに退かす手)。待ちの1行と確定・中断は残す。起動のたびに開く。 */
+  let folded = $state(false)
 
-  function syncOverlayHeight(el: HTMLDivElement | null): void {
-    const root = document.querySelector('.app')
-    if (!(root instanceof HTMLElement)) return
-    // ビューポート側(`.main`)へ重なる分だけ。overlay の上端は `.toolbar` の下端 padding に食い込んでいるので、自身の高さより小さい。
-    const mainTop = root.querySelector('.main')?.getBoundingClientRect().top ?? 0
-    const h = el === null ? 0 : Math.max(0, el.getBoundingClientRect().bottom - mainTop)
-    root.style.setProperty('--toolbar-overlay-h', h > 0 ? `${Math.ceil(h)}px` : '0px')
-    root.classList.toggle('toolbar-overlay-open', h > 0)
+  /** 片付けで自分を外す: Svelte は親ごと消すとき、移した先の要素までは消さない。 */
+  function intoSlot(node: HTMLElement): () => void {
+    panelSlot?.prepend(node)
+    return () => node.remove()
   }
 
-  $effect(() => {
-    overlayObserver?.disconnect()
-    overlayObserver = undefined
-    if (!overlayOpen) {
-      syncOverlayHeight(null)
+  /** 開いてある、省略できる文字の欄(引数名)。 */
+  let openedTexts = $state<string[]>([])
+
+  /** 省略できてまだ空の引数。欄を出さず「＋名前」に畳む。 */
+  function isTucked(spec: ArgSpec): spec is PickArgSpec | TextArgSpec {
+    if (spec.kind === 'pick') return spec.optional === true && !picks[spec.name] && pendingPick?.name !== spec.name
+    if (spec.kind === 'text') return spec.optional === true && !textValues[spec.name] && !openedTexts.includes(spec.name)
+    return false
+  }
+
+  // 返り値を書く: 書かないと TS が「pick・text ではない」と推論して、欄の描き分けの型が潰れる。
+  const shownArgs = $derived(liveArgs.filter((spec): boolean => !isTucked(spec)))
+  const tuckedArgs = $derived(liveArgs.filter(isTucked))
+
+  function untuck(spec: PickArgSpec | TextArgSpec): void {
+    if (spec.kind === 'pick') {
+      armedPick = spec.name
       return
     }
-    const el = overlayEl
-    if (el === null) return
-    const sync = () => syncOverlayHeight(el)
-    sync()
-    overlayObserver = new ResizeObserver(sync)
-    overlayObserver.observe(el)
-    return () => overlayObserver?.disconnect()
-  })
+    openedTexts = [...openedTexts, spec.name]
+    void tick().then(() => document.getElementById(spec.inputId)?.focus())
+  }
+
+  /** 見出しが短くて言い切れないこと(向きの約束・補足)。 */
+  function headingHint(spec: ArgSpec): string | undefined {
+    const parts = [spec.short === undefined ? undefined : spec.label, spec.kind === 'number' ? spec.hint : undefined]
+    return parts.filter((part) => part !== undefined).join('\n') || undefined
+  }
+
+  /** 押した直後にフォーカスを外す: ボタンに残ると、続けて押す Enter を `onKeydown` がボタンの操作とみなして確定しない。 */
+  function blurButton(event: MouseEvent): void {
+    ;(event.currentTarget as HTMLElement).blur()
+  }
 
   onDestroy(() => {
-    overlayObserver?.disconnect()
-    syncOverlayHeight(null)
     stopWaitDisplay()
     sharedArgs.dispose()
     preview.detach()
@@ -900,7 +911,7 @@
 
   /** このコマンドの引数の欄で、文字が入っていないもの。Ctrl+Z・Backspace を欄でなくアプリへ回してよい(奪っても失う文字が無い)。 */
   export function isEmptyArgField(target: EventTarget | null): boolean {
-    return target instanceof HTMLInputElement && target.value === '' && overlayEl?.contains(target) === true
+    return target instanceof HTMLInputElement && target.value === '' && panelEl?.contains(target) === true
   }
 
   /** スケッチモードで待っている点があるか(App.svelte がクリックの行き先を決める)。 */
@@ -1013,7 +1024,7 @@
       if (
         active instanceof HTMLElement &&
         (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable) &&
-        (fromSelection || !overlayEl?.contains(active))
+        (fromSelection || !panelEl?.contains(active))
       ) {
         return
       }
@@ -1087,7 +1098,7 @@
     if (event.key === 'Escape') {
       if (!commandActive) return
       // 外の入力欄・ダイアログの Esc はその欄のもの。このコマンドの引数の欄の Esc は中断。
-      if (ownsEscapeKey(focused) && !(focused !== null && overlayEl?.contains(focused))) return
+      if (ownsEscapeKey(focused) && !(focused !== null && panelEl?.contains(focused))) return
       event.preventDefault()
       abort()
       return
@@ -1136,7 +1147,7 @@
           !argSatisfied(candidate, values),
       )
     if (!remaining || (remaining.kind !== 'number' && remaining.kind !== 'text')) {
-      // 打つ欄がもう無く選択肢が未決なら、その先頭のボタンへ進む(選択肢の行は DOM で欄より前にあり、素の Tab では届かない)。
+      // 打つ欄がもう無く選択肢が未決なら、その先頭のボタンへ進む(選択肢が欄より前に並ぶ verb では、素の Tab では届かない)。
       const open = choiceArgs.find((candidate) => !argSatisfied(candidate, values))
       const first = open?.options[0]
       if (first === undefined) return
@@ -1176,135 +1187,165 @@
       {#if !commandActive}
         <span id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</span>
       {:else}
-        <!-- 起動中は待ちの1行が引数の行(overlay)へ移る。ここに空けておかないと、ツールバーが縮んでビューポートが伸びる。 -->
+        <!-- 起動中は待ちの1行がパネルへ移る。ここに空けておかないと、ツールバーが縮んでビューポートが伸びる。 -->
         <span class="prompt-space" aria-hidden="true">{idlePrompt}</span>
       {/if}
     </div>
   </div>
 </section>
 
-{#if overlayOpen}
-  <div class="toolbar-overlay" bind:this={overlayEl}>
-  {#if command?.variants}
-    {@const variants = command.variants}
-    <div class="command-row">
-      <span class="label">{variants.label}</span>
-      {#each variants.options as option (option.id)}
-        <button
-          id={option.buttonId}
-          title={option.title}
-          class:on={option.id === command.id}
-          disabled={busy}
-          onclick={(event) => {
-            ;(event.currentTarget as HTMLElement).blur()
-            switchVariant(option.id)
-          }}
-        >
-          {option.label}
-        </button>
-      {/each}
+{#if commandActive && command !== null && panelSlot !== null}
+  <aside class="command-panel floating-panel" aria-label={command.label} bind:this={panelEl} {@attach intoSlot}>
+    <div class="head">
+      <IconButton
+        id="command-fold"
+        icon={folded ? 'right' : 'down'}
+        label={folded ? '引数の欄を開く' : '引数の欄を畳む'}
+        aria-expanded={!folded}
+        onclick={(event) => {
+          blurButton(event)
+          folded = !folded
+        }}
+      />
+      <strong>{command.label}</strong>
+      <IconButton id="command-commit" icon="check" label="確定 (Enter)" disabled={busy || !canCommit} onclick={commit} />
+      <!-- `#command-abort` は無起動でDOMに無いことが完了条件なので、パネルごと `{#if}` で外す。 -->
+      <IconButton id="command-abort" icon="close" label="中断 (Esc)" onclick={abort} />
     </div>
-  {/if}
-  {#if choiceArgs.length}
-    <div class="command-row">
-      {#each choiceArgs as spec (spec.name)}
-        <span class="label">{spec.label}</span>
-        {#each spec.options as option (option.value)}
-          <button
-            id={option.buttonId}
-            title={option.title}
-            class:on={(choices[spec.name] ?? spec.default) === option.value}
-            onclick={(event) => {
-              choices = { ...choices, [spec.name]: option.value }
-              // **押した直後にフォーカスを外す**。ボタンにフォーカスが残ったままだと、
-              // 続けて押すEnterを `onKeydown` が(ボタンの操作とみなして)無視するので、
-              // 「向きを選んで Enter」がどうやっても確定しない。
-              ;(event.currentTarget as HTMLElement).blur()
-              focusFirstNumber()
-            }}
-          >
-            {option.label}
-          </button>
-        {/each}
-      {/each}
-    </div>
-  {/if}
-
-  {#if pickArgs.length}
-    <!-- 直接ピック(共有選択集合を経由しない別チャンネル)。必須のぶんは収集の順番で構えるので、このボタンは「指し直す」と「省略できるほうを指す」ための1手。 -->
-    <div class="command-row">
-      {#each pickArgs as spec (spec.name)}
-        <span class="label">{spec.label}{spec.optional === true ? '(任意)' : ''}</span>
-        <button
-          id={spec.buttonId}
-          class:on={pendingPick?.name === spec.name}
-          onclick={(event) => {
-            armedPick = armedPick === spec.name ? null : spec.name
-            // 選択肢ボタンと同じ理由で押した直後にフォーカスを外す(Enterを奪わせない)。
-            ;(event.currentTarget as HTMLElement).blur()
-          }}
-        >
-          {picks[spec.name] ? '指し直す' : '指す'}
-        </button>
-        <span id={`${spec.buttonId}-value`} class="value" class:dim={!picks[spec.name]}>
-          {pickedLabel(picks[spec.name], spec.target) || '未指定'}
-        </span>
-        {#if spec.optional === true && picks[spec.name]}
-          <button id={`${spec.buttonId}-clear`} onclick={() => clearPick(spec.name)}>外す</button>
+    {#if !folded}
+      <div class="fields">
+        {#if command.variants}
+          <span class="heading">{command.variants.label}</span>
+          <div class="control choices">
+            {#each command.variants.options as option (option.id)}
+              <button
+                id={option.buttonId}
+                title={option.title}
+                class:on={option.id === command.id}
+                disabled={busy}
+                onclick={(event) => {
+                  blurButton(event)
+                  switchVariant(option.id)
+                }}
+              >
+                {option.label}
+              </button>
+            {/each}
+          </div>
         {/if}
-      {/each}
-    </div>
-  {/if}
-
-  {#if textArgs.length}
-    <div class="command-row">
-      {#each textArgs as spec (spec.name)}
-        <label class="label" for={spec.inputId}>{spec.label}</label>
-        <input
-          id={spec.inputId}
-          class="path"
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder={spec.placeholder}
-          value={textValues[spec.name] ?? ''}
-          oninput={(event) => {
-            textValues = { ...textValues, [spec.name]: (event.target as HTMLInputElement).value }
-            lastEditedId = spec.inputId
-          }}
-          onblur={flushNow}
-          onkeydown={(event) => onNumberKeydown(event, spec)}
-        />
-      {/each}
-    </div>
-  {/if}
-
-  {#if commandActive}
-    <!-- 無起動・スケッチの「選ぶ」では出さない。`#command-abort` はDOMに無いことが完了条件なので、`{#if}` でDOMから外す。 -->
-    <div class="command-row">
-      {#each numberArgs as spec (spec.name)}
-        <label class="label" for={spec.inputId} title={spec.hint}>{spec.label}</label>
-        <NumberField
-          id={spec.inputId}
-          unit={spec.unit}
-          title={spec.hint}
-          invalid={unreadable(spec)}
-          placeholder={placeholderFor(spec)}
-          value={numberText[spec.name] ?? ''}
-          oninput={(event) => {
-            numberText = { ...numberText, [spec.name]: event.currentTarget.value }
-            lastEditedId = spec.inputId
-          }}
-          onblur={flushNow}
-          onkeydown={(event) => onNumberKeydown(event, spec)}
-        />
-      {/each}
-      <button id="command-abort" onclick={abort}>中断 (Esc)</button>
-      <!-- 起動中は引数の行に置いて折り返す(コマンド行は in-flow で、伸びるとビューポートの実寸が変わる)。 -->
-      <span id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</span>
-    </div>
-  {/if}
-  </div>
+        {#each shownArgs as spec (spec.name)}
+          {#if spec.kind === 'selection'}
+            {@const refs = (values[spec.name] ?? []) as SelectionRef[]}
+            <span class="heading" title={spec.label}>{headingOf(spec)}</span>
+            <div class="control">
+              <span class="picked" class:dim={refs.length === 0}>{selectedLabel(refs) || '未選択'}</span>
+              {#if refs.length > 0}
+                <IconButton icon="close" label="{headingOf(spec)}の選択を外す" onclick={() => onDeselect(refs)} />
+              {/if}
+            </div>
+          {:else if spec.kind === 'entities'}
+            <span class="heading" title={spec.label}>{headingOf(spec)}</span>
+            <div class="control"><span class="picked" class:dim={entities.length === 0}>図形 {entities.length}個</span></div>
+          {:else if spec.kind === 'number'}
+            <label class="heading" for={spec.inputId} title={headingHint(spec)}>{headingOf(spec)}</label>
+            <div class="control">
+              <NumberField
+                id={spec.inputId}
+                unit={spec.unit}
+                title={headingHint(spec)}
+                invalid={unreadable(spec)}
+                placeholder={placeholderFor(spec)}
+                value={numberText[spec.name] ?? ''}
+                oninput={(event) => {
+                  numberText = { ...numberText, [spec.name]: event.currentTarget.value }
+                  lastEditedId = spec.inputId
+                }}
+                onblur={flushNow}
+                onkeydown={(event) => onNumberKeydown(event, spec)}
+              />
+            </div>
+          {:else if spec.kind === 'choice'}
+            <span class="heading" title={headingHint(spec)}>{headingOf(spec)}</span>
+            <div class="control choices">
+              {#each spec.options as option (option.value)}
+                <button
+                  id={option.buttonId}
+                  title={option.title}
+                  class:on={(choices[spec.name] ?? spec.default) === option.value}
+                  onclick={(event) => {
+                    choices = { ...choices, [spec.name]: option.value }
+                    blurButton(event)
+                    focusFirstNumber()
+                  }}
+                >
+                  {option.label}
+                </button>
+              {/each}
+            </div>
+          {:else if spec.kind === 'pick'}
+            <!-- 直接ピック(共有選択集合を経由しない別チャンネル)。必須のぶんは収集の順番で構えるので、このボタンは「指し直す」ための1手。 -->
+            <span class="heading" title={headingHint(spec)}>{headingOf(spec)}</span>
+            <div class="control">
+              <button
+                id={spec.buttonId}
+                class="pick"
+                class:on={pendingPick?.name === spec.name}
+                title={picks[spec.name] ? '指し直す' : '3Dビューで指す'}
+                onclick={(event) => {
+                  armedPick = armedPick === spec.name ? null : spec.name
+                  blurButton(event)
+                }}
+              >
+                {pickedLabel(picks[spec.name], spec.target) || '指す'}
+              </button>
+              {#if spec.optional === true && picks[spec.name]}
+                <IconButton id={`${spec.buttonId}-clear`} icon="close" label="{headingOf(spec)}を外す" onclick={() => clearPick(spec.name)} />
+              {/if}
+            </div>
+          {:else if spec.kind === 'text'}
+            <!-- パスは長いので、見出しの下に幅いっぱいで置く。 -->
+            <label class="heading wide" for={spec.inputId} title={headingHint(spec)}>{headingOf(spec)}</label>
+            <div class="control wide">
+              <input
+                id={spec.inputId}
+                class="path"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder={spec.placeholder}
+                value={textValues[spec.name] ?? ''}
+                onfocus={() => {
+                  if (!openedTexts.includes(spec.name)) openedTexts = [...openedTexts, spec.name]
+                }}
+                oninput={(event) => {
+                  textValues = { ...textValues, [spec.name]: event.currentTarget.value }
+                  lastEditedId = spec.inputId
+                }}
+                onblur={flushNow}
+                onkeydown={(event) => onNumberKeydown(event, spec)}
+              />
+            </div>
+          {/if}
+        {/each}
+        {#if tuckedArgs.length > 0}
+          <div class="tucked wide">
+            {#each tuckedArgs as spec (spec.name)}
+              <button
+                id={spec.kind === 'pick' ? spec.buttonId : `${spec.inputId}-open`}
+                class="tuck"
+                title="{spec.label}(任意)"
+                onclick={() => untuck(spec)}
+              >
+                ＋{headingOf(spec)}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+    <!-- 欄の下に置く: 折り返す行数が変わっても欄の位置が動かない。 -->
+    <div id="command-prompt" class:dim={!ready && !notice.failed} class:bad={notice.failed}>{prompt}</div>
+  </aside>
 {/if}
 
 <style>
@@ -1320,13 +1361,128 @@
     background: var(--accent-soft);
   }
 
-  input.path {
-    flex: 1 1 320px;
-    min-width: 160px;
+  /* 高さが足りないときは、下の干渉チェックの結果が先に縮む(`InterferencePanel.svelte` の `flex-shrink`)。 */
+  .command-panel {
+    flex: 0 1 auto;
+    width: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    box-shadow: 0 6px 18px oklch(0% 0 0 / 0.45);
   }
 
-  /* 単位が次の引数の見出しにくっついて読めないよう、欄どうしは行の隙間より広く空ける。 */
-  .command-row :global(.number-field) {
-    margin-right: 8px;
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .head strong {
+    flex: 1 1 auto;
+    color: var(--accent);
+  }
+
+  /* 見出しの高さを文字の1行ぶんのまま保ち、左右はアイコンの周りの空きを外へ逃がす。 */
+  .head > :global(.icon-button) {
+    margin-block: calc((1lh - var(--icon-button)) / 2);
+  }
+
+  .head > :global(#command-fold) {
+    margin-inline: -8px -2px;
+  }
+
+  .head > :global(#command-abort) {
+    margin-right: -8px;
+  }
+
+  .head > :global(#command-commit:not(:disabled)) {
+    color: var(--accent);
+  }
+
+  .fields {
+    display: grid;
+    /* 同梱フォントの全角は 1em より広く、5em だと5文字の見出しが折れる。 */
+    grid-template-columns: 5.5em minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 8px;
+  }
+
+  .heading {
+    color: var(--dim);
+  }
+
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  .control {
+    display: flex;
+    align-items: center;
+    min-height: var(--icon-button);
+  }
+
+  /* 見出しの ✕ と縦に揃える。 */
+  .control > :global(.icon-button) {
+    margin-right: -8px;
+  }
+
+  .control :global(.number-field) {
+    flex: 1 1 auto;
+  }
+
+  /* 単位の幅が違っても欄の右端を揃える。 */
+  .control :global(.unit) {
+    width: 2ch;
+  }
+
+  .choices {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .choices button {
+    flex: 1 1 auto;
+    padding-inline: 5px;
+  }
+
+  .picked,
+  .pick {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  input.path {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .tucked {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+
+  .tuck {
+    padding-inline: 0;
+    background: none;
+    color: var(--dim);
+  }
+
+  .tuck:not(:disabled):hover {
+    background: none;
+    border-color: transparent;
+    color: var(--accent);
+  }
+
+  #command-prompt {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
   }
 </style>

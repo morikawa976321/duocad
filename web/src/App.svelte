@@ -415,6 +415,9 @@
       savePanelWidths(panelPreferred)
     },
   })
+  /** 起動中のコマンドのパネルを入れる列(`CommandHost` の `panelSlot`)。 */
+  let rightColumn = $state<HTMLElement | null>(null)
+
   /** 設定ダイアログ(`SettingsDialog.svelte`)を出しているか。見た目だけの状態。 */
   let settingsOpen = $state(false)
   /** 形状最適化の CG を解く装置の設定(サーバの `fem_status`)。 */
@@ -3105,6 +3108,7 @@
           onWantsHandle={(spec) => (wantedHandle = spec)}
           onDeselect={(refs) => modifySelection([], refs)}
           faceKindOf={faceKinds.kindOf}
+          panelSlot={rightColumn}
         />
       {/key}
     </section>
@@ -3166,8 +3170,14 @@
         <div id="measure-result" class="measure-readout">{measure.text}</div>
       {/if}
 
+      <!-- ビューキューブの下の列。上に起動中のコマンドのパネル(`CommandHost` が差し込む)、下に干渉チェックの結果が積まれる。 -->
+      <div class="right-column" bind:this={rightColumn}>
+        {#if documentOpen}
+          <InterferencePanel {interference} />
+        {/if}
+      </div>
+
       {#if documentOpen}
-        <InterferencePanel {interference} />
         <SelectionInfoPanel
           item={selectionInfo.item}
           error={selectionInfo.error}

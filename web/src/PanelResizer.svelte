@@ -96,7 +96,7 @@
   /* 境界線(サイドバーの border)を中心に左右 4px ずつ掴める。 */
   .panel-resizer {
     position: absolute;
-    top: var(--toolbar-overlay-h, 0px);
+    top: 0;
     bottom: 0;
     width: 9px;
     cursor: col-resize;
