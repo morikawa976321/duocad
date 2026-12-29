@@ -9,6 +9,10 @@ OCCT（OCP）から別のカーネル・別の言語へ移る価値があるか�
 - OCCT の代わりになるカーネルは、2026-11-14 時点で見つからなかった。候補が共通して欠くのは、**由来マップ（`Modified`/`Generated`/`History` 相当）**と **STEP の入出力**、そして duocad が使う操作（シェル・面オフセット・面削除・はみ出し吸収のフィレット）のどれか。
 - 別言語への移植で縮むのは OCCT 以外の時間だけ。測れた経路での上限は約 1.3〜1.75 倍（下記）。数万行の再実装とバインディングの自作に見合わない。
 
+- **2026-12-30 の追記**: 上の調査に入っていない候補として solidcore（SolidCraft のカーネル。USD BRep の SMLib を Rust へ移したもの、
+  Apache-2.0）がある。STEP の読み書き（`solidcore-step`）と面の名前の追跡を持つと文書にある。duocad の操作での比較はしていない。
+  SolidCraft そのものは [SIMILAR_CADS.md](SIMILAR_CADS.md)。
+
 ## truck（ricosjp/truck、純 Rust）
 
 | duocad が使う機能 | truck |
