@@ -1,0 +1,28 @@
+# 似ている CAD の軽い調査（2026-12-30）
+
+人と AI が同じ文書を操作する 3D CAD が他にどれだけあるかを見た記録。AI が README・公開文書・ソースの一部・検索結果を読んだだけで、
+**どれも起動して試していない**。開始日は GitHub のリポジトリの作成日。
+
+## 近いもの
+
+| CAD | 形態 | 開始 | AI との関わり |
+|---|---|---|---|
+| Chili3D（xiangechen/chili3d、AGPL-3.0） | ブラウザ完結、OCCT の WASM | 2022-12 | 画面内の AI と外部の橋渡し。文書・選択・undo を人と共有。パラメトリックな履歴あり |
+| SolidCraft（tangency-labs/solidcraft、Apache-2.0） | Windows・macOS・Linux・Web、Rust | 2026-10 | 内蔵 MCP とチャット。アセンブリ・図面・板金まで持つ |
+| PartMode（BOMWiki/partmode、AGPL-3.0） | ブラウザ、OCCT の WASM | 2026-08 | 人が許可した AI が、開いている文書を同じスキーマで編集 |
+| FluidCAD（Fluid-CAD/FluidCAD、MIT） | OCCT の WASM | 2026-02 | マウス操作とコードが同じファイルを編集。MCP あり |
+| MitCad（mitcad/Mitcad、MIT） | デスクトップ、Rust + OCCT | 2026-10 | MCP あり |
+| SOMA（Kai-Jungsthoefel/SOMA、GPL-3.0） | デスクトップ、CadQuery | 2026-10 | AI がコードを書き、人は見て指す |
+| Zoo Design Studio | 商用 | — | 会話エージェント Zookeeper を内蔵。MCP あり |
+| Autodesk Fusion | 商用 | — | 公式の MCP（起動中の Fusion を操作するローカル版と、クラウド版） |
+| Onshape | 商用 | — | 公式の MCP（FeatureScript の生成・検証ほか） |
+
+FreeCAD は有志の AI アドオンと MCP がある。Plasticity と Shapr3D は、1回の検索では公式の AI 連携が見つからなかった（無いとは確かめていない）。
+
+## 選択の共有はどこまで同じか
+
+- Chili3D: AI は人の選択を読め、`select_nodes` と `click_view`（画面の座標を突く）で選択を付けられる。フィレットの辺は番号の引数でも渡せる。
+- SolidCraft: 人の選択がツールの応答に毎回付き、AI は `select.set` で面・辺を選べる。多くのツールは面・辺を引数でも受ける。
+- **人と AI が選択を読み書きし合うこと自体は、duocad だけのものではない。**
+- 上の2つの読んだ範囲に見当たらなかったもの: 形を引数で受けず選択だけから取る規則、述語で選んで共有の選択に入れること、
+  起動中の verb と打ちかけの引数の共有（`begin_command` / `set_command_args`）。他の CAD ではここまで見ていない。
