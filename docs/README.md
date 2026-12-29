@@ -44,6 +44,8 @@
 | [TOPOPT_SDF_REMODEL.md](TOPOPT_SDF_REMODEL.md) | 凍結中の形状最適化に対する代替方式（芯骨格付き連続SDF＋双方向H8I9多方向荷重リモデリング）の設計提案と、ほかの方式を含む4回の試作の比較。**今の結論は11節**（試作は `topopt_checks/sdf_remodel/` と `topopt_checks/nonvoxel/`） |
 | [topopt-methods-guide.html](topopt-methods-guide.html) | 上の調査で試した23方式の初心者向けの図解（しくみ・たとえ・結果・理由、模式図と実際の形）。ブラウザで開く |
 | [topopt-report.html](topopt-report.html) | 上の調査の結果を図で見る資料（題材・方式ごとの形を回して見られる。約 30 MB）。ブラウザで開く |
+| [topopt-loop-report.html](topopt-loop-report.html) | 上の調査から選んだ3方式の試作と改善のまとめ（やったこと・結果・決めたこと）。ブラウザで開く |
+| [topopt-methods-steps.html](topopt-methods-steps.html) | その3方式が1つの棚受けを作る手順の図解（途中の形を保存して並べた。回して見られる）。ブラウザで開く |
 | [TOPOPT_RECORDING.md](TOPOPT_RECORDING.md) | 最適化の途中記録（毎回自動で作る診断記録の中身） |
 | [THREAD.md](THREAD.md) | ねじ verb の設計（3Dプリント前提、実装済み）: 範囲・3Dプリント前提の4つの決め・引数・形の作り方の実測（螺旋の歯の和が壊れる・面から直接組む）・門と検査。試作は `tools/thread_prototype.py` |
 | [THREAD_SIM.md](THREAD_SIM.md) | 3Dプリントねじの山形を計算機の中で評価する方法: 印刷・嵌合・強さの模擬と、試し刷り TP1〜TP5 との突き合わせ |
