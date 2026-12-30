@@ -95,7 +95,10 @@ python %USERPROFILE%\mf\duocad-lab\job.py start <名前> --on mac --mem 2.5 --th
 - **途中で切れても失わない。** 手元の監視役が落ちても Mac の計算は続く。同じ名前・同じコマンドで投げ直すと付き直し、出力を回収する。Mac に無いレーンの環境は、初めて使うときに自動で作る。
 - **動かないもの:** NVIDIA の GPU を直接使う計算(FEM は CPU に切り替わる)と、`powershell`・`tasklist` を呼ぶ台本。
 - **送らないもの:** 点で始まるファイル(`.env`・`.mcp.json` など)、名前に secret を含むもの、ThinkPad の接続先。環境変数は、台本が読む名前のものだけを渡し、鍵やトークンの名前は渡さない。
-- 確かめ: 完成形の検査(`lanes/loop/diag_side/final_check.py`)18 形で、デスクトップの値との差は最大 0.6 %、14 形は 1e-6 以下。時間は合計 371 秒が 197 秒になった(どちらもほかの計算と同時)。骨組みの探索 `lanes/cutrate/sk.py`(`windll` を使う)と、`lanes/seat/lumpsweep.py` も流れた。
+- **確かめ:** 芯の仕上げ(kb46、`wrap9.py shaveH`)は、同じ出発形から `macrun.py` で流した形と、網目も場もビット一致。
+  完成形の検査(`lanes/loop/diag_side/final_check.py`)は 18 形で、粗い格子の 70 点は確かめた 4 形でデスクトップと 3e-10 以内。細かい格子で押し直す 5 点は、一部だけ 0.01〜0.7 % ずれ、残りは一致する(粗い格子の点から等距離にある面のどれを押すかが機械で替わるためとみられる)。時間は合計 371 秒が 197 秒(どちらもほかの計算と同時)。
+  骨組みの探索 `lanes/cutrate/sk.py`(`windll` を使う)と `lanes/seat/lumpsweep.py` も流れた。
+- **題材の出発形がデスクトップと Mac で最後の桁だけ違うものがある**(`corec11_kb46_s0.npz` の頂点は 6e-14 mm まで)。`macrun.py` は Mac に置いてある方を、`--on mac` はデスクトップの方を読む。比べる組はどちらか片方の流し方に揃える。
 
 ### 題材と方式の一覧(`macrun.py`)
 
