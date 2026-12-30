@@ -692,19 +692,6 @@
     white-space: nowrap;
   }
 
-  .parts-list :global(.row-menu-toggle),
-  .sketch-list :global(.row-menu-toggle) {
-    visibility: hidden;
-  }
-
-  .parts-row:hover :global(.row-menu-toggle),
-  .sketch-row:hover :global(.row-menu-toggle),
-  .parts-list :global(.row-menu-toggle:focus-visible),
-  .sketch-list :global(.row-menu-toggle:focus-visible),
-  .menu-target :global(.row-menu-toggle) {
-    visibility: visible;
-  }
-
   .menu-target {
     box-shadow: inset 0 0 0 1px var(--accent-line);
   }
