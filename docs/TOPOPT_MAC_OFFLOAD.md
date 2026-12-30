@@ -89,7 +89,7 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 
 1. Mac のコードが手元と同じなら送らない。違えば、走っている計算が全部終わるのを待ってからレーンのコードを tar で送り、`macpatch.py` を当てる。`uv.lock` が変わっていれば Mac の venv を作り直す。
 2. `claims/<タグ>` に `mbp` と書いて取る。`queue1.py` のワーカーは `touch` で取るので、取られたタグは互いに飛ばす。
-3. Mac で `nohup one.py ...` を起動する(ssh が切れても止まらない)。この一覧から同時に流す本数は `--jobs`(既定 4)まで。Mac 全体では、ほかのセッションの分と直接始めた計算も数えて 4 本まで(`macrun.py` の `MAC_MAX`)で、いっぱいなら並んだ順に待つ。
+3. Mac で `nohup one.py ...` を起動する(ssh が切れても止まらない)。この一覧から同時に流す本数は `--jobs`(既定は全体の上限と同じ 8)まで。次の1本を始めるのは、ほかのセッションの分と直接始めた計算も数えたうえで、Mac の CPU と空きメモリに余りがあるときだけ(`mac_slots.py` の `short`)で、足りなければ並んだ順に待つ。
 4. 終わった本の `out/<タグ>.*` を Windows の `out/` に戻す。`.json` を最後に置く(完了の印)。
 5. `plus2`・`ball-peel` は出発点を `out/` から読むので、`plus_<題材>_s0.*`・`peel_<題材>_s0.npz` を先に Mac へ送る。無ければ飛ばす。
 
