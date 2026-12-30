@@ -87,15 +87,15 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 
 一覧は `queue1.py` と同じ `方式 題材 タグ [dx dy dz]`。方式は上の表の確認済みのもの、題材は `rand/`・`rand_m/`・`hang/`・`cases4.json` にあるものだけ(それ以外は起動前に断る)。
 
-1. Mac に one.py 系が走っていなければ、レーンのコードを tar で送り、`macpatch.py` を当てる。`uv.lock` が変わっていれば Mac の venv を作り直す。
+1. Mac のコードが手元と同じなら送らない。違えば、走っている計算が全部終わるのを待ってからレーンのコードを tar で送り、`macpatch.py` を当てる。`uv.lock` が変わっていれば Mac の venv を作り直す。
 2. `claims/<タグ>` に `mbp` と書いて取る。`queue1.py` のワーカーは `touch` で取るので、取られたタグは互いに飛ばす。
-3. Mac で `nohup one.py ...` を起動する(ssh が切れても止まらない)。同時に流す本数は `--jobs`(既定 4)まで。
+3. Mac で `nohup one.py ...` を起動する(ssh が切れても止まらない)。この一覧から同時に流す本数は `--jobs`(既定 4)まで。Mac 全体では、ほかのセッションの分と直接始めた計算も数えて 4 本まで(`macrun.py` の `MAC_MAX`)で、いっぱいなら並んだ順に待つ。
 4. 終わった本の `out/<タグ>.*` を Windows の `out/` に戻す。`.json` を最後に置く(完了の印)。
 5. `plus2`・`ball-peel` は出発点を `out/` から読むので、`plus_<題材>_s0.*`・`peel_<題材>_s0.npz` を先に Mac へ送る。無ければ飛ばす。
 
 - **中断しても Mac の本は止まらない。** 同じ一覧でもう一度流すと、走っている本に付き直し、終わっていれば回収する。Mac 側で印なしに消えた本は、印を外して流し直せる。
 - `--dry` で何をするかだけ表示し、`--no-sync` でコードを送らない。`--root` で戻す先を変えられる(試験は別の場所で行った)。
-- Windows 側の負荷や空きメモリは見ない。venv に後から `pip install` した部品は同期しない。
+- 流す前に3台の空きを見るのは `mac_overlay/machines.py`(読むだけ)。venv に後から `pip install` した部品は同期しない。
 - 戻した結果は普通のタグとして `out/` に並ぶので、`*_s0.score2.json` を拾う集計(`wall4.py`・`audit.py`)にも入る。
 
 ## Mac 側の準備と返却
@@ -103,7 +103,7 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 - 作業は Mac のユーザー領域だけ(`~/work/duocad-lab/`・`~/.local`)で行い、管理者権限は使わない。借用機なので、返却時は `~/work`・`~/.local/bin/uv`・`~/.local/bin/uvx`・`~/.local/share/uv`・`~/.local/bin/python3.14` を消す。
 - 入れたもの: uv(0.11.7、ハッシュ確認済み)と Python 3.14.4。レーンごとに `uv sync --frozen`(gpu extra なし)→ `uv pip install pyamg cvxopt` → 代役モジュールの `.pth`。 `macrun.py` が同期のとき、tilt・groundstructure・relight・coresdf・lsnull の各レーンで、venv が無ければ作る(uv のキャッシュが効くと数秒)。
 - **秘密は送らない。** `*secrets*`・`duocad_settings.json`・`.claude`・`.mcp.json`・`.env*`・`.git`・`.venv` は同期の対象から外してある。接続先の情報はこのリポジトリに書かない。
-- Mac 側のコード・venv は、`macrun.py` が送った時点のコピー。他のエージェントが `lanes/*` を更新しても、次に Mac が空いて同期するまで反映されない。
+- Mac 側のコード・venv は、`macrun.py` が送った時点のコピー。他のエージェントが `lanes/*` を更新しても、次に同期するまで反映されない(`--no-sync` のときは古いコードのまま流れる)。
 
 ## 置き場所
 
@@ -112,6 +112,8 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 | ファイル | 中身 |
 |---|---|
 | `macrun.py` | 一覧を Mac に渡して流し、結果を戻す(上の「使い方」) |
+| `mac_slots.py` | Mac で走行中の計算を数え、始めてよいかと順番を決める(`macrun.py` が ssh で流し込む) |
+| `machines.py` | デスクトップ・Mac・ThinkPad の空き・負荷・電力を見る |
 | `macpatch.py` | Mac 側のコピーだけに当てる最小の修正 |
 | `pypardiso/__init__.py` | pypardiso の代役(CHOLMOD) |
 | `bench/` | 疎直接解法の測定(`kmake.py`・`kbench.py`) |

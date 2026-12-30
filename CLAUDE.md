@@ -25,6 +25,7 @@
 - **8765 / 8766 は本人が常時動かしている開発版のサーバ**（MCP もそこへ繋がっている）。止めない・画面確認に使わない。
   確認は空きポート（例 8785 / 8786）と使い捨ての `--models-dir` で別に立てる（手順は [docs/SMOKE_TESTING.md](docs/SMOKE_TESTING.md)「環境」）。
 - **検証・テスト・依存確認は `.venv/Scripts/python.exe` で行う。** 素の `python` はシステムの 3.14 で、入っている依存が違う（[docs/DEV_NOTES.md](docs/DEV_NOTES.md)「環境」）。
+- **形状最適化などの重い計算は、直接起動せず順番待ちに並べる。** 先に `python %USERPROFILE%\mf\duocad-lab\mac_overlay\machines.py` で3台の空きを見て(読むだけ)、置くマシンを決めてから投げる(投げ方はそのファイルの先頭)。
 - **本人が起動したプロセスは、確信が無ければ止めずに報告する。** venv の python は1本がプロセス2つに見える（同節）。
 
 ## 実機検査（smoke）は常設を最小に（2026-12-01 本人決定）
