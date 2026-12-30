@@ -43,6 +43,7 @@
 | [TOPOPT_STOPPING.md](TOPOPT_STOPPING.md) | 段階4の終了条件の見直し（V=1セルでの帯・忍耐・枯渇・材料の減り方の当てはめ、納品の材料、歩幅の実験、3者の相談） |
 | [TOPOPT_CONVERGENCE.md](TOPOPT_CONVERGENCE.md) | 段階4を予算の内で尽きさせる傷の毒（実測・終端の確かめ直し・3者の相談）と、hanger の新条件の警告・低応力の部材・くびれの穴の調査 |
 | [TOPOPT_SDF_REMODEL.md](TOPOPT_SDF_REMODEL.md) | 凍結中の形状最適化に対する代替方式（芯骨格付き連続SDF＋双方向H8I9多方向荷重リモデリング）の設計提案と、ほかの方式を含む4回の試作の比較。**今の結論は11節**（試作は `topopt_checks/sdf_remodel/` と `topopt_checks/nonvoxel/`） |
+| [TOPOPT_DETOUR.md](TOPOPT_DETOUR.md) | 近い所を大回りでつなぐ不合理な形を出さないための案（方式ごとの実測・棒を組む方式の候補の並べ方の穴・完成形の検査・方式をやめる場合との比較） |
 | [topopt-methods-guide.html](topopt-methods-guide.html) | 上の調査で試した23方式の初心者向けの図解（しくみ・たとえ・結果・理由、模式図と実際の形）。ブラウザで開く |
 | [topopt-report.html](topopt-report.html) | 上の調査の結果を図で見る資料（題材・方式ごとの形を回して見られる。約 30 MB）。ブラウザで開く |
 | [topopt-loop-report.html](topopt-loop-report.html) | 上の調査から選んだ3方式の試作と改善のまとめ（やったこと・結果・決めたこと）。ブラウザで開く |
