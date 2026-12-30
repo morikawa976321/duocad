@@ -123,6 +123,7 @@
   } from './debugFlags'
   import SettingsDialog from './SettingsDialog.svelte'
   import { createDisplaySettings } from './displaySettings.svelte'
+  import { documentTitle } from './documentTitle'
   import { createDocumentFiles } from './documentFiles.svelte'
   import { createFaceChains, suggestedAdditions } from './faceChains'
   import { createInterference } from './interference.svelte'
@@ -2955,7 +2956,7 @@
     </button>
     <!-- 現在開いているファイル名。名前の無い文書は「(無題)」。書けているかは隣の `#save-state` が言う。 -->
     {#if documentOpen}
-      <span id="current-file" class="dim">{files.currentName ?? '(無題)'}</span>
+      <span id="current-file" class="dim">{files.currentName === null ? '(無題)' : documentTitle(files.currentName)}</span>
     {/if}
     <!-- 自動保存が書けなかったときだけ出る札(`state.saved`。issue #5)。「保存済み」は黙っていてよく、人の手が要る「未保存」だけを出す(Ctrl+S で書き直せる)。 -->
     {#if documentOpen && !saved}

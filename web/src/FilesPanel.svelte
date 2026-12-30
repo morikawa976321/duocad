@@ -32,6 +32,7 @@
    */
   import { tick, untrack } from 'svelte'
   import { pathLike, unquotePath } from './commands/command'
+  import { documentTitle } from './documentTitle'
   import FileNameField from './FileNameField.svelte'
   import { formatStamp } from './formatStamp'
   import Icon from './Icon.svelte'
@@ -82,14 +83,14 @@
   } = $props()
 
   function currentStem(): string {
-    return currentName === null ? '' : withoutSuffix(currentName, '.json')
+    return currentName === null ? '' : documentTitle(currentName)
   }
 
   /** `duocad/document_name.py` の `MAX_NAME_UNITS`(ファイル名の上限255から、書き込みが足す `.png.writing` の12を引いた値)の写し。 */
   const MAX_NAME_UNITS = 243
 
   /**
-   * 打った名前(拡張子 `.json` は欄の外で付く)が使える形か。最終判定はサーバ(`Session._resolve_document_name` の `is_relative_to` 検査と
+   * 打った名前(拡張子 `.json` は送るときに付く)が使える形か。最終判定はサーバ(`Session._resolve_document_name` の `is_relative_to` 検査と
    * `duocad/document_name.py` の文字・長さの検査)で、ここは明らかに拒まれる形を早く言う入力補助。実在・既存名は見ない: `documents` は `list_documents` を最後に呼んだ時点の写しでしかなく、
    * 正はサーバの `rename_document`(拒否は `onError` -> `fail()` のトースト1枚。新しい通知経路を作らない)。
    */
@@ -144,7 +145,7 @@
     const name = renamingRow?.file.name ?? ''
     if (name === '') return renameDraft.trim() === ''
     // 先埋めとの文字列の一致も見る: `part.json.json` の先埋め `part.json` は `withSuffix` すると別名になる。
-    return renameDraft === withoutSuffix(name, '.json') || withSuffix(renameDraft, '.json') === name
+    return renameDraft === documentTitle(name) || withSuffix(renameDraft, '.json') === name
   })
 
   /** 既にある名前は手元の一覧でも見て、送る前に欄の下で言う。一覧に出ないファイル(壊れたもの)と重なったときはサーバが断る。 */
@@ -153,13 +154,13 @@
     const problem = nameProblem(renameDraft)
     if (problem !== null) return problem
     const dest = withSuffix(renameDraft, '.json')
-    return documents.some((file) => file.name === dest) ? `${dest} は既にある(別の名前にする)` : null
+    return documents.some((file) => file.name === dest) ? `${documentTitle(dest)} は既にある(別の名前にする)` : null
   })
 
   function startRename(row: FileRow): void {
     cancelRowActions()
     renamingKey = row.key
-    renameDraft = withoutSuffix(row.file.name, '.json')
+    renameDraft = documentTitle(row.file.name)
   }
 
   function cancelRename(): void {
@@ -257,7 +258,7 @@
 
   /** 複製先の先埋め: `<元の名前>-copy`(既にあれば `-copy2` …)。手元の一覧で見るだけで、存在の正はサーバ。 */
   function suggestCopyName(source: string): string {
-    const stem = withoutSuffix(source, '.json')
+    const stem = documentTitle(source)
     const taken = new Set(documents.map((file) => file.name))
     let candidate = `${stem}-copy`
     for (let n = 2; taken.has(`${candidate}.json`); n += 1) candidate = `${stem}-copy${n}`
@@ -422,7 +423,6 @@
             <span class="files-text renaming">
               <FileNameField
                 bind:value={renameDraft}
-                suffix=".json"
                 placeholder={unsaved ? '無題' : ''}
                 onsubmit={submitRename}
                 oncancel={cancelRename}
@@ -439,7 +439,7 @@
             class="files-open"
             disabled={row.open}
             onclick={() => onOpen(file.name)}
-            title={unsaved ? '無題の文書を編集中' : row.open ? `${file.name} を編集中` : `${file.name} を開く`}
+            title={unsaved ? '無題の文書を編集中' : `${documentTitle(file.name)} を${row.open ? '編集中' : '開く'}`}
           >
             {@render thumbnail(file.name)}
             <span class="files-text">
@@ -447,7 +447,7 @@
                 <span class="files-name">無題</span>
                 <span class="files-date">最初の変更で名前が自動で付く</span>
               {:else}
-                <span class="files-name">{file.name}</span>
+                <span class="files-name">{documentTitle(file.name)}</span>
                 <span class="files-date">作成日時 {formatStamp(file.created)}</span>
                 <span class="files-date">更新日時 {formatStamp(file.mtime)}</span>
               {/if}
@@ -486,6 +486,7 @@
           <SuffixField
             id="file-copy-name"
             suffix=".json"
+            showSuffix={false}
             bind:value={copyName}
             selectOnFocus
             onkeydown={(event) => {
@@ -561,7 +562,7 @@
 {#if menuRow !== null}
   <RowMenu
     rowId={menuRow.key}
-    name={menuRow.file.name === '' ? '無題' : menuRow.file.name}
+    name={menuRow.file.name === '' ? '無題' : documentTitle(menuRow.file.name)}
     items={menuItems(menuRow)}
     track={[rows, copyingFrom, deletingName, renamingKey, renameProblem]}
     onclose={() => (menuKey = null)}
