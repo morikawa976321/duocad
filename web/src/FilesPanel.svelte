@@ -12,7 +12,7 @@
    * 開くにも「新規」(`onNew`)にも確認を挟まない(名前つきの文書は自動保存済みで失うものが無く、一覧のクリック1つで移れるのに新規だけ確認すると挙動が割れる)。
    *
    * 一覧の1行は正方形のサムネイル・ファイル名・作成日時・更新日時(本人指示 2026-10-04)。サムネイルから日時までが1つの「開く」ボタンで、
-   * 右端に複製・削除が縦に並ぶ。サムネイルは行が見えたときに `onNeedThumbnail` で取りに行かせる(撮るのは `documentFiles.svelte.ts`)。
+   * 右端の ⋮ で複製・削除のメニューを出す(`RowMenu.svelte`。ブラウザの行と共通)。サムネイルは行が見えたときに `onNeedThumbnail` で取りに行かせる(撮るのは `documentFiles.svelte.ts`)。
    * 作成日時を持たない既存ファイルは「—」(docs/UI.md)。
    *
    * 複製・削除(issue #17)はディスク上のファイルの整理で、いま編集している文書は変わらない。複製先は行の直下の欄に `<元の名前>-copy` を
@@ -35,6 +35,7 @@
   import Icon from './Icon.svelte'
   import IconButton from './IconButton.svelte'
   import { isImeKey } from './keys'
+  import RowMenu, { type RowMenuItem } from './RowMenu.svelte'
   import type { DocumentInfo } from './session'
   import SuffixField, { withSuffix, withoutSuffix } from './SuffixField.svelte'
 
@@ -45,7 +46,6 @@
     onRename,
     onOpen,
     onNew,
-    onClose,
     onCopy,
     onDelete,
     onExportStep,
@@ -58,13 +58,12 @@
     documents: DocumentInfo[]
     /** サーバの `state.current_name` の写し(無ければ `null`)。名前は文字で出さず(ヘッダの `#current-file` と二重になる)、一覧の当該行を光らせる(`BrowserPanel.svelte` の `.sketch-row.active` と同じ形)。 */
     currentName: string | null
-    /** 文書を開いているか。閉じている(トップ画面)間は、今の文書に向けた口(閉じる・改名・書き出し)を出さない。 */
+    /** 文書を開いているか。閉じている(トップ画面)間は、今の文書に向けた口(改名・書き出し)を出さない。 */
     documentOpen: boolean
     /** いま編集しているファイルを改名する(無題なら「名前を付ける」)。既存名を渡してもサーバが拒否する。 */
     onRename: (name: string) => void
     onOpen: (name: string) => void
     onNew: () => void
-    onClose: () => void
     onCopy: (source: string, dest: string) => void
     /** 編集中のファイルなら、消した後で文書が閉じる。 */
     onDelete: (name: string) => void
@@ -162,6 +161,16 @@
         observer.disconnect()
       },
     }
+  }
+
+  /** ⋮ のメニューを開いている行のファイル名。 */
+  let menuName = $state<string | null>(null)
+
+  function menuItems(name: string): RowMenuItem[] {
+    return [
+      { label: '複製', title: 'このファイルを別名で複製', run: () => startCopy(name) },
+      { label: '削除', title: 'このファイルをゴミ箱へ移す(次に確認が出る)', run: () => startDelete(name) },
+    ]
   }
 
   /** 複製の名前を打っている元の行。削除の確認中の行と同時には立たない。 */
@@ -313,11 +322,6 @@
     >
       新規
     </button>
-    {#if documentOpen}
-      <button id="file-close" onclick={onClose} title="文書を閉じてトップ画面へ戻る(ファイルに残る。「未保存」の札が出ているときは先に書き直し、書けなければ閉じない)">
-        閉じる
-      </button>
-    {/if}
   </div>
 
   {#if documentOpen}
@@ -339,7 +343,7 @@
     {/if}
   {/if}
 
-  <div class="list" id="files-list">
+  <div class="list" id="files-list" onscroll={() => (menuName = null)}>
     {#if sorted.length === 0}
       <span class="value empty dim">models/ にファイルが無い</span>
     {/if}
@@ -350,6 +354,8 @@
         class="files-row"
         class:active={file.name === currentName}
         class:row-active={file.name === currentName}
+        class:menu-target={menuName === file.name}
+        data-row-id={file.name}
         use:whenVisible={{ name: file.name, thumb: file.thumb }}
       >
         <!-- 開いている行は押せない(本人判断 2026-11-05、issue #275)。押すと開き直しになり、選択と起動中のコマンドが飛ぶ。 -->
@@ -372,10 +378,15 @@
             <span class="files-date">更新日時 {formatStamp(file.mtime)}</span>
           </span>
         </button>
-        <span class="files-actions">
-          <IconButton icon="copy" label={`${file.name} を別名で複製`} onclick={() => startCopy(file.name)} />
-          <IconButton icon="trash" label={`${file.name} をゴミ箱へ移す`} onclick={() => startDelete(file.name)} />
-        </span>
+        <IconButton
+          class="row-menu-toggle"
+          icon="menu"
+          label="複製・削除"
+          active={menuName === file.name}
+          onclick={() => (menuName = menuName === file.name ? null : file.name)}
+          aria-haspopup="menu"
+          aria-expanded={menuName === file.name}
+        />
       </div>
       {#if deletingName === file.name}
         <div class="new-row confirm-row">
@@ -469,6 +480,17 @@
     </div>
   {/if}
 </section>
+
+<!-- `.files-panel` は溢れを切るので、その外(`.data-panel` の直下)に置く。 -->
+{#if menuName !== null}
+  <RowMenu
+    rowId={menuName}
+    name={menuName}
+    items={menuItems(menuName)}
+    track={[sorted, documentOpen, copyingFrom, deletingName, draftProblem]}
+    onclose={() => (menuName = null)}
+  />
+{/if}
 
 <style>
   /* 左サイドバーの高さを受け取り、余った分は `.list` が持つ。溢れるのは `.list` の中だけなので `.viewport` の寸法には触らない。 */
@@ -588,12 +610,8 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .files-actions {
-    flex: 0 0 auto;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
+  .files-row > :global(.row-menu-toggle) {
+    align-self: center;
   }
 
   .files-row-cancel,
