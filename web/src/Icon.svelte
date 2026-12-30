@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type IconName = 'copy' | 'trash' | 'check' | 'close' | 'menu' | 'down' | 'right' | 'cube'
+  export type IconName = 'copy' | 'check' | 'close' | 'menu' | 'down' | 'right' | 'cube'
 </script>
 
 <script lang="ts">
@@ -19,8 +19,6 @@
   {#if name === 'copy'}
     <rect x="5" y="5" width="9" height="9" />
     <path d="M3 11V3h8" />
-  {:else if name === 'trash'}
-    <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5" stroke-linejoin="round" />
   {:else if name === 'check'}
     <path d="M3 8.5 L6.5 12 L13 4" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === 'close'}
