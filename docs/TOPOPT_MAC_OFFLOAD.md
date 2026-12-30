@@ -79,7 +79,27 @@ Mac と Windows の結果は相対差 1.6e-11 以内で、離散の場は一致�
 
 ## 使い方
 
-Windows で次を流す(標準ライブラリだけ。`duocad-lab` は git の外):
+`duocad-lab` は git の外。投げる前に `mac_overlay/machines.py` で空きを見る(読むだけ)。
+
+### どんな台本でも(`job.py start --on mac`、2026-12-30)
+
+デスクトップの順番待ちと同じコマンドに `--on mac` を足すだけで、Mac で流れる。`wait`・`list`・`kill` も同じように使える。
+
+```powershell
+python %USERPROFILE%\mf\duocad-lab\job.py start <名前> --on mac --mem 2.5 --threads 2 -- <コマンド>
+```
+
+- **台本は Windows 用のままでよい。** `C:/…` と `/c/…` の絶対パス、`.venv/Scripts/python.exe`、`cygpath`、`windll`・`msvcrt`・`creationflags` は Mac の側で読み替える。Mac の bash は 3.2 なので、連想配列を使う台本は zsh の sh 互換で流す。
+- **入力は挙げなくてよい。** `duocad-lab` のコードとデータ(約 6.5 万個・12 GB)を Mac の写しに合わせてから使う。初回は約 8 分、2 回目からは変わった分だけで、投げてから結果が戻るまでの上乗せは約 30 秒。`duocad-lab` の外は、コマンドに書いたファイルと同じフォルダの台本だけを送る。ほかは `--in` で挙げる。
+- **1 本ごとに専用の作業場で流す。** 始めたあとに書かれたファイルを、全部同じ場所へ戻す。流している間に手元でも変わったファイルは上書きせず、`jobs/<名前>.mac/` に置いて記録に書く。
+- **途中で切れても失わない。** 手元の監視役が落ちても Mac の計算は続く。同じ名前・同じコマンドで投げ直すと付き直し、出力を回収する。Mac に無いレーンの環境は、初めて使うときに自動で作る。
+- **動かないもの:** NVIDIA の GPU を直接使う計算(FEM は CPU に切り替わる)と、`powershell`・`tasklist` を呼ぶ台本。
+- **送らないもの:** 点で始まるファイル(`.env`・`.mcp.json` など)、名前に secret を含むもの、ThinkPad の接続先。環境変数は、台本が読む名前のものだけを渡し、鍵やトークンの名前は渡さない。
+- 確かめ: 完成形の検査(`lanes/loop/diag_side/final_check.py`)18 形で、デスクトップの値との差は最大 0.6 %、14 形は 1e-6 以下。時間は合計 371 秒が 197 秒になった(どちらもほかの計算と同時)。骨組みの探索 `lanes/cutrate/sk.py`(`windll` を使う)と、`lanes/seat/lumpsweep.py` も流れた。
+
+### 題材と方式の一覧(`macrun.py`)
+
+Windows で次を流す(標準ライブラリだけ):
 
 ```powershell
 python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
@@ -87,15 +107,15 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 
 一覧は `queue1.py` と同じ `方式 題材 タグ [dx dy dz]`。方式は上の表の確認済みのもの、題材は `rand/`・`rand_m/`・`hang/`・`cases4.json` にあるものだけ(それ以外は起動前に断る)。
 
-1. Mac のコードが手元と同じなら送らない。違えば、走っている計算が全部終わるのを待ってからレーンのコードを tar で送り、`macpatch.py` を当てる。`uv.lock` が変わっていれば Mac の venv を作り直す。
+1. Mac のコードが手元と同じなら送らない。違えば、走っている計算(専用の作業場で動く `--on mac` のものは除く)が全部終わるのを待ってからレーンのコードを tar で送り、`macpatch.py` を当てる。`uv.lock` が変わっていれば Mac の venv を作り直す。
 2. `claims/<タグ>` に `mbp` と書いて取る。`queue1.py` のワーカーは `touch` で取るので、取られたタグは互いに飛ばす。
-3. Mac で `nohup one.py ...` を起動する(ssh が切れても止まらない)。この一覧から同時に流す本数は `--jobs`(既定は全体の上限と同じ 8)まで。次の1本を始めるのは、ほかのセッションの分と直接始めた計算も数えたうえで、Mac の CPU と空きメモリに余りがあるときだけ(`mac_slots.py` の `short`)で、足りなければ並んだ順に待つ。
+3. Mac で `nohup one.py ...` を起動する(ssh が切れても止まらない)。この一覧から同時に流す本数は `--jobs`(既定は全体の上限と同じ 10)まで。次の1本を始めるのは、ほかのセッションの分と直接始めた計算も数えたうえで、Mac の CPU と空きメモリに余りがあるときだけ(`mac_slots.py` の `short`)で、足りなければ並んだ順に待つ。
 4. 終わった本の `out/<タグ>.*` を Windows の `out/` に戻す。`.json` を最後に置く(完了の印)。
 5. `plus2`・`ball-peel` は出発点を `out/` から読むので、`plus_<題材>_s0.*`・`peel_<題材>_s0.npz` を先に Mac へ送る。無ければ飛ばす。
 
 - **中断しても Mac の本は止まらない。** 同じ一覧でもう一度流すと、走っている本に付き直し、終わっていれば回収する。Mac 側で印なしに消えた本は、印を外して流し直せる。
 - `--dry` で何をするかだけ表示し、`--no-sync` でコードを送らない。`--root` で戻す先を変えられる(試験は別の場所で行った)。
-- 流す前に3台の空きを見るのは `mac_overlay/machines.py`(読むだけ)。venv に後から `pip install` した部品は同期しない。
+- venv に後から `pip install` した部品は同期しない。
 - 戻した結果は普通のタグとして `out/` に並ぶので、`*_s0.score2.json` を拾う集計(`wall4.py`・`audit.py`)にも入る。
 
 ## Mac 側の準備と返却
@@ -113,6 +133,8 @@ python %USERPROFILE%\mf\duocad-lab\mac_overlay\macrun.py <一覧.txt> --jobs 4
 |---|---|
 | `macrun.py` | 一覧を Mac に渡して流し、結果を戻す(上の「使い方」) |
 | `mac_slots.py` | Mac で走行中の計算を数え、始めてよいかと順番を決める(`macrun.py` が ssh で流し込む) |
+| `macjob.py`・`mac_ws.py` | `job.py start --on mac` の中身。前者が Windows、後者が Mac で動く |
+| `macwin/` | Windows 用の書き方の読み替え(`--on mac` の計算だけに効く) |
 | `machines.py` | デスクトップ・Mac・ThinkPad の空き・負荷・電力を見る |
 | `macpatch.py` | Mac 側のコピーだけに当てる最小の修正 |
 | `pypardiso/__init__.py` | pypardiso の代役(CHOLMOD) |
