@@ -104,6 +104,8 @@ def test_the_running_file_cannot_be_renamed_saved_as_or_deleted(running: Session
     running.open_document("b.json")
     with pytest.raises(ValueError, match="形状最適化の実行中"):
         running.delete_document("a.json")
+    with pytest.raises(ValueError, match="形状最適化の実行中"):
+        running.rename_document("c.json", source="a.json")
 
 
 def test_a_result_finished_on_another_document_lands_in_its_own_file(running: Session, monkeypatch) -> None:
@@ -227,6 +229,61 @@ def test_deleting_a_file_drops_its_kept_result_and_unseen_notice(running: Sessio
     running.open_document("a.json")
     assert [body.name for body in running.document.bodies] == []
     assert running.optimization_results.take_notice("a.json") is None
+
+
+def test_renaming_a_file_carries_its_kept_result_and_unseen_notice(running: Session, monkeypatch) -> None:
+    """落ちたら、書けずに控えた結果が改名した文書に出てこない・元の名前で作り直した別の文書に出てくる。"""
+    _fake_run_that_adds_a_mesh(monkeypatch)
+    monkeypatch.setattr(os, "replace", lambda source, target: 1 / 0)
+    running.open_document("b.json")
+    running.deliver_optimization_result(running.run_optimization())
+    running.end_optimization()
+    monkeypatch.undo()
+    running.optimization_results.keep_notice("a.json", {"type": "optimize_result", "state": "done"})
+
+    running.rename_document("c.json", source="a.json")
+
+    assert running.optimization_results.take_notice("a.json") is None
+    assert running.optimization_results.take_notice("c.json") is not None
+    running.open_document("c.json")
+    assert [body.name for body in running.document.bodies][-1] == "結果"
+
+
+def test_a_file_cannot_take_a_name_a_result_will_be_written_to(running: Session, monkeypatch) -> None:
+    """落ちたら、ファイルが外で消された文書の実行の結果(実行中・書けずに控えたもの)が、その名前へ改名した別の文書を上書きする。"""
+    _fake_run_that_adds_a_mesh(monkeypatch)
+    running.open_document("b.json")
+    running.save_document("c.json")
+    (running.models_dir / "a.json").unlink()
+
+    for source in ("b.json", None):  # 開いていない文書と、開いている文書
+        with pytest.raises(ValueError, match="これから書く名前"):
+            running.rename_document("a.json", source=source)
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(os, "replace", lambda source, target: 1 / 0)
+        running.deliver_optimization_result(running.run_optimization())
+    running.end_optimization()
+    for source in ("b.json", None):
+        with pytest.raises(ValueError, match="これから書く名前"):
+            running.rename_document("a.json", source=source)
+
+
+def test_the_steps_of_the_last_run_follow_a_rename(session: Session) -> None:
+    """落ちたら、最適化した文書を改名して開き直すとステップが消える・元の名前を付けた別の文書にそのステップが出る。"""
+    session.save_document("a.json")
+    session.begin_optimization()
+    steps = session.optimization.prepare_search().start_search()
+    session.end_optimization()
+    session.new_document()
+    session.save_document("b.json")
+
+    session.rename_document("c.json", source="a.json")
+    session.rename_document("a.json")
+
+    assert session.steps_for_current() is None
+    session.open_document("c.json")
+    assert session.steps_for_current() is steps
 
 
 def test_a_warning_from_a_run_finished_elsewhere_stays_off_the_other_screen(running: Session, monkeypatch) -> None:

@@ -329,6 +329,79 @@ def test_rename_is_a_file_envelope_followed_by_a_state_push(session: Session) ->
     assert clients[1].last("state")["state"]["current_name"] == "renamed.json"
 
 
+def test_renaming_a_file_that_is_not_open_leaves_the_open_document_alone(session: Session) -> None:
+    """落ちたら: 一覧で名前を変えたのとは別の、開いている文書の名前が変わる・状態が配り直される。絵が元の名前に残る。"""
+    _box(session)
+    session.save_document("old.json")
+    session.save_thumbnail("old.json", _PNG)
+    session.new_document()
+    _box(session)
+    session.save_document("mine.json")
+    moved = (session.models_dir / "old.json").read_bytes()
+
+    async def script(send):
+        return await send({"cmd": "rename_document", "source": "old.json", "name": "new.json"})
+
+    (answer, clients) = _browser(session, script)
+
+    assert answer["type"] == "file" and answer["action"] == "rename"
+    assert (answer["previous"], answer["name"]) == ("old.json", "new.json")
+    assert not (session.models_dir / "old.json").exists()
+    assert (session.models_dir / "new.json").read_bytes() == moved
+    assert session.get_thumbnail("new.json")["png"] == _PNG
+    assert session.current_name == "mine.json" and (session.models_dir / "mine.json").exists()
+    assert clients[1].payloads == []
+
+
+def test_renaming_a_file_that_is_not_open_refuses_existing_missing_and_outside_names(session: Session) -> None:
+    """落ちたら: 一覧からの改名で別のファイルが潰れる、または models/ の外のファイルを動かせる。"""
+    _box(session)
+    session.save_document("a.json")
+    session.new_document()
+    _box(session)
+    session.save_document("mine.json")
+    before = {path.name: path.read_bytes() for path in session.models_dir.glob("*.json")}
+
+    for name in ("mine.json", "a.json"):
+        with pytest.raises(ValueError, match="既にある"):
+            session.rename_document(name, source="a.json")
+    with pytest.raises(FileNotFoundError):
+        session.rename_document("b.json", source="nope.json")
+    with pytest.raises(ValueError):
+        session.rename_document("b.json", source="../outside.json")
+
+    assert {path.name: path.read_bytes() for path in session.models_dir.glob("*.json")} == before
+
+
+def test_a_file_cannot_take_the_name_of_the_open_document_whose_file_is_gone(session: Session) -> None:
+    """落ちたら: 開いている文書のファイルが外で消された後、別のファイルをその名前にでき、次の自動保存がそのファイルを潰す。"""
+    _box(session)
+    session.save_document("other.json")
+    session.new_document()
+    _box(session)
+    session.save_document("mine.json")
+    (session.models_dir / "mine.json").unlink()
+
+    with pytest.raises(ValueError, match="これから書く名前"):
+        session.rename_document("mine.json", source="other.json")
+    assert (session.models_dir / "other.json").exists()
+
+
+def test_a_file_can_be_renamed_while_no_document_is_open_and_the_open_one_by_name(session: Session) -> None:
+    """落ちたら: トップ画面で一覧の名前を変えられない、または開いている文書を名指しで変えると現在名が元のまま残る。"""
+    _box(session)
+    session.save_document("a.json")
+    session.close_document()
+    session.rename_document("b.json", source="a.json")
+    assert session.document_open is False
+
+    session.open_document("b.json")
+    session.rename_document("c.json", source="b.json")
+    assert session.current_name == "c.json"
+    session.sketch_create("YZ")
+    assert not (session.models_dir / "b.json").exists()
+
+
 @pytest.mark.parametrize(
     "bad_name",
     [

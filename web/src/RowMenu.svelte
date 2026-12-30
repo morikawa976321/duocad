@@ -43,11 +43,12 @@
     }
     const panel = menuEl.offsetParent as HTMLElement
     const rect = row.getBoundingClientRect()
+    const toggle = (row.querySelector('.row-menu-toggle') ?? row).getBoundingClientRect()
     const height = menuEl.offsetHeight
     // 一覧の下端の行では、行の高さに揃えると窓の下へはみ出す。
     const top = Math.min(rect.top - 4, window.innerHeight - 8 - height)
     menuTop = top - (panel.getBoundingClientRect().top + panel.clientTop)
-    pointerY = Math.min(rect.top + rect.height / 2 - top, height - 10)
+    pointerY = Math.min(toggle.top + toggle.height / 2 - top, height - 10)
   })
 
   // ⋮ の上の押下では閉じない: その ⋮ の click が開閉と行の切り替えをする。

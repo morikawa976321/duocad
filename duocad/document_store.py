@@ -31,10 +31,21 @@ TRASH_DIR = ".trash"
 #: 受け取るPNGの上限[バイト]。画面が撮るのは128px四方で、RGBAを圧縮せず持っても64KiB。
 THUMBNAIL_MAX_BYTES = 256 * 1024
 _PNG_SIGNATURE = bytes([0x89]) + b"PNG" + bytes([0x0D, 0x0A, 0x1A, 0x0A])
-#: 文書の差し替えが `PermissionError` のとき、次に試すまでの待ち[秒]。Windows では差し替え先を誰かが開いている間 `os.replace` が
-#: 落ち、`Path.resolve()` も内部で開く(`stat` / `exists` では落ちない)。書き手スレッドの保存中に、`resolve_document_name` は錠を
+#: 文書の差し替えが `PermissionError` のとき、次に試すまでの待ち[秒]。Windows では元か差し替え先を誰かが開いている間 `os.replace` が
+#: 落ち(先読みは、開いていない文書も錠を取らずに読む)、`Path.resolve()` も内部で開く(`stat` / `exists` では落ちない)。書き手スレッドの保存中に、`resolve_document_name` は錠を
 #: 取らずに同じ文書を辿る。1回の `resolve` が開いている時間は中央値 0.07 ms・最長 10 ms(2026-12-21 実測)。
 _REPLACE_RETRY_WAITS = (0.001, 0.004, 0.016)
+
+
+def _replace_with_retry(source: Path, target: Path) -> None:
+    """`os.replace`。どちらかが一瞬開かれているだけなら待って試し直し、開かれたままなら `PermissionError` を上げる。"""
+    for wait in _REPLACE_RETRY_WAITS:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(source, target)
 
 
 def _mtime_or_none(path: Path) -> Optional[float]:
@@ -110,15 +121,19 @@ class DocumentStore:
             return None
         return known[1]
 
-    def rename_document_file(self, source: Path, target: Path, log: OpLog, created: float | None) -> None:
-        """検査済みのパス間で改名する。元ファイルが外で消されていればログから作り直す。"""
+    def rename_document_file(
+        self, source: Path, target: Path, log: OpLog | None = None, created: float | None = None
+    ) -> None:
+        """検査済みのパス間で改名する。元ファイルが外で消されていれば、`log`(編集中の文書)から作り直す。`log` が無ければ断る。"""
+        if log is None and not source.exists():
+            raise FileNotFoundError(f"名前を変えるファイルが無い: {source.name}")
         respelling = self.is_respelling(source.name, target)
         known = self._known.pop(source.name, None)
         self._known.pop(target.name, None)
         self._listed.pop(source.name, None)
         self._listed.pop(target.name, None)
         if source.exists():
-            os.replace(source, target)
+            _replace_with_retry(source, target)
             if known is not None:  # 同じバイト列のまま移っただけ(更新日時も保たれる)
                 self._known[target.name] = known
         else:
@@ -130,7 +145,7 @@ class DocumentStore:
         self.carry_snapshot(source, target)
 
     def is_respelling(self, current_name: Optional[str], target: Path) -> bool:
-        """`target` が編集中のファイル自身の別の綴り(大文字小文字だけの違い。大文字小文字を区別しないファイルシステムで同じファイルになる)か。"""
+        """`target` が改名するファイル(`current_name`)自身の別の綴り(大文字小文字だけの違い。大文字小文字を区別しないファイルシステムで同じファイルになる)か。"""
         if current_name is None or current_name == target.name:
             return False
         source = self.models_dir / current_name
@@ -227,14 +242,7 @@ class DocumentStore:
                 stream.writelines(payload)
         else:
             staging.write_text(payload, encoding="utf-8")
-        for wait in _REPLACE_RETRY_WAITS:
-            try:
-                os.replace(staging, target)
-                break
-            except PermissionError:
-                time.sleep(wait)
-        else:
-            os.replace(staging, target)
+        _replace_with_retry(staging, target)
         # 同じ更新日時(Windows の更新日時は粗い)・同じバイト数のまま中身が替わっても、一覧と鍵の覚えを使い回さない
         self._listed.pop(target.name, None)
         self._known.pop(target.name, None)

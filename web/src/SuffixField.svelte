@@ -58,7 +58,7 @@
     {placeholder}
     bind:value
     onkeydown={(event) => {
-      // Esc は呼ぶ側が自分の値へ戻す合図(改名・複製の取り消し)。戻した値が打った値と同じ文字列でも落とさない。
+      // Esc は呼ぶ側が自分の値へ戻す合図(複製の取り消し)。戻した値が打った値と同じ文字列でも落とさない。
       if (event.key === 'Escape' && !isImeKey(event)) typed = null
       onkeydown?.(event)
     }}

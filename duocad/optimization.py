@@ -146,6 +146,11 @@ class Optimization:
         if run.record is not None and run.record.name is None:
             run.record.name = name
 
+    def renamed(self, previous: str, name: str) -> None:
+        """文書の改名を直近の記録へ写す(写さないと、開き直した文書でステップを失い、元の名前を付けた別の文書にそのステップが出る)。"""
+        if self._latest is not None and self._latest.name == previous:
+            self._latest.name = name
+
     def prepare_search(self) -> OptimizationRun:
         run = self._active
         if run.record is None:
@@ -228,6 +233,14 @@ class OptimizationResults:
 
     def take_notice(self, name: str | None) -> dict | None:
         return self._unseen.pop(name, None)
+
+    def undelivered_names(self) -> list[str]:
+        return list(self._undelivered)
+
+    def renamed(self, previous: str, name: str) -> None:
+        for kept in (self._undelivered, self._unseen):
+            if previous in kept:
+                kept[name] = kept.pop(previous)
 
     def discard(self, name: str) -> None:
         self._undelivered.pop(name, None)

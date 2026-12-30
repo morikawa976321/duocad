@@ -367,6 +367,7 @@
   let verticesAsked = new Set<string>()
 
   // ---------------------------------------------------------------- E: ファイルと履歴
+  let filesPanel = $state<FilesPanel>()
   /** ファイル操作と `duocad/models/` の一覧。応答待ち(`pendingOp`)はこちらの持ち物なので貸す。 */
   const files = createDocumentFiles({
     sendCommand: (...request) => session.sendCommand(...request),
@@ -1080,11 +1081,8 @@
       if (own && applied.action === 'new') {
         const generation = next.generation
         void tick().then(() => {
-          if (model?.generation !== generation) return
-          const field = document.querySelector<HTMLInputElement>('#file-name-input')
-          if (document.activeElement !== field && isTextEntry(document.activeElement)) return
-          field?.focus()
-          field?.select()
+          if (model?.generation !== generation || isTextEntry(document.activeElement)) return
+          filesPanel?.nameNewDocument()
         })
       }
       return
@@ -3125,6 +3123,7 @@
     {#if dataPanelOpen}
       <aside class="data-panel">
         <FilesPanel
+          bind:this={filesPanel}
           documents={files.list}
           currentName={files.currentName}
           {documentOpen}

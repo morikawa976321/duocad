@@ -35,6 +35,19 @@ def test_a_case_only_rename_of_the_open_file_goes_through_and_keeps_its_thumbnai
     assert "Keyboard.json.png" in [path.name for path in (session.models_dir / ".thumbnails").iterdir()]
 
 
+def test_a_case_only_rename_of_a_file_that_is_not_open_goes_through(session: Session) -> None:
+    if not _case_insensitive(session.models_dir):
+        pytest.skip("大文字小文字を区別するファイルシステムでは別のファイルになる")
+    box(session)
+    session.save_document("keyboard.json")
+    session.new_document()
+
+    session.rename_document("Keyboard.json", source="keyboard.json")
+
+    names = [path.name for path in session.models_dir.iterdir()]
+    assert "Keyboard.json" in names and "keyboard.json" not in names
+
+
 def test_renaming_to_the_same_spelling_is_still_refused(session: Session) -> None:
     box(session)
     session.save_document("same.json")
