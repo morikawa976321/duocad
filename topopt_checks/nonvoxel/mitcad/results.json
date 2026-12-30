@@ -404,6 +404,33 @@
      "rounds": 1
     }
    },
+   "mitcad_m10i600": {
+    "volume_mm3": 10691,
+    "sf_0deg": 3.649400859533055,
+    "sf_15deg": 2.216465144518668,
+    "thin_balls": 40274,
+    "thin_min_mm": 0.012107126690414671,
+    "parallel_thin_mm2": {
+     "5": 64.1,
+     "4.5": 58.0,
+     "4": 57.7,
+     "3": 52.5,
+     "2": 33.6,
+     "1": 0.1
+    },
+    "reasons": [],
+    "mitcad": {
+     "member": "10.0",
+     "voxel": "None",
+     "grid": 1.8295127073212916,
+     "sf_target": "2.0",
+     "iters": "600",
+     "minutes": 166,
+     "sf_reported": 2.0072577227680553,
+     "end": "found",
+     "rounds": 1
+    }
+   },
    "mitcad_m20": {
     "volume_mm3": 11544,
     "sf_0deg": 2.946895528119031,
@@ -576,6 +603,33 @@
      "sf_reported": 2.061281773554194,
      "end": "found",
      "rounds": 1
+    }
+   },
+   "mitcad_m5s18": {
+    "volume_mm3": 12461,
+    "sf_0deg": 3.7326931107540458,
+    "sf_15deg": 2.578575624579743,
+    "thin_balls": 237927,
+    "thin_min_mm": 0.28091250545508645,
+    "parallel_thin_mm2": {
+     "5": 585.8,
+     "4.5": 579.4,
+     "4": 511.0,
+     "3": 319.3,
+     "2": 85.9,
+     "1": 31.7
+    },
+    "reasons": [],
+    "mitcad": {
+     "member": "5.0",
+     "voxel": "None",
+     "grid": 1.7013793103448545,
+     "sf_target": "1.8",
+     "iters": "None",
+     "minutes": 265,
+     "sf_reported": 2.2288537725850603,
+     "end": "rounds",
+     "rounds": 2
     }
    }
   }
