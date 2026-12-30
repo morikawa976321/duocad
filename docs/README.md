@@ -49,6 +49,7 @@
 | [topopt-methods-steps.html](topopt-methods-steps.html) | その3方式が1つの棚受けを作る手順の図解（途中の形を保存して並べた。回して見られる）。ブラウザで開く |
 | [topopt-core-peel.html](topopt-core-peel.html) | 削る方式の外し方を、材料のマスから「球の中心(芯)」に変えた試作の図解（しくみ・実際の骨組み・仕上げ後の途中経過）。ブラウザで開く |
 | [topopt-side-load.html](topopt-side-load.html) | 設定した荷重以外の力に弱すぎる形を、探索中に避けて完成後に見つける案の図解（条件あり・なしの形の比較、条件の力の選び方）。ブラウザで開く |
+| [topopt-side-load-options.html](topopt-side-load-options.html) | 上の案を広げ、力をいつ・どこに・どれだけ・どの向きにかけるかの選択肢と、7 つの組み合わせを作って比べた結果の図解（おすすめは、完成後に弱い所だけ太らせる）。ブラウザで開く |
 | [TOPOPT_RECORDING.md](TOPOPT_RECORDING.md) | 最適化の途中記録（毎回自動で作る診断記録の中身） |
 | [THREAD.md](THREAD.md) | ねじ verb の設計（3Dプリント前提、実装済み）: 範囲・3Dプリント前提の4つの決め・引数・形の作り方の実測（螺旋の歯の和が壊れる・面から直接組む）・門と検査。試作は `tools/thread_prototype.py` |
 | [THREAD_SIM.md](THREAD_SIM.md) | 3Dプリントねじの山形を計算機の中で評価する方法: 印刷・嵌合・強さの模擬と、試し刷り TP1〜TP5 との突き合わせ |
