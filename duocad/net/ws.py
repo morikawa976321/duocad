@@ -722,11 +722,13 @@ class Server:
                 )
                 await _send(connection, {"type": "file", **applied})
                 await self._push(connection, applied=None)
-            # **改名も現在ファイル名を変える**ので、保存と同じ「封筒 + 状態の配り直し」。
+            # **編集中の文書の改名は現在ファイル名を変える**ので、保存と同じ「封筒 + 状態の配り直し」。開いていない文書の改名は封筒だけ。
             elif command == "rename_document":
-                applied = self._apply(self.session.rename_document, message["name"])
+                arguments = catalog.BY_NAME[command].ws_arguments(message)
+                applied = self._apply(self.session.rename_document, **arguments)
                 await _send(connection, {"type": "file", **applied})
-                await self._push(connection, applied=None)
+                if applied["name"] == self.session.current_name:
+                    await self._push(connection, applied=None)
             # 開くは文書ごと差し替えるので全接続へ配る。`Session.open_document` の発火は `_on_core_change` も拾うが、
             # `_apply` の間は `_dispatching` が立つので二重には配らない。
             # 今の文書と同じ名前を2接続以上で開こうとしたら拒否する(単一ブラウザ前提の番人: ディスクから読み直して差し替えるため、

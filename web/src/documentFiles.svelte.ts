@@ -49,10 +49,10 @@ export interface DocumentFiles {
    */
   save(): void
   /**
-   * 改名(issue #5)。既存名は送っても通らずサーバが拒否する(`Session.rename_document`)。
+   * `source` の改名(issue #5)。null はいま編集している無題の文書。既存名は送っても通らずサーバが拒否する(`Session.rename_document`)。
    * `list` による実在チェックは足さない: パス解釈の正を2箇所に持たない(`FilesPanel.nameProblem`)。
    */
-  rename(name: string): void
+  rename(source: string | null, name: string): void
   /** 拒否はサーバが言う(issue #17)。 */
   copy(source: string, dest: string): void
   remove(name: string): void
@@ -168,13 +168,33 @@ export function createDocumentFiles(deps: DocumentFilesDeps): DocumentFiles {
     }
   }
 
+  /** 改名を手元の一覧と絵へ写す(一覧の取り直しを待つと、その間だけ元の名前へ戻って見える)。 */
+  function moveName(previous: string, name: string): void {
+    const moved = thumbnails[previous]
+    delete thumbnails[previous]
+    if (moved) thumbnails[name] = moved
+    else delete thumbnails[name]
+    list = list
+      .filter((file) => file.name !== name)
+      .map((file) => (file.name === previous ? { ...file, name } : file))
+  }
+
+  /** 開いている文書の名前が変わった・付いた。`currentName` と一覧を同じ配信で動かし、開いている文書の行が一覧から消える間を作らない。 */
+  function followCurrentName(name: string): void {
+    if (currentName !== null) {
+      moveName(currentName, name)
+    } else if (!list.some((file) => file.name === name)) {
+      const now = Date.now() / 1000
+      list = [{ name, mtime: now, created: now, thumb: null }, ...list]
+    }
+    scheduleRefresh()
+  }
+
   function followFileChange(payload: FilePayload): void {
     if (payload.name === undefined) return
     if (payload.action === 'rename' && payload.previous) {
-      const moved = thumbnails[payload.previous]
-      delete thumbnails[payload.previous]
-      if (moved) thumbnails[payload.name] = moved
-      else delete thumbnails[payload.name]
+      // 開いている文書の改名は、続いて届く状態の配信で写す(`followCurrentName`)。
+      if (payload.previous !== currentName) moveName(payload.previous, payload.name)
     } else if (payload.action === 'copy' && payload.source) {
       const copied = thumbnails[payload.source]
       if (copied) thumbnails[payload.name] = copied
@@ -249,6 +269,8 @@ export function createDocumentFiles(deps: DocumentFilesDeps): DocumentFiles {
       if (['save', 'rename', 'copy', 'delete'].includes(payload.action)) refresh()
     },
     onState(next) {
+      const renamed = seenAppliedCount !== null && next.generation === generation && next.current_name !== currentName
+      if (renamed && next.current_name !== null) followCurrentName(next.current_name)
       currentName = next.current_name
       generation = next.generation
       saved = next.saved
@@ -275,8 +297,8 @@ export function createDocumentFiles(deps: DocumentFilesDeps): DocumentFiles {
       if (currentName === null && saved) return
       run('save_document', {})
     },
-    rename(name) {
-      run('rename_document', { name })
+    rename(source, name) {
+      run('rename_document', source === null ? { name } : { source, name })
     },
     copy(source, dest) {
       run('copy_document', { source, dest })

@@ -13,6 +13,7 @@ import concurrent.futures
 import contextlib
 import functools
 import inspect
+import os
 import sys
 import threading
 import time
@@ -1381,14 +1382,18 @@ class Session:
             return self.autosaver.failed(error)
         return True
 
-    def rename_document(self, name: Any) -> dict:
-        """いま編集しているファイルの名前を変える(ディスク上で移す)。verbではない。
-        人が名前を付ける口(ファイルパネルの名前欄。issue #5)。`name` が既に在れば拒否(上書きの口は持たない。`copy_document` と同じ)。
+    def rename_document(self, name: Any, source: Any = None) -> dict:
+        """`source`(省くと、いま編集している文書)の名前を変える(ディスク上で移す)。verbではない。
+        人が名前を付ける口(ファイル一覧のカードのタイトル。issue #5)。`name` が既に在れば拒否(上書きの口は持たない。`copy_document` と同じ)。
         無題で何も変えていない文書(ファイルがまだ無い)は、その名前で空の文書を書く。
         """
         # `resolve()` は既にあるファイルの綴りに直すので、打った綴りで組み直す(大文字小文字だけの改名を残すため)。
         target = self.store.resolve_writable_name(name)
         target = target.with_name(str(name))
+        if source is not None:
+            origin = self.store.resolve_document_name(source)
+            if origin.name != self._current_name:
+                return self._rename_other(origin, target)
         # 閉じている間に通すと、空の文書がその名前で書かれる(トップ画面のまま新規ファイルが増える)。
         self._require_open()
         if self._document_locked():
@@ -1396,8 +1401,7 @@ class Session:
             raise ValueError(
                 f"形状最適化の実行中は名前を変えられない({self.optimizing_name or '無題の文書'} の実行が終わるか中断してから)"
             )
-        if target.exists() and not self.store.is_respelling(self._current_name, target):
-            raise ValueError(f"{target.name} は既にある(別の名前にする)")
+        self._refuse_taken_name(self._current_name, target)
         if self._current_name is None:
             return dict(self.save_document(target.name), action="rename", previous=None)
         self.autosaver.drain()
@@ -1415,12 +1419,37 @@ class Session:
                     self.store.write_document_file(target, self.document.log.to_file_chunks(created=self._created))
                 except Exception as error:  # noqa: BLE001
                     self.autosaver.failed(error)
-        return {
-            "action": "rename",
-            "path": str(target),
-            "name": target.name,
-            "previous": previous,
-        }
+        return self._renamed(previous, target)
+
+    def _rename_other(self, origin: Path, target: Path) -> dict:
+        """開いていない文書の改名。ファイルと付随物を移すだけで、いま編集している文書には触れない(トップ画面からも通る)。"""
+        if self.optimizing and origin.name == self.optimizing_name:
+            # 移すと、終わった結果が元の名前で新しいファイルとして書かれる。
+            raise ValueError(f"{origin.name} は形状最適化の実行中(終わるか、開いて中断してから名前を変える)")
+        self._refuse_taken_name(origin.name, target)
+        self.autosaver.drain()  # 書きかけの書き込みが、移した後のファイルを元の名前で書き戻さないように
+        with self.autosaver.locked():
+            self.store.rename_document_file(origin, target)
+        return self._renamed(origin.name, target)
+
+    def _refuse_taken_name(self, previous: Optional[str], target: Path) -> None:
+        """`previous` の改名先が、別の文書のものなら断る。ファイルが無くても、これから書かれる名前は使えない
+        (外で消された編集中の文書・実行中の最適化の結果・書けずに控えた結果。移したファイルを後から上書きする)。
+        """
+        if target.exists() and not self.store.is_respelling(previous, target):
+            raise ValueError(f"{target.name} は既にある(別の名前にする)")
+        reserved = [self._current_name, *self.optimization_results.undelivered_names()]
+        if self.optimizing:
+            reserved.append(self.optimizing_name)
+        wanted = os.path.normcase(target.name)
+        if any(name is not None and name != previous and os.path.normcase(name) == wanted for name in reserved):
+            raise ValueError(f"{target.name} は別の文書がこれから書く名前(別の名前にする)")
+
+    def _renamed(self, previous: str, target: Path) -> dict:
+        """改名を、名前で引く控え(最適化の記録・書けなかった結果・まだ見せていない通知)へ写し、応答を組む。"""
+        self.optimization.renamed(previous, target.name)
+        self.optimization_results.renamed(previous, target.name)
+        return {"action": "rename", "path": str(target), "name": target.name, "previous": previous}
 
     def open_document(self, name: Any) -> dict:
         """保存した操作ログを読み、再生して文書を差し替える(§3.1「これが正」)。`name` はファイル名だけ(`save_document` と同じ)。

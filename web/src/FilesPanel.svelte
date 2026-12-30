@@ -6,14 +6,14 @@
    * 「対象を選ぶ」そのもので、引数収集の状態機械を通す理由が無い)。
    * ブラウザのネイティブファイルダイアログ(File System Access API)は使わない: ファイルを書くのはサーバ側のPythonで、ブラウザがハンドルを持っても噛み合わない。
    *
-   * 保存は1操作ごとに自動(issue #5、本人判断 2026-09-16)。保存ボタンは無く、名前欄はいま編集しているファイルの改名(`rename_document`。
-   * 無題は最初の変更で `untitled-<n>.json` が付く)。別名で複製したければ行の「複製」。上書きの口はどこにも無い:
-   * 既存名への改名はサーバが拒否する(操作ログが唯一の正なので、潰したファイルは復旧できない)。
+   * 保存は1操作ごとに自動(issue #5、本人判断 2026-09-16)。保存ボタンは無く、名前は行のタイトルをその場で打ち替えて変える
+   * (`rename_document`。開いていない文書も変えられる。無題は最初の変更で `untitled-<n>.json` が付く)。別名で複製したければ行の「複製」。
+   * 上書きの口はどこにも無い: 既存名への改名はサーバが拒否する(操作ログが唯一の正なので、潰したファイルは復旧できない)。
    * 開くにも「新規」(`onNew`)にも確認を挟まない(名前つきの文書は自動保存済みで失うものが無く、一覧のクリック1つで移れるのに新規だけ確認すると挙動が割れる)。
    *
    * 一覧の1行は正方形のサムネイル・ファイル名・作成日時・更新日時(本人指示 2026-10-04)。サムネイルから日時までが1つの「開く」ボタンで、
-   * 右端の ⋮ で複製・削除のメニューを出す(`RowMenu.svelte`。ブラウザの行と共通)。サムネイルは行が見えたときに `onNeedThumbnail` で取りに行かせる(撮るのは `documentFiles.svelte.ts`)。
-   * 作成日時を持たない既存ファイルは「—」(docs/UI.md)。
+   * 右上の ⋮ で名前を変える・複製・削除のメニューを出す(`RowMenu.svelte`。ブラウザの行と共通)。サムネイルは行が見えたときに `onNeedThumbnail` で取りに行かせる(撮るのは `documentFiles.svelte.ts`)。
+   * 作成日時を持たない既存ファイルは「—」(docs/UI.md)。まだファイルの無い無題の文書は、先頭に仮の行で出す(名前を付ける場所になる)。
    *
    * 複製・削除(issue #17)はディスク上のファイルの整理で、いま編集している文書は変わらない。複製先は行の直下の欄に `<元の名前>-copy` を
    * 先埋めして Enter で確定(既にあればサーバが拒否)。削除は `models/.trash/` への移動(`Session.delete_document`)で、
@@ -27,10 +27,13 @@
    * 書き出しのパス欄は送信後も消さず、既定は今の文書のファイル名。文書が替わったら(`generation` が進んだら)その文書の名前に入れ直す
    * (前の文書の名前が残ると、別の文書の書き出しが前のファイルを上書きする)。
    * 改名欄と複製欄は今の名前(複製は `<元の名前>-copy`)を先埋めして選んだ状態で出し、Esc で取り消す。送っても欄は消さず、
-   * 断られたら打った名前が残る(改名は `currentName` が変わったら、複製は成功の応答 `lastCopied` が来たら閉じる/埋め直す)。
+   * 断られたら打った名前が残る(改名は送った名前が一覧に載ったら、複製は成功の応答 `lastCopied` が来たら閉じる)。
+   * 改名欄は外を押しても確定する(ブラウザの行と同じ)。使えない名前のまま外を押したら元の名前へ戻す。
    */
   import { tick, untrack } from 'svelte'
   import { pathLike, unquotePath } from './commands/command'
+  import { documentTitle } from './documentTitle'
+  import FileNameField from './FileNameField.svelte'
   import { formatStamp } from './formatStamp'
   import Icon from './Icon.svelte'
   import IconButton from './IconButton.svelte'
@@ -60,8 +63,8 @@
     currentName: string | null
     /** 文書を開いているか。閉じている(トップ画面)間は、今の文書に向けた口(改名・書き出し)を出さない。 */
     documentOpen: boolean
-    /** いま編集しているファイルを改名する(無題なら「名前を付ける」)。既存名を渡してもサーバが拒否する。 */
-    onRename: (name: string) => void
+    /** `source` は改名するファイル。null はいま編集している無題の文書(ファイルがまだ無い)。既存名を渡してもサーバが拒否する。 */
+    onRename: (source: string | null, name: string) => void
     onOpen: (name: string) => void
     onNew: () => void
     onCopy: (source: string, dest: string) => void
@@ -80,19 +83,14 @@
   } = $props()
 
   function currentStem(): string {
-    return currentName === null ? '' : withoutSuffix(currentName, '.json')
+    return currentName === null ? '' : documentTitle(currentName)
   }
-
-  let draftName = $state('')
-  $effect.pre(() => {
-    draftName = currentStem()
-  })
 
   /** `duocad/document_name.py` の `MAX_NAME_UNITS`(ファイル名の上限255から、書き込みが足す `.png.writing` の12を引いた値)の写し。 */
   const MAX_NAME_UNITS = 243
 
   /**
-   * 打った名前(拡張子 `.json` は欄の外で付く)が使える形か。最終判定はサーバ(`Session._resolve_document_name` の `is_relative_to` 検査と
+   * 打った名前(拡張子 `.json` は送るときに付く)が使える形か。最終判定はサーバ(`Session._resolve_document_name` の `is_relative_to` 検査と
    * `duocad/document_name.py` の文字・長さの検査)で、ここは明らかに拒まれる形を早く言う入力補助。実在・既存名は見ない: `documents` は `list_documents` を最後に呼んだ時点の写しでしかなく、
    * 正はサーバの `rename_document`(拒否は `onError` -> `fail()` のトースト1枚。新しい通知経路を作らない)。
    */
@@ -113,29 +111,99 @@
     return null
   }
 
-  const draftProblem = $derived(nameProblem(draftName))
-  // 先埋めとの文字列の一致も見る: `part.json.json` の先埋め `part.json` は `withSuffix` すると別名になる。
-  const draftUnchanged = $derived(
-    currentName !== null && (draftName === currentStem() || withSuffix(draftName, '.json') === currentName),
-  )
+  /** 一覧の1行。`name` が空なのは、まだファイルの無い無題の文書(仮の行)。 */
+  type FileRow = { key: string; open: boolean; file: DocumentInfo }
 
-  function submitDraft(): void {
-    if (draftProblem !== null || draftUnchanged) return
-    onRename(withSuffix(draftName, '.json'))
+  /**
+   * 開いている文書の行の鍵。ファイル名を鍵にすると、改名欄に打っている間に自動保存が無題へ名前を付けたとき、
+   * 行が作り直されて打ちかけの名前とフォーカスが消える。
+   */
+  const OPEN_KEY = 'open'
+  const UNSAVED: FileRow = { key: OPEN_KEY, open: true, file: { name: '', mtime: 0, created: null, thumb: null } }
+
+  const rows = $derived.by((): FileRow[] => {
+    const saved = [...documents]
+      .sort((a, b) => b.mtime - a.mtime)
+      .map((file) => {
+        const open = file.name === currentName
+        return { key: open ? OPEN_KEY : file.name, open, file }
+      })
+    return documentOpen && currentName === null ? [UNSAVED, ...saved] : saved
+  })
+
+  /** ⋮ のメニューを開いている行の鍵。 */
+  let menuKey = $state<string | null>(null)
+  const menuRow = $derived(rows.find((row) => row.key === menuKey) ?? null)
+  /** タイトルを打ち替えている行の鍵。複製・削除の確認中の行と同時には立たない。 */
+  let renamingKey = $state<string | null>(null)
+  let renameDraft = $state('')
+  /** 送って応答を待っている新しい名前。 */
+  let renameSent = $state<string | null>(null)
+  const renamingRow = $derived(rows.find((row) => row.key === renamingKey) ?? null)
+
+  const renameUnchanged = $derived.by(() => {
+    const name = renamingRow?.file.name ?? ''
+    if (name === '') return renameDraft.trim() === ''
+    // 先埋めとの文字列の一致も見る: `part.json.json` の先埋め `part.json` は `withSuffix` すると別名になる。
+    return renameDraft === documentTitle(name) || withSuffix(renameDraft, '.json') === name
+  })
+
+  /** 既にある名前は手元の一覧でも見て、送る前に欄の下で言う。一覧に出ないファイル(壊れたもの)と重なったときはサーバが断る。 */
+  const renameProblem = $derived.by(() => {
+    if (renamingRow === null || renameUnchanged) return null
+    const problem = nameProblem(renameDraft)
+    if (problem !== null) return problem
+    const dest = withSuffix(renameDraft, '.json')
+    return documents.some((file) => file.name === dest) ? `${documentTitle(dest)} は既にある(別の名前にする)` : null
+  })
+
+  function startRename(row: FileRow): void {
+    cancelRowActions()
+    renamingKey = row.key
+    renameDraft = documentTitle(row.file.name)
   }
 
-  function onDraftKey(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && !isImeKey(event)) {
-      event.preventDefault()
-      const field = event.currentTarget as HTMLInputElement
-      draftName = currentStem()
-      void tick().then(() => field.select())
+  function cancelRename(): void {
+    renamingKey = null
+    renameDraft = ''
+    renameSent = null
+  }
+
+  function submitRename(): void {
+    if (renamingRow === null || renameProblem !== null) return
+    if (renameUnchanged) {
+      cancelRename()
       return
     }
-    onRowEnter(event, submitDraft)
+    renameSent = withSuffix(renameDraft, '.json')
+    onRename(renamingRow.file.name === '' ? null : renamingRow.file.name, renameSent)
   }
 
-  const sorted = $derived([...documents].sort((a, b) => b.mtime - a.mtime))
+  /** `key` で自分の行かを確かめる: 閉じた欄の blur は DOM から外れるときに遅れて届き、その間に別の行の改名が始まっていることがある。 */
+  function leaveRename(key: string): void {
+    if (renamingKey !== key) return
+    if (renameProblem !== null || renameSent === withSuffix(renameDraft, '.json')) cancelRename()
+    else submitRename()
+  }
+
+  $effect(() => {
+    if (renamingKey === null) return
+    if (renamingRow === null || documents.some((file) => file.name === renameSent)) cancelRename()
+  })
+
+  // 文書が替わったら、打ちかけの名前とメニューを捨てる(開いている文書の行は鍵が同じなので、残すと次の文書へ移る)。
+  $effect.pre(() => {
+    void generation
+    untrack(() => {
+      cancelRename()
+      menuKey = null
+    })
+  })
+
+  /** 「新規」の直後に、仮の行のタイトルを打てる状態にする(`App.svelte` が呼ぶ)。 */
+  export function nameNewDocument(): void {
+    if (documentOpen && currentName === null) startRename(UNSAVED)
+  }
 
   /**
    * 行が一覧の見える範囲(+少し先)に入ったらサムネイルを求め、見えている間に版が上がったら求め直す(`update`)。
@@ -163,11 +231,11 @@
     }
   }
 
-  /** ⋮ のメニューを開いている行のファイル名。 */
-  let menuName = $state<string | null>(null)
-
-  function menuItems(name: string): RowMenuItem[] {
+  function menuItems(row: FileRow): RowMenuItem[] {
+    const { name } = row.file
+    if (name === '') return [{ label: '名前を付ける', title: 'この文書に名前を付ける', run: () => startRename(row) }]
     return [
+      { label: '名前を変える', title: 'このファイルの名前を変える', run: () => startRename(row) },
       { label: '複製', title: 'このファイルを別名で複製', run: () => startCopy(name) },
       { label: '削除', title: 'このファイルをゴミ箱へ移す(次に確認が出る)', run: () => startDelete(name) },
     ]
@@ -190,7 +258,7 @@
 
   /** 複製先の先埋め: `<元の名前>-copy`(既にあれば `-copy2` …)。手元の一覧で見るだけで、存在の正はサーバ。 */
   function suggestCopyName(source: string): string {
-    const stem = withoutSuffix(source, '.json')
+    const stem = documentTitle(source)
     const taken = new Set(documents.map((file) => file.name))
     let candidate = `${stem}-copy`
     for (let n = 2; taken.has(`${candidate}.json`); n += 1) candidate = `${stem}-copy${n}`
@@ -198,8 +266,7 @@
   }
 
   function startCopy(source: string): void {
-    deletingName = null
-    copySent = null
+    cancelRowActions()
     copyingFrom = source
     copyName = suggestCopyName(source)
     // 欄はこの後のDOM更新で現れる(Svelteの更新は非同期)。
@@ -220,6 +287,7 @@
   }
 
   function cancelRowActions(): void {
+    cancelRename()
     copyingFrom = null
     copyName = ''
     copySent = null
@@ -227,9 +295,7 @@
   }
 
   function startDelete(name: string): void {
-    copyingFrom = null
-    copyName = ''
-    copySent = null
+    cancelRowActions()
     deletingName = name
     // 既定は「やめる」: 押し間違えの Enter で消えない。
     void tick().then(() => document.querySelector<HTMLButtonElement>('.confirm-row .files-row-cancel')?.focus())
@@ -313,6 +379,17 @@
   }
 </script>
 
+{#snippet thumbnail(name: string)}
+  {@const url = thumbnailUrl(name)}
+  <span class="files-thumb">
+    {#if url !== null}
+      <img src={url} alt="" draggable="false" />
+    {:else}
+      <Icon name="cube" size="24px" />
+    {/if}
+  </span>
+{/snippet}
+
 <section class="files-panel">
   <div class="row">
     <button
@@ -324,69 +401,68 @@
     </button>
   </div>
 
-  {#if documentOpen}
-    <div class="new-row">
-      <SuffixField
-        id="file-name-input"
-        suffix=".json"
-        placeholder={currentName === null ? 'model' : withoutSuffix(currentName, '.json')}
-        bind:value={draftName}
-        selectOnFocus
-        onkeydown={onDraftKey}
-      />
-      <button id="file-rename" onclick={submitDraft} disabled={draftProblem !== null || draftUnchanged}>
-        {currentName === null ? '名前を付ける' : '名前を変える'}
-      </button>
-    </div>
-    {#if draftName !== '' && draftProblem !== null}
-      <span class="hint bad">{draftProblem}</span>
-    {/if}
-  {/if}
-
-  <div class="list" id="files-list" onscroll={() => (menuName = null)}>
-    {#if sorted.length === 0}
+  <div class="list" id="files-list" onscroll={() => (menuKey = null)}>
+    {#if rows.length === 0}
       <span class="value empty dim">models/ にファイルが無い</span>
     {/if}
-    {#each sorted as file (file.name)}
+    {#each rows as row (row.key)}
       <!-- `active` は実機検査が行の印として読む。見た目は `row-active`(styles.css)。 -->
-      {@const url = thumbnailUrl(file.name)}
+      {@const file = row.file}
+      {@const unsaved = file.name === ''}
       <div
         class="files-row"
-        class:active={file.name === currentName}
-        class:row-active={file.name === currentName}
-        class:menu-target={menuName === file.name}
-        data-row-id={file.name}
+        class:active={row.open}
+        class:row-active={row.open}
+        class:menu-target={menuKey === row.key || renamingKey === row.key}
+        data-row-id={row.key}
         use:whenVisible={{ name: file.name, thumb: file.thumb }}
       >
-        <!-- 開いている行は押せない(本人判断 2026-11-05、issue #275)。押すと開き直しになり、選択と起動中のコマンドが飛ぶ。 -->
-        <button
-          class="files-open"
-          disabled={file.name === currentName}
-          onclick={() => onOpen(file.name)}
-          title={file.name === currentName ? `${file.name} を編集中` : `${file.name} を開く`}
-        >
-          <span class="files-thumb">
-            {#if url !== null}
-              <img src={url} alt="" draggable="false" />
-            {:else}
-              <Icon name="cube" size="24px" />
-            {/if}
-          </span>
-          <span class="files-text">
-            <span class="files-name">{file.name}</span>
-            <span class="files-date">作成日時 {formatStamp(file.created)}</span>
-            <span class="files-date">更新日時 {formatStamp(file.mtime)}</span>
-          </span>
-        </button>
-        <IconButton
-          class="row-menu-toggle"
-          icon="menu"
-          label="複製・削除"
-          active={menuName === file.name}
-          onclick={() => (menuName = menuName === file.name ? null : file.name)}
-          aria-haspopup="menu"
-          aria-expanded={menuName === file.name}
-        />
+        {#if renamingKey === row.key}
+          <div class="files-open">
+            {@render thumbnail(file.name)}
+            <span class="files-text renaming">
+              <FileNameField
+                bind:value={renameDraft}
+                placeholder={unsaved ? '無題' : ''}
+                onsubmit={submitRename}
+                oncancel={cancelRename}
+                onleave={() => leaveRename(row.key)}
+              />
+              <span class="files-rename-note hint" class:dim={renameProblem === null} class:bad={renameProblem !== null}>
+                {renameProblem ?? `Enter で確定・Esc で${unsaved ? '無題のまま' : '取り消し'}`}
+              </span>
+            </span>
+          </div>
+        {:else}
+          <!-- 開いている行は押せない(本人判断 2026-11-05、issue #275)。押すと開き直しになり、選択と起動中のコマンドが飛ぶ。 -->
+          <button
+            class="files-open"
+            disabled={row.open}
+            onclick={() => onOpen(file.name)}
+            title={unsaved ? '無題の文書を編集中' : `${documentTitle(file.name)} を${row.open ? '編集中' : '開く'}`}
+          >
+            {@render thumbnail(file.name)}
+            <span class="files-text">
+              {#if unsaved}
+                <span class="files-name">無題</span>
+                <span class="files-date">最初の変更で名前が自動で付く</span>
+              {:else}
+                <span class="files-name">{documentTitle(file.name)}</span>
+                <span class="files-date">作成日時 {formatStamp(file.created)}</span>
+                <span class="files-date">更新日時 {formatStamp(file.mtime)}</span>
+              {/if}
+            </span>
+          </button>
+          <IconButton
+            class="row-menu-toggle"
+            icon="menu"
+            label={unsaved ? '名前を付ける' : '名前を変える・複製・削除'}
+            active={menuKey === row.key}
+            onclick={() => (menuKey = menuKey === row.key ? null : row.key)}
+            aria-haspopup="menu"
+            aria-expanded={menuKey === row.key}
+          />
+        {/if}
       </div>
       {#if deletingName === file.name}
         <div class="new-row confirm-row">
@@ -410,6 +486,7 @@
           <SuffixField
             id="file-copy-name"
             suffix=".json"
+            showSuffix={false}
             bind:value={copyName}
             selectOnFocus
             onkeydown={(event) => {
@@ -482,13 +559,13 @@
 </section>
 
 <!-- `.files-panel` は溢れを切るので、その外(`.data-panel` の直下)に置く。 -->
-{#if menuName !== null}
+{#if menuRow !== null}
   <RowMenu
-    rowId={menuName}
-    name={menuName}
-    items={menuItems(menuName)}
-    track={[sorted, documentOpen, copyingFrom, deletingName, draftProblem]}
-    onclose={() => (menuName = null)}
+    rowId={menuRow.key}
+    name={menuRow.file.name === '' ? '無題' : documentTitle(menuRow.file.name)}
+    items={menuItems(menuRow)}
+    track={[rows, copyingFrom, deletingName, renamingKey, renameProblem]}
+    onclose={() => (menuKey = null)}
   />
 {/if}
 
@@ -556,6 +633,7 @@
     align-items: center;
     gap: 8px;
     padding: 3px 4px;
+    border: 1px solid transparent;
     text-align: left;
     background: none;
   }
@@ -597,6 +675,15 @@
     gap: 2px;
   }
 
+  /* タイトル1行と日時2行ぶんの高さを保つ(名前を変える間も、タイトルとカードの高さが動かない)。 */
+  .files-text.renaming {
+    min-height: calc(1.5 * var(--fs) + 3 * var(--fs-meta) + 4px);
+  }
+
+  .files-rename-note {
+    margin-top: 2px;
+  }
+
   .files-name,
   .files-date {
     overflow: hidden;
@@ -611,7 +698,7 @@
   }
 
   .files-row > :global(.row-menu-toggle) {
-    align-self: center;
+    align-self: flex-start;
   }
 
   .files-row-cancel,

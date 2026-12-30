@@ -159,7 +159,7 @@ export const COMMAND_PARAMS: Record<CommandName, readonly string[]> = {
   new_document: [],
   close_document: [],
   save_document: ['name'],
-  rename_document: ['name'],
+  rename_document: ['name', 'source'],
   open_document: ['name'],
   list_documents: [],
   copy_document: ['source', 'dest'],
@@ -259,7 +259,7 @@ export interface CommandArguments {
   new_document: Record<string, never>
   close_document: Record<string, never>
   save_document: { name?: string }
-  rename_document: { name: string }
+  rename_document: { name: string; source?: string }
   open_document: { name: string }
   list_documents: Record<string, never>
   copy_document: { source: string; dest: string }

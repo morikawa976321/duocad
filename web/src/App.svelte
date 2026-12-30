@@ -123,6 +123,7 @@
   } from './debugFlags'
   import SettingsDialog from './SettingsDialog.svelte'
   import { createDisplaySettings } from './displaySettings.svelte'
+  import { documentTitle } from './documentTitle'
   import { createDocumentFiles } from './documentFiles.svelte'
   import { createFaceChains, suggestedAdditions } from './faceChains'
   import { createInterference } from './interference.svelte'
@@ -367,6 +368,7 @@
   let verticesAsked = new Set<string>()
 
   // ---------------------------------------------------------------- E: ファイルと履歴
+  let filesPanel = $state<FilesPanel>()
   /** ファイル操作と `duocad/models/` の一覧。応答待ち(`pendingOp`)はこちらの持ち物なので貸す。 */
   const files = createDocumentFiles({
     sendCommand: (...request) => session.sendCommand(...request),
@@ -1080,11 +1082,8 @@
       if (own && applied.action === 'new') {
         const generation = next.generation
         void tick().then(() => {
-          if (model?.generation !== generation) return
-          const field = document.querySelector<HTMLInputElement>('#file-name-input')
-          if (document.activeElement !== field && isTextEntry(document.activeElement)) return
-          field?.focus()
-          field?.select()
+          if (model?.generation !== generation || isTextEntry(document.activeElement)) return
+          filesPanel?.nameNewDocument()
         })
       }
       return
@@ -2957,7 +2956,7 @@
     </button>
     <!-- 現在開いているファイル名。名前の無い文書は「(無題)」。書けているかは隣の `#save-state` が言う。 -->
     {#if documentOpen}
-      <span id="current-file" class="dim">{files.currentName ?? '(無題)'}</span>
+      <span id="current-file" class="dim">{files.currentName === null ? '(無題)' : documentTitle(files.currentName)}</span>
     {/if}
     <!-- 自動保存が書けなかったときだけ出る札(`state.saved`。issue #5)。「保存済み」は黙っていてよく、人の手が要る「未保存」だけを出す(Ctrl+S で書き直せる)。 -->
     {#if documentOpen && !saved}
@@ -3125,6 +3124,7 @@
     {#if dataPanelOpen}
       <aside class="data-panel">
         <FilesPanel
+          bind:this={filesPanel}
           documents={files.list}
           currentName={files.currentName}
           {documentOpen}

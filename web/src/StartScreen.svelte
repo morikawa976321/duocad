@@ -5,6 +5,7 @@
    * できるのは開くことだけ。複製・削除・改名は `FilesPanel.svelte`。一覧はサーバの `list_documents` の写し。
    */
   import { tick } from 'svelte'
+  import { documentTitle } from './documentTitle'
   import { formatStamp } from './formatStamp'
   import Icon from './Icon.svelte'
   import type { DocumentInfo } from './session'
@@ -63,7 +64,7 @@
             <button
               class="start-card"
               onclick={() => onOpen(file.name)}
-              title={`${file.name} を開く`}
+              title={`${documentTitle(file.name)} を開く`}
             >
               <span class="start-thumb">
                 {#if url !== null}
@@ -72,7 +73,7 @@
                   <Icon name="cube" size="40%" />
                 {/if}
               </span>
-              <span class="start-name">{file.name}</span>
+              <span class="start-name">{documentTitle(file.name)}</span>
               <span class="start-date dim">{formatStamp(file.mtime)}</span>
             </button>
           {/each}

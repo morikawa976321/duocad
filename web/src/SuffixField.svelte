@@ -17,7 +17,7 @@
   import { isImeKey } from './keys'
 
   /**
-   * 拡張子を欄の外に固定で出す入力欄(本人指示 2026-10-07)。送るときに `withSuffix` で付けるのは呼ぶ側。
+   * 拡張子を欄の外に固定で出す入力欄(本人指示 2026-10-07。文書の名前の欄だけは出さない)。送るときに `withSuffix` で付けるのは呼ぶ側。
    * 貼り付け時と欄を離れたときだけ、打った側の同じ拡張子を落とす。打っている途中では落とさない
    * (`a.jso` に `n` を足した瞬間に `a` へ戻ると、打った文字が消えたように見える)。
    * 離れたときに落とすのは人が打った値だけ: 呼ぶ側が入れた値(`part.json.json` の先埋め `part.json`)は触らない。
@@ -26,12 +26,14 @@
     id,
     suffix,
     value = $bindable(''),
+    showSuffix = true,
     placeholder = '',
     selectOnFocus = false,
     onkeydown,
   }: {
     id: string
     suffix: string
+    showSuffix?: boolean
     value?: string
     placeholder?: string
     /** 欄に入ったら中身を全部選ぶ(先埋めした名前を打ち直すだけで置き換えられるように)。 */
@@ -49,7 +51,7 @@
   }
 </script>
 
-<label class="suffix-field">
+<label class="suffix-field" class:bare={!showSuffix}>
   <input
     {id}
     type="text"
@@ -58,7 +60,7 @@
     {placeholder}
     bind:value
     onkeydown={(event) => {
-      // Esc は呼ぶ側が自分の値へ戻す合図(改名・複製の取り消し)。戻した値が打った値と同じ文字列でも落とさない。
+      // Esc は呼ぶ側が自分の値へ戻す合図(複製の取り消し)。戻した値が打った値と同じ文字列でも落とさない。
       if (event.key === 'Escape' && !isImeKey(event)) typed = null
       onkeydown?.(event)
     }}
@@ -81,7 +83,9 @@
       typed = null
     }}
   />
-  <span class="suffix" aria-hidden="true">{suffix}</span>
+  {#if showSuffix}
+    <span class="suffix" aria-hidden="true">{suffix}</span>
+  {/if}
 </label>
 
 <style>
@@ -108,6 +112,11 @@
     padding-right: 0;
     background: none;
     border: none;
+  }
+
+  .suffix-field.bare input {
+    text-align: left;
+    padding-right: 10px;
   }
 
   .suffix-field input:focus {
