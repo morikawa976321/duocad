@@ -12,6 +12,7 @@
 | [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) | コア・全体の設計判断と実測（層の分け方・外してはいけない3つ・技術選定の根拠・verb 粒度・図形の表現・保存・性能・テスト方針・方向） |
 | [KERNEL_COMMON.md](KERNEL_COMMON.md) | 共通幾何機構の責務・依存方向、層をまたぐ契約、統合しない実装の理由、OCCT の罠、前後一致の実測 |
 | [KERNEL_ALTERNATIVES.md](KERNEL_ALTERNATIVES.md) | 幾何カーネルの代替の調査（truck・USD BRep の評価と実測、全体の地図、Rust 等への置き換えの見積もり、当面 OCCT を続ける決定と再検討の見方） |
+| [SIMILAR_CADS.md](SIMILAR_CADS.md) | 人と AI が同じ文書を操作する他の 3D CAD の軽い調査（一覧、選択の共有がどこまで同じか） |
 | [AI_INTEGRATION.md](AI_INTEGRATION.md) | アプリ内 AI・MCP・ローカル LLM（方向と未決・実測・AI を固定の規則で止めない方針・落とし穴） |
 | [LOCAL_LLM_QWEN38.md](LOCAL_LLM_QWEN38.md) | Qwen3.8-27B を dGPU 無しのラップトップで動かしたアプリ内 AI の実測（思考の設定・依頼文・失敗の型・ばらつき対策・スロット保存が効かない理由・測定の運用） |
 | [UI.md](UI.md) | 画面と操作の判断（方針・パネル配置・コマンド層・スケッチ入力・見た目） |
@@ -44,6 +45,11 @@
 | [TOPOPT_SDF_REMODEL.md](TOPOPT_SDF_REMODEL.md) | 凍結中の形状最適化に対する代替方式（芯骨格付き連続SDF＋双方向H8I9多方向荷重リモデリング）の設計提案と、ほかの方式を含む4回の試作の比較。**今の結論は11節**（試作は `topopt_checks/sdf_remodel/` と `topopt_checks/nonvoxel/`） |
 | [topopt-methods-guide.html](topopt-methods-guide.html) | 上の調査で試した23方式の初心者向けの図解（しくみ・たとえ・結果・理由、模式図と実際の形）。ブラウザで開く |
 | [topopt-report.html](topopt-report.html) | 上の調査の結果を図で見る資料（題材・方式ごとの形を回して見られる。約 30 MB）。ブラウザで開く |
+| [topopt-loop-report.html](topopt-loop-report.html) | 上の調査から選んだ3方式の試作と改善のまとめ（やったこと・結果・決めたこと）。ブラウザで開く |
+| [topopt-methods-steps.html](topopt-methods-steps.html) | その3方式が1つの棚受けを作る手順の図解（途中の形を保存して並べた。回して見られる）。ブラウザで開く |
+| [topopt-core-peel.html](topopt-core-peel.html) | 削る方式の外し方を、材料のマスから「球の中心(芯)」に変えた試作の図解（しくみ・実際の骨組み・仕上げ後の途中経過）。ブラウザで開く |
+| [topopt-side-load.html](topopt-side-load.html) | 設定した荷重以外の力に弱すぎる形を、探索中に避けて完成後に見つける案の図解（条件あり・なしの形の比較、条件の力の選び方）。ブラウザで開く |
+| [topopt-side-load-options.html](topopt-side-load-options.html) | 上の案を広げ、力をいつ・どこに・どれだけ・どの向きにかけるかの選択肢と、7 つの組み合わせを作って比べた結果の図解（探索中に条件を入れる案を採り、完成後に太らせる案は採らない）。ブラウザで開く |
 | [TOPOPT_RECORDING.md](TOPOPT_RECORDING.md) | 最適化の途中記録（毎回自動で作る診断記録の中身） |
 | [THREAD.md](THREAD.md) | ねじ verb の設計（3Dプリント前提、実装済み）: 範囲・3Dプリント前提の4つの決め・引数・形の作り方の実測（螺旋の歯の和が壊れる・面から直接組む）・門と検査。試作は `tools/thread_prototype.py` |
 | [THREAD_SIM.md](THREAD_SIM.md) | 3Dプリントねじの山形を計算機の中で評価する方法: 印刷・嵌合・強さの模擬と、試し刷り TP1〜TP5 との突き合わせ |

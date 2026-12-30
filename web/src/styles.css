@@ -283,6 +283,8 @@ header:has(#update-button) .tag.end {
 /* 左サイドバー(ファイル一覧)。中身は FilesPanel 1枚だけなので、
    高さは丸ごと渡して一覧側にスクロールさせる。 */
 .data-panel {
+  /* 行の ⋮ のメニュー(`RowMenu.svelte`)の位置の基準。 */
+  position: relative;
   width: var(--data-panel-w);
   flex: 0 0 auto;
   display: flex;
@@ -380,6 +382,12 @@ p.hint {
 /* いま開いている行(編集中のスケッチ・開いているファイル)。 */
 .row-active {
   background: var(--accent-soft);
+}
+
+/* ⋮ のメニュー(`RowMenu.svelte`)を開いている行。`box-shadow` の内側の線だと、行の中のボタンの hover の面に隠れる。 */
+.menu-target {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
 }
 
 input,

@@ -9,6 +9,10 @@ OCCT（OCP）から別のカーネル・別の言語へ移る価値があるか�
 - OCCT の代わりになるカーネルは、2026-11-14 時点で見つからなかった。候補が共通して欠くのは、**由来マップ（`Modified`/`Generated`/`History` 相当）**と **STEP の入出力**、そして duocad が使う操作（シェル・面オフセット・面削除・はみ出し吸収のフィレット）のどれか。
 - 別言語への移植で縮むのは OCCT 以外の時間だけ。測れた経路での上限は約 1.3〜1.75 倍（下記）。数万行の再実装とバインディングの自作に見合わない。
 
+- **2026-12-30 の追記**: 上の調査に入っていない候補として solidcore（SolidCraft のカーネル。USD BRep の SMLib を Rust へ移したもの、
+  Apache-2.0）がある。STEP の読み書き（`solidcore-step`）と面の名前の追跡を持つと文書にある。duocad の操作での比較はしていない。
+  SolidCraft そのものは [SIMILAR_CADS.md](SIMILAR_CADS.md)。
+
 ## truck（ricosjp/truck、純 Rust）
 
 | duocad が使う機能 | truck |
@@ -53,6 +57,22 @@ OCCT（OCP）から別のカーネル・別の言語へ移る価値があるか�
 
 OCCT は C++ で、言語を替えても OCCT の計算は速くならない。簡易プロファイル（`tools/bench_all_ops.py --profile` の途中までの結果。合成部品・カメラ配信の三角形化経路のみ）では、全体 0.81 秒のうち OCCT 本体 57%、Python から C++ への細かい呼び出し（約5.3万回）14%、Python・numpy 28%。置き換えで縮むのは OCCT 以外の約43%で、上限は約1.75倍、現実には1.3〜1.5倍と見積もった。フィレット・ブーリアンなど他の経路は未測定。
 規模: `duocad/` は 132 ファイル・約52,000 行、OCCT の API は 154 種を直接使う（`duocad/` に build123d の import は無い。2026-11-14 に外した）。
+
+## ブラウザだけで動かす場合（WASM、2026-12-30 調査）
+
+OCCT は WebAssembly にビルドでき、サーバ無しでもブラウザ内で動く。カーネルを替える理由にはならない。
+AI が各リポジトリの README・ソース・npm を読んだ範囲で、**実機では動かしていない**。
+
+| 候補 | 状態 |
+|---|---|
+| occt-wasm（andymai） | OCCT 8.0.1。brotli で約 4.5 MB。STEP 入出力、`filletWithHistory` / `cutWithHistory` / `shellWithHistory` / `offsetFacesWithHistory` などの履歴付き操作、`defeature`・`split` がある。1インスタンス1スレッド、IGES なし。2026-03 開始、出力は LGPL-2.1 |
+| opencascade.js（donalffons） | OCCT のクラスをほぼそのまま出す。最終 push は 2023-08、npm の 2.0 系は beta のまま |
+| replicad | OCCT の WASM の上に載る CAD-as-code の層（MIT、2026-12 も更新） |
+| brepkit（andymai、純 Rust） | STEP・フィレット・シェル・面オフセットは README で Stable、由来追跡と面削除は Beta（面削除は平面のみ）。2026-03 開始、AGPL-3.0 か商用 |
+| Manifold | 三角形メッシュ専用。B-rep が無いので、正確な円筒面・STEP の B-rep・面単位の編集の土台にはならない |
+
+duocad を移す場合の壁はカーネルの有無ではなく、OCCT のクラスを直接呼ぶ Python のコードを TS か C++ で書き直すこと。
+occt-wasm はクラスではなくまとめた関数を出すので、足りない呼び出しは C++ 側へ足して自分でビルドする必要がある。
 
 ## 再検討するときの見方（AI の整理）
 

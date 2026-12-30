@@ -3131,7 +3131,6 @@
           onRename={files.rename}
           onOpen={files.open}
           onNew={files.create}
-          onClose={files.close}
           onCopy={files.copy}
           onDelete={files.remove}
           onExportStep={files.exportStep}

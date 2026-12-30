@@ -60,7 +60,6 @@ export interface DocumentFiles {
   open(name: string): void
   /** **確認を挟まない。** */
   create(): void
-  close(): void
   exportStep(path: string): void
   exportStl(path: string): void
   thumbnailUrl(name: string): string | null
@@ -296,10 +295,6 @@ export function createDocumentFiles(deps: DocumentFilesDeps): DocumentFiles {
     create() {
       flushCapture()
       deps.sendCommand('new_document', {}, deps.nextOp())
-    },
-    close() {
-      flushCapture()
-      deps.sendCommand('close_document', {}, deps.nextOp())
     },
     exportStep(path) {
       run('export_step', { path })
